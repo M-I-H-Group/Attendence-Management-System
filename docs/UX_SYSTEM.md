@@ -141,3 +141,18 @@ Keep feedback inline when the user must act on it:
 - persistent warnings and business-rule problems
 
 Do not use browser `alert()` dialogs.
+
+
+## Device management exception
+
+Biometric device management is an operational workflow where discoverability is more important than reducing visible controls.
+
+Keep the primary per-device actions directly visible:
+- Connect / Disconnect
+- Pull Logs / Re-sync
+- Test
+- Manage Users
+- Edit
+- Delete
+
+Do not replace these with a generic `Manage` entry point unless the user explicitly requests that interaction model.
