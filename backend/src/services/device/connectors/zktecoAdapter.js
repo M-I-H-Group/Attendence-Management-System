@@ -37,6 +37,47 @@ class ZKTecoAdapter extends DeviceConnector {
     return this._device.getAttendanceSize();
   }
 
+  async getDeviceInfo() {
+    if (!this.connected) throw new Error('Not connected');
+    const zk = this._device.zk;
+    const safeCall = async (methodName) => {
+      try {
+        if (!zk || typeof zk[methodName] !== 'function') return null;
+        return await zk[methodName]();
+      } catch (_) {
+        return null;
+      }
+    };
+
+    const [capacity, version, deviceName, platform, os, deviceTime, attendanceSize, vendor, macAddress] = await Promise.all([
+      safeCall('getInfo'),
+      safeCall('getDeviceVersion'),
+      safeCall('getDeviceName'),
+      safeCall('getPlatform'),
+      safeCall('getOS'),
+      safeCall('getTime'),
+      safeCall('getAttendanceSize'),
+      safeCall('getVendor'),
+      safeCall('getMacAddress'),
+    ]);
+
+    return {
+      capacity,
+      version,
+      device_name: deviceName,
+      platform,
+      os,
+      device_time: deviceTime,
+      attendance_size: attendanceSize,
+      vendor,
+      mac_address: macAddress,
+      ip_address: this.config.ip_address,
+      port: this.config.port || 4370,
+      model: this.config.model || null,
+    };
+  }
+
+
   async pullAttendanceLogs(onProgress) {
     return this._device.pullAttendanceLogs(onProgress);
   }
