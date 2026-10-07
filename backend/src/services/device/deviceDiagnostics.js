@@ -49,8 +49,11 @@ async function testConnection({ ip_address, port = 4370, timeoutMs = 5000 }) {
 async function getDeviceInformation(deviceId, config) {
   const connector = await connectionManager.ensureConnected(deviceId, config);
   const info = await connector.getDeviceInfo();
+  const transport = String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase();
   return {
     ...info,
+    transport,
+    bridge: transport === 'bridge' ? bridgeHub.getStatus() : null,
     connection: connectionManager.getStatus(deviceId),
   };
 }
