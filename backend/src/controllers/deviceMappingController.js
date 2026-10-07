@@ -170,6 +170,50 @@ async function deleteDeviceUser(req, res) {
   }
 }
 
+
+async function linkDeviceUser(req, res) {
+  try {
+    const { deviceId, deviceUserId } = req.params;
+    const employeeId = Number.parseInt(req.body?.employee_id, 10);
+    if (!Number.isInteger(employeeId) || employeeId <= 0) {
+      return res.status(400).json({ error: 'A valid employee_id is required.' });
+    }
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const mapping = await deviceUserService.linkDeviceUserToEmployee(deviceId, deviceUserId, employeeId);
+    res.json({ message: 'Device user linked to AMS employee.', mapping });
+  } catch (error) {
+    console.error('Link device user error:', error);
+    res.status(error.statusCode || 500).json({ error: error.message || 'Unable to link device user.' });
+  }
+}
+
+async function unlinkDeviceUser(req, res) {
+  try {
+    const { deviceId, deviceUserId } = req.params;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const result = await deviceUserService.unlinkDeviceUser(deviceId, deviceUserId);
+    res.json({ message: 'Mapping removed. Device user and AMS employee were preserved.', result });
+  } catch (error) {
+    console.error('Unlink device user error:', error);
+    res.status(error.statusCode || 500).json({ error: error.message || 'Unable to unlink device user.' });
+  }
+}
+
+async function importSingleDeviceUser(req, res) {
+  try {
+    const { deviceId, deviceUserId } = req.params;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const employee = await deviceUserService.importDeviceUserAsEmployee(deviceId, deviceUserId, req.body || {});
+    res.status(201).json({ message: 'Device user imported as AMS employee.', employee });
+  } catch (error) {
+    console.error('Import single device user error:', error);
+    res.status(error.statusCode || 500).json({ error: error.message || 'Unable to import device user.' });
+  }
+}
+
 async function reconcileDeviceUsers(req, res) {
   try {
     const { deviceId } = req.params;
@@ -212,4 +256,4 @@ async function syncAllEmployees(req, res) {
   }
 }
 
-module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, syncEmployee, getDeviceUsers, createDeviceUser, updateDeviceUser, deleteDeviceUser, reconcileDeviceUsers, importDeviceUsers, syncAllEmployees };
+module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, syncEmployee, getDeviceUsers, createDeviceUser, updateDeviceUser, deleteDeviceUser, linkDeviceUser, unlinkDeviceUser, importSingleDeviceUser, reconcileDeviceUsers, importDeviceUsers, syncAllEmployees };
