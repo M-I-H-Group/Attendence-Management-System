@@ -1,6 +1,7 @@
 const { getDb } = require('../../config/database');
 function db() { return getDb(); }
 const connectionManager = require('./connectionManager');
+const { sanitizeDeviceUser } = require('./deviceUserContract');
 
 function getMappings(deviceId) {
   return db().prepare(
@@ -88,7 +89,7 @@ async function getDeviceUsers(deviceId) {
     if (!device) return [];
     const connector = await connectionManager.ensureConnected(deviceId, device);
     const users = await connector.getDeviceUsers();
-    return (users.data || []).map(u => ({ device_user_id: u.userId, uid: u.uid, name: u.name, privilege: u.role, password: u.password, card_no: u.cardno }));
+    return (users.data || []).map((u) => sanitizeDeviceUser(u));
   } catch (err) {
     console.error(`[deviceMapping] Failed to get device users for device=${deviceId}:`, err.message);
     return [];
