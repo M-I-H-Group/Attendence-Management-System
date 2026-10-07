@@ -25,7 +25,6 @@ class DatabaseWrapper {
             rows.push(stmt.getAsObject());
           }
           stmt.free();
-          this._dirty = true;
           return rows;
         } catch (err) {
           throw err;
@@ -38,7 +37,6 @@ class DatabaseWrapper {
           let row = null;
           if (stmt.step()) row = stmt.getAsObject();
           stmt.free();
-          this._dirty = true;
           return row || undefined;
         } catch (err) {
           throw err;
