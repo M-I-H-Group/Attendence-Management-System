@@ -16,6 +16,7 @@ class BridgeHub {
     this.wss = null;
     this.socket = null;
     this.pending = new Map();
+    this.attendanceListeners = new Map();
     this.path = process.env.BRIDGE_PATH || DEFAULT_PATH;
     this.attached = false;
     this.attendanceListeners = new Map();
@@ -149,6 +150,18 @@ class BridgeHub {
       return;
     }
 
+    if (message?.type === 'event' && message.event === 'attendance' && message.deviceId != null) {
+      const listeners = this.attendanceListeners.get(String(message.deviceId));
+      if (listeners) {
+        for (const listener of listeners) {
+          try { listener(message.data); } catch (error) {
+            console.error('[BridgeHub] Attendance listener failed:', error.message);
+          }
+        }
+      }
+      return;
+    }
+
     if (message?.type !== 'response' || !message.requestId) return;
     const pending = this.pending.get(message.requestId);
     if (!pending) return;
@@ -179,6 +192,20 @@ class BridgeHub {
     if (listeners.size === 0) this.attendanceListeners.delete(key);
   }
 
+  onAttendance(deviceId, listener) {
+    const key = String(deviceId);
+    if (!this.attendanceListeners.has(key)) this.attendanceListeners.set(key, new Set());
+    this.attendanceListeners.get(key).add(listener);
+  }
+
+  offAttendance(deviceId, listener) {
+    const key = String(deviceId);
+    const listeners = this.attendanceListeners.get(key);
+    if (!listeners) return;
+    listeners.delete(listener);
+    if (listeners.size === 0) this.attendanceListeners.delete(key);
+  }
+
   _rejectPending(error) {
     for (const [requestId, pending] of this.pending) {
       clearTimeout(pending.timer);
@@ -189,6 +216,7 @@ class BridgeHub {
 
   async shutdown() {
     this._rejectPending(new Error('Bridge hub shutting down'));
+    this.attendanceListeners.clear();
     if (this.socket) {
       try { this.socket.close(1001, 'Server shutting down'); } catch (_) {}
       this.socket = null;
