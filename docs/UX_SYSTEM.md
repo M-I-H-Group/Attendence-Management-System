@@ -156,3 +156,20 @@ Keep the primary per-device actions directly visible:
 - Delete
 
 Do not replace these with a generic `Manage` entry point unless the user explicitly requests that interaction model.
+
+
+## Unified operational workspaces
+
+For high-frequency operational pages, prefer one coherent workspace over multiple stacked cards that represent the same task.
+
+Records:
+- keep view, period, filters, export, and secondary analysis controls together
+- use one summary strip rather than separate KPI cards when the metrics only describe the current table
+- keep the established attendance table styling as the primary visual anchor
+
+Devices:
+- keep device selection separate from the selected-device workspace
+- keep primary device actions directly visible in the selected-device command bar
+- use aligned Overview / Users & Mappings / Activity sections inside that workspace
+- do not place device panels inside the page-header action area
+- preserve Pull Logs/Test/connection actions as directly discoverable operations
