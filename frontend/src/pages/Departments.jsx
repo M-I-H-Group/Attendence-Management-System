@@ -5,6 +5,8 @@ import Modal from '../components/ui/Modal';
 import Button from '../components/ui/Button';
 import PageHeader from '../components/ui/PageHeader';
 import StatCard from '../components/ui/StatCard';
+import Alert from '../components/ui/Alert';
+import Card from '../components/ui/Card';
 import { Input, Textarea } from '../components/ui/Input';
 import Badge from '../components/ui/Badge';
 import EmptyState from '../components/ui/EmptyState';
@@ -76,67 +78,66 @@ export default function Departments() {
       setDeleteDialog({ open: false, id: null, name: '' });
       loadDepartments();
     } catch (err) {
+      setDeleteDialog({ open: false, id: null, name: '' });
       setError(err.response?.data?.error || 'Delete failed');
     }
   }
 
-  const activeCount = departments.filter(d => d.is_active).length;
-  const totalEmployees = departments.reduce((sum, d) => sum + (d.employee_count || 0), 0);
+  const activeCount = departments.filter((department) => department.is_active).length;
+  const totalEmployees = departments.reduce((sum, department) => sum + (department.employee_count || 0), 0);
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Departments"
-        subtitle="Organize employees into departments and teams"
+        subtitle="Organize employees into clear teams for filtering, ownership, and attendance reporting."
         actions={
           <Button onClick={openCreate}>
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
-            Add Department
+            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+            </svg>
+            Add department
           </Button>
         }
       />
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <StatCard label="Departments" value={departments.length} accent="blue"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" /></svg>} />
-        <StatCard label="Active" value={activeCount} accent="green"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>} />
-        <StatCard label="Inactive" value={departments.length - activeCount} accent="red"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" /></svg>} />
-        <StatCard label="Assigned Employees" value={totalEmployees} accent="indigo"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg>} />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <StatCard
+          label="Departments"
+          value={departments.length}
+          sub={departments.length > 0 ? `${activeCount} active` : 'No departments yet'}
+          accent="blue"
+        />
+        <StatCard
+          label="Assigned employees"
+          value={totalEmployees}
+          sub="Across all departments"
+          accent="indigo"
+        />
       </div>
 
-      {error && (
-        <div className="card !p-4 flex items-center gap-3 border-red-200 bg-red-50">
-          <svg className="w-5 h-5 text-red-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4.5c-.77-.833-2.694-.833-3.464 0L3.34 16.5c-.77.833.192 2.5 1.732 2.5z" /></svg>
-          <p className="text-red-600 text-sm flex-1">{error}</p>
-          <Button variant="ghost" size="sm" onClick={() => setError('')}>Dismiss</Button>
-        </div>
+      {error && !showForm && (
+        <Alert
+          variant="danger"
+          title="Department action failed"
+          actions={<Button variant="ghost" size="sm" onClick={() => setError('')}>Dismiss</Button>}
+        >
+          {error}
+        </Alert>
       )}
 
-      <Modal open={showForm} title={editingId ? 'Edit Department' : 'New Department'}
-        subtitle={editingId ? 'Update department details' : 'Create a new department'}
-        onClose={() => setShowForm(false)} width="max-w-md"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setShowForm(false)}>Cancel</Button>
-            <Button type="submit" form="deptForm" loading={saving}>{editingId ? 'Update' : 'Create'}</Button>
-          </>
-        }>
-        <form id="deptForm" onSubmit={handleSubmit} className="space-y-4">
-          <Input label="Name *" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Engineering" />
-          <Input label="Code *" required value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="e.g. ENG" className="font-mono uppercase" />
-          <Textarea label="Description" rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Optional" />
-        </form>
-      </Modal>
-
-      <div className="card overflow-hidden">
+      <Card
+        title="Department directory"
+        subtitle={loading
+          ? 'Loading departments…'
+          : `${departments.length} department${departments.length === 1 ? '' : 's'} · ${totalEmployees} assigned employee${totalEmployees === 1 ? '' : 's'}`}
+        bodyClassName="p-0"
+      >
         <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
-                <th className="th">Name</th>
+                <th className="th">Department</th>
                 <th className="th">Code</th>
                 <th className="th">Description</th>
                 <th className="th">Employees</th>
@@ -146,32 +147,56 @@ export default function Departments() {
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan="6"><LoadingScreen message="Loading departments..." /></td></tr>
+                <tr>
+                  <td colSpan="6"><LoadingScreen message="Loading departments..." /></td>
+                </tr>
               ) : departments.length === 0 ? (
-                <tr><td colSpan="6">
-                  <EmptyState
-                    icon={<svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" /></svg>}
-                    title="No departments found"
-                    message="Create your first department to organize employees" />
-                </td></tr>
+                <tr>
+                  <td colSpan="6">
+                    <EmptyState
+                      title="No departments yet"
+                      message="Create a department to organize employees and simplify attendance filtering."
+                      action={<Button size="sm" onClick={openCreate}>Add department</Button>}
+                    />
+                  </td>
+                </tr>
               ) : (
-                departments.map((dept) => (
-                  <tr key={dept.id} className="tr-hover">
+                departments.map((department) => (
+                  <tr key={department.id} className="tr-hover">
                     <td className="td">
-                      <div className="flex items-center gap-2">
-                        <div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center text-blue-600 text-xs font-bold">{(dept.name || '?')[0]}</div>
-                        <span className="font-medium text-gray-800">{dept.name}</span>
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-xs font-semibold text-blue-700">
+                          {(department.name || '?')[0]}
+                        </div>
+                        <span className="font-medium text-slate-900">{department.name}</span>
                       </div>
                     </td>
-                    <td className="td"><span className="font-mono text-xs font-semibold text-gray-500">{dept.code}</span></td>
-                    <td className="td text-gray-500 text-xs max-w-[260px] truncate">{dept.description || '—'}</td>
-                    <td className="td"><span className="badge-blue">{dept.employee_count || 0}</span></td>
                     <td className="td">
-                      {dept.is_active ? <Badge variant="green">Active</Badge> : <Badge variant="red">Inactive</Badge>}
+                      <span className="font-mono text-xs font-semibold text-slate-600">{department.code}</span>
                     </td>
-                    <td className="td text-right whitespace-nowrap">
-                      <button onClick={() => openEdit(dept)} className="text-blue-600 hover:underline text-sm font-medium mr-3">Edit</button>
-                      <button onClick={() => handleDelete(dept.id, dept.name)} className="text-red-500 hover:underline text-sm font-medium">Delete</button>
+                    <td className="td max-w-[320px] truncate text-xs text-slate-500">
+                      {department.description || '—'}
+                    </td>
+                    <td className="td">
+                      <Badge variant="blue">{department.employee_count || 0}</Badge>
+                    </td>
+                    <td className="td">
+                      {department.is_active
+                        ? <Badge variant="green">Active</Badge>
+                        : <Badge variant="gray">Inactive</Badge>}
+                    </td>
+                    <td className="td">
+                      <div className="flex items-center justify-end gap-1 whitespace-nowrap">
+                        <Button variant="ghost" size="xs" onClick={() => openEdit(department)}>Edit</Button>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          className="text-red-600 hover:bg-red-50 hover:text-red-700"
+                          onClick={() => handleDelete(department.id, department.name)}
+                        >
+                          Delete
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -179,10 +204,65 @@ export default function Departments() {
             </tbody>
           </table>
         </div>
-      </div>
+      </Card>
 
-      <ConfirmDialog open={deleteDialog.open} title={`Delete Department "${deleteDialog.name}"`} message="Employees assigned to this department will have their department set to None." confirmLabel="Delete Department" confirmColor="red"
-        onConfirm={confirmDelete} onCancel={() => setDeleteDialog({ open: false, id: null, name: '' })} />
+      <Modal
+        open={showForm}
+        title={editingId ? 'Edit department' : 'Add department'}
+        subtitle={editingId
+          ? 'Update the department name, code, or description.'
+          : 'Create a department for employee organization and reporting.'}
+        onClose={() => setShowForm(false)}
+        width="max-w-lg"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setShowForm(false)}>Cancel</Button>
+            <Button type="submit" form="deptForm" loading={saving}>
+              {editingId ? 'Save changes' : 'Create department'}
+            </Button>
+          </>
+        }
+      >
+        <form id="deptForm" onSubmit={handleSubmit} className="space-y-4">
+          {error && (
+            <Alert variant="danger" title="Unable to save department">
+              {error}
+            </Alert>
+          )}
+          <Input
+            label="Department name"
+            required
+            value={form.name}
+            onChange={(event) => setForm({ ...form, name: event.target.value })}
+            placeholder="e.g. Engineering"
+          />
+          <Input
+            label="Department code"
+            required
+            value={form.code}
+            onChange={(event) => setForm({ ...form, code: event.target.value })}
+            placeholder="e.g. ENG"
+            className="font-mono uppercase"
+          />
+          <Textarea
+            label="Description"
+            rows={3}
+            value={form.description}
+            onChange={(event) => setForm({ ...form, description: event.target.value })}
+            placeholder="Optional description"
+          />
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={deleteDialog.open}
+        title={`Delete department "${deleteDialog.name}"`}
+        message="Employees assigned to this department will remain in the system and their department will be cleared."
+        confirmLabel="Delete department"
+        confirmColor="red"
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleteDialog({ open: false, id: null, name: '' })}
+      />
     </div>
   );
 }
