@@ -11,6 +11,7 @@ class DeviceConnector {
   async disconnect() { throw new Error('Not implemented'); }
   async getStatus() { throw new Error('Not implemented'); }
   async getAttendanceSize() { throw new Error('Not implemented'); }
+  async getDeviceInfo() { throw new Error('Not implemented'); }
   async pullAttendanceLogs(onProgress) { throw new Error('Not implemented'); }
   async startRealTimeLogs(onEvent) { throw new Error('Not implemented'); }
   stopRealTimeLogs() { throw new Error('Not implemented'); }
