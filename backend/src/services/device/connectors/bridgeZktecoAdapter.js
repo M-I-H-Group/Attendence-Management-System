@@ -1,0 +1,111 @@
+const DeviceConnector = require('./baseConnector');
+const bridgeHub = require('../bridgeHub');
+
+class BridgeZKTecoAdapter extends DeviceConnector {
+  constructor(config) {
+    super(config);
+    this._realtimeHandler = null;
+  }
+
+  async connect(timeout = 8000) {
+    const result = await bridgeHub.command('connect', this.config, { timeout }, Math.max(timeout + 4000, 12000));
+    this.connected = true;
+    return result;
+  }
+
+  async disconnect() {
+    this.stopRealTimeLogs();
+    if (bridgeHub.isConnected()) {
+      try { await bridgeHub.command('disconnect', this.config, {}, 8000); } catch (_) {}
+    }
+    this.connected = false;
+  }
+
+  async getStatus() {
+    return {
+      connected: this.connected && bridgeHub.isConnected(),
+      transport: 'bridge',
+      bridge: bridgeHub.getStatus(),
+      ip: this.config.ip_address,
+      port: this.config.port || 4370,
+    };
+  }
+
+  getSocket() {
+    return null;
+  }
+
+  async ping() {
+    await bridgeHub.command('ping', this.config, {}, 10000);
+    this.connected = true;
+    return true;
+  }
+
+  async getAttendanceSize() {
+    return bridgeHub.command('getAttendanceSize', this.config, {}, 15000);
+  }
+
+  async pullAttendanceLogs(onProgress) {
+    const records = await bridgeHub.command('pullAttendanceLogs', this.config, {}, 45000);
+    if (onProgress) onProgress({ fetched: records.length, total: records.length });
+    return records;
+  }
+
+  async pullAttendanceLogsFresh(onProgress) {
+    const records = await bridgeHub.command('pullAttendanceLogsFresh', this.config, {}, 45000);
+    if (onProgress) onProgress({ fetched: records.length, total: records.length });
+    return records;
+  }
+
+  async startRealTimeLogs(onEvent) {
+    if (!this.connected) throw new Error('Not connected');
+    if (this._realtimeHandler) {
+      bridgeHub.offAttendance(this.config.id, this._realtimeHandler);
+    }
+    this._realtimeHandler = onEvent;
+    bridgeHub.onAttendance(this.config.id, onEvent);
+    try {
+      await bridgeHub.command('startRealTimeLogs', this.config, {}, 15000);
+    } catch (error) {
+      bridgeHub.offAttendance(this.config.id, onEvent);
+      this._realtimeHandler = null;
+      throw error;
+    }
+  }
+
+  stopRealTimeLogs() {
+    if (this._realtimeHandler) {
+      bridgeHub.offAttendance(this.config.id, this._realtimeHandler);
+      this._realtimeHandler = null;
+    }
+    if (bridgeHub.isConnected()) {
+      bridgeHub.command('stopRealTimeLogs', this.config, {}, 8000).catch(() => {});
+    }
+  }
+
+  async setDeviceUser(uid, userId, name, password, role = 0, cardNo = 0) {
+    return bridgeHub.command('setDeviceUser', this.config, { uid, userId, name, password, role, cardNo }, 20000);
+  }
+
+  async deleteDeviceUser(uid) {
+    return bridgeHub.command('deleteDeviceUser', this.config, { uid }, 20000);
+  }
+
+  async getDeviceUsers() {
+    return bridgeHub.command('getDeviceUsers', this.config, {}, 30000);
+  }
+
+  async getDeviceInfo() {
+    return bridgeHub.command('getDeviceInfo', this.config, {}, 20000);
+  }
+
+  async restartDevice() {
+    return bridgeHub.command('restartDevice', this.config, {}, 15000);
+  }
+
+  async clearAttendanceLog() {
+    return bridgeHub.command('clearAttendanceLog', this.config, {}, 20000);
+  }
+}
+
+module.exports = BridgeZKTecoAdapter;

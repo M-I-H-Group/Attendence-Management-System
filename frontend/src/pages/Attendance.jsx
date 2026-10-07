@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../services/api';
 import { useDateSystem } from '../context/DateSystemContext';
-import { todayLocal } from '../utils/date';
-import { adToBs, bsToAd } from '../utils/bikramSambat';
+import { todayLocal, toDateStrLocal } from '../utils/date';
+import { adToBs, bsToAd, daysInBsMonth } from '../utils/bikramSambat';
 import BsDatePicker from '../components/ui/BsDatePicker';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
-import DateRangeSelector from '../components/ui/DateRangeSelector';
 import Modal from '../components/ui/Modal';
 import Button from '../components/ui/Button';
 import PageHeader from '../components/ui/PageHeader';
-import StatCard from '../components/ui/StatCard';
 import { Input, Select } from '../components/ui/Input';
 import EmptyState from '../components/ui/EmptyState';
+import Alert from '../components/ui/Alert';
+import Card from '../components/ui/Card';
 import { LoadingScreen } from '../components/ui/Spinner';
+import { useToast } from '../context/ToastContext';
 
 const ICONS = {
   add: <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>,
@@ -28,8 +30,14 @@ export default function Attendance() {
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [date, setDate] = useState(todayLocal());
+  const [period, setPeriod] = useState('day');
+  const [customFrom, setCustomFrom] = useState(todayLocal());
+  const [customTo, setCustomTo] = useState(todayLocal());
   const [filterDept, setFilterDept] = useState('');
   const [filterEmp, setFilterEmp] = useState('');
+  const [recordSort, setRecordSort] = useState({ field: 'check_time', direction: 'desc' });
+  const [employeeSort, setEmployeeSort] = useState({ field: 'name', direction: 'asc' });
+  const [matrixSort, setMatrixSort] = useState({ field: 'name', direction: 'asc' });
   const [selected, setSelected] = useState(new Set());
   const [editingId, setEditingId] = useState(null);
   const [editForm, setEditForm] = useState({ check_time: '', check_type: '', notes: '', override_reason: '' });
@@ -40,9 +48,7 @@ export default function Attendance() {
   const [bulkDeleteDialog, setBulkDeleteDialog] = useState({ open: false });
   const [deleteReason, setDeleteReason] = useState('');
   const [exporting, setExporting] = useState(false);
-  const [exportDateFrom, setExportDateFrom] = useState(todayLocal());
-  const [exportDateTo, setExportDateTo] = useState(todayLocal());
-  const [showSummary, setShowSummary] = useState(true);
+  const [recordView, setRecordView] = useState('records');
   const [dailySummary, setDailySummary] = useState([]);
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [expandedEmp, setExpandedEmp] = useState(null);
@@ -59,7 +65,8 @@ export default function Attendance() {
   const [correctionTarget, setCorrectionTarget] = useState(null);
   const [correctionForm, setCorrectionForm] = useState({ status: '', note: '' });
   const [savingCorrection, setSavingCorrection] = useState(false);
-  const { isBs, fmtDate, fmtShortDateTime } = useDateSystem();
+  const { isBs, fmtDate, bsMonthName } = useDateSystem();
+  const toast = useToast();
   const canCorrect = true;
 
   // Day-status corrections HR can apply to an employee-day. Present-like
@@ -98,11 +105,94 @@ export default function Attendance() {
     return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
   }
 
+  function formatEnglishDate(dateStr) {
+    if (!dateStr) return '—';
+    const day = String(dateStr).slice(0, 10);
+    return new Date(`${day}T00:00:00`).toLocaleDateString('en-US', {
+      month: 'short', day: 'numeric', year: 'numeric',
+    });
+  }
+
+  function formatBsDate(dateStr, includeYear = false) {
+    if (!dateStr) return '—';
+    const [year, month, day] = adToBs(String(dateStr).slice(0, 10)).split('-').map(Number);
+    return `${bsMonthName(month)} ${day}${includeYear ? `, ${year}` : ''}`;
+  }
+
+  function formatClock(dt) {
+    if (!dt) return '—';
+    const parsed = new Date(String(dt).replace(' ', 'T'));
+    if (Number.isNaN(parsed.getTime())) return '—';
+    return parsed.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+  }
+
+  function shiftPeriod(delta) {
+    if (period === 'week') {
+      setDate(addDays(date, delta * 7));
+      return;
+    }
+    if (period === 'month') {
+      if (isBs) {
+        const [year, month] = adToBs(date).split('-').map(Number);
+        const nextMonth = new Date(year, month - 1 + delta, 1);
+        const nextYear = nextMonth.getFullYear();
+        const nextMonthNumber = nextMonth.getMonth() + 1;
+        setDate(bsToAd(`${nextYear}-${String(nextMonthNumber).padStart(2, '0')}-01`));
+        return;
+      }
+      const [year, month] = date.split('-').map(Number);
+      setDate(toDateStrLocal(new Date(year, month - 1 + delta, 1)));
+      return;
+    }
+    setDate(addDays(date, delta));
+  }
+
+  function getSelectedRange() {
+    if (period === 'all') return { from: null, to: null };
+    if (period === 'custom') return { from: customFrom, to: customTo };
+    if (!date) return { from: null, to: null };
+    if (period === 'day') return { from: date, to: date };
+
+    const selectedDate = new Date(`${date}T00:00:00`);
+    if (period === 'week') {
+      const monday = new Date(selectedDate);
+      monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+      const sunday = new Date(monday);
+      sunday.setDate(sunday.getDate() + 6);
+      return { from: toDateStrLocal(monday), to: toDateStrLocal(sunday) };
+    }
+
+    if (isBs) {
+      const [year, month] = adToBs(date).split('-').map(Number);
+      return {
+        from: bsToAd(`${year}-${String(month).padStart(2, '0')}-01`),
+        to: bsToAd(`${year}-${String(month).padStart(2, '0')}-${String(daysInBsMonth(year, month)).padStart(2, '0')}`),
+      };
+    }
+
+    const year = selectedDate.getFullYear();
+    const month = selectedDate.getMonth();
+    return {
+      from: `${year}-${String(month + 1).padStart(2, '0')}-01`,
+      to: toDateStrLocal(new Date(year, month + 1, 0)),
+    };
+  }
+
   async function loadRecords() {
+    const range = getSelectedRange();
+    if (period !== 'all' && (!range.from || !range.to || range.from > range.to)) {
+      setRecords([]);
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
       const params = {};
-      if (date) params.date = date;
+      if (period === 'day' && range.from) params.date = range.from;
+      else {
+        if (range.from) params.from = range.from;
+        if (range.to) params.to = range.to;
+      }
       if (filterEmp) params.employee_id = filterEmp;
       if (filterDept) params.department_id = filterDept;
       const res = await api.get('/attendance', { params });
@@ -145,8 +235,9 @@ export default function Attendance() {
   }
 
   useEffect(() => { loadMeta(); }, []);
-  useEffect(() => { loadRecords(); }, [date, filterDept, filterEmp]);
+  useEffect(() => { loadRecords(); }, [date, period, customFrom, customTo, filterDept, filterEmp, isBs]);
   useEffect(() => { loadDailySummary(); }, [date, filterDept]);
+  useEffect(() => { setSelected(new Set()); }, [date, period, customFrom, customTo, filterDept, filterEmp]);
   useEffect(() => {
     if (settings) {
       setBulkForm(prev => ({
@@ -156,12 +247,6 @@ export default function Attendance() {
       }));
     }
   }, [settings]);
-
-  function formatTime(dt) {
-    if (!dt) return '---';
-    if (isBs) return fmtShortDateTime(dt);
-    return new Date(dt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  }
 
   function formatDateTimeLocal(dt) {
     if (!dt) return '';
@@ -233,6 +318,7 @@ export default function Attendance() {
     try {
       await api.put(`/attendance/${id}`, { check_time: editForm.check_time, check_type: editForm.check_type, notes: editForm.notes || undefined, override_reason: editForm.override_reason, is_overtime: !!editForm.is_overtime });
       cancelEdit();
+      toast.success('Attendance record updated.');
       reloadData();
     } catch (err) { setError(err.response?.data?.error || 'Update failed'); }
   }
@@ -248,6 +334,7 @@ export default function Attendance() {
       await api.delete(`/attendance/${deleteDialog.id}`, { data: { override_reason: deleteReason } });
       setDeleteDialog({ open: false, id: null });
       setDeleteReason('');
+      toast.success('Attendance record deleted.');
       reloadData();
     } catch (err) { setError(err.response?.data?.error || 'Delete failed'); }
   }
@@ -265,13 +352,14 @@ export default function Attendance() {
       setSelected(new Set());
       setBulkDeleteDialog({ open: false });
       setDeleteReason('');
+      toast.success('Selected attendance records deleted.');
       reloadData();
     } catch (err) { setError(err.response?.data?.error || 'Bulk delete failed'); }
   }
 
   async function reloadData() {
     loadRecords();
-    if (showSummary) loadDailySummary();
+    if (recordView === 'day') loadDailySummary();
   }
 
   async function handleAdd(e) {
@@ -280,6 +368,7 @@ export default function Attendance() {
       await api.post('/attendance', { employee_id: parseInt(addForm.employee_id, 10), check_time: addForm.check_time, check_type: addForm.check_type, notes: addForm.notes || undefined, is_overtime: addForm.is_overtime });
       setShowAdd(false);
       setAddForm({ employee_id: '', check_time: '', check_type: 'check_in', notes: '', is_overtime: false });
+      toast.success('Attendance record added.');
       reloadData();
     } catch (err) { setError(err.response?.data?.error || 'Add failed'); }
   }
@@ -291,6 +380,7 @@ export default function Attendance() {
       await api.post('/attendance/bulk-mark', { employee_ids: bulkForm.employee_ids, date: bulkForm.date, check_in_time: bulkForm.check_in_time || undefined, check_out_time: bulkForm.check_out_time || undefined, notes: bulkForm.notes || undefined, is_overtime: bulkForm.is_overtime });
       setShowBulkMark(false);
       setBulkForm({ employee_ids: [], date: todayLocal(), check_in_time: '09:00', check_out_time: '17:00', notes: '', is_overtime: false });
+      toast.success('Bulk attendance records created.');
       reloadData();
     } catch (err) { setError(err.response?.data?.error || 'Bulk mark failed'); }
   }
@@ -312,19 +402,19 @@ export default function Attendance() {
         note: correctionForm.note || undefined,
       });
       setCorrectionTarget(null);
+      toast.success('Day status correction saved.');
       reloadData();
     } catch (err) { setError(err.response?.data?.error || 'Failed to save day status'); }
     finally { setSavingCorrection(false); }
   }
 
   async function handleExportAttendance(format) {
+    if (!selectedRange.from || !selectedRange.to || rangeValidationError) return;
     setExporting(true);
     try {
       const params = { format, data: exportData };
-      if (exportDateFrom && exportDateTo) {
-        params.startDate = exportDateFrom + ' 00:00:00';
-        params.endDate = exportDateTo + ' 23:59:59';
-      }
+      params.startDate = selectedRange.from + ' 00:00:00';
+      params.endDate = selectedRange.to + ' 23:59:59';
       if (filterDept) params.department_id = filterDept;
       if (filterEmp) params.employee_id = filterEmp;
       const res = await api.get('/reports/export-attendance', { params, responseType: 'blob' });
@@ -332,18 +422,151 @@ export default function Attendance() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `attendance_${exportDateFrom}_to_${exportDateTo}.${format === 'csv' ? 'csv' : 'xlsx'}`;
+      a.download = `attendance_${selectedRange.from}_to_${selectedRange.to}.${format === 'csv' ? 'csv' : 'xlsx'}`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+      toast.success(`${format.toUpperCase()} attendance export downloaded.`);
     } catch (err) { console.error('Export failed', err); setError('Export failed'); }
     finally { setExporting(false); }
   }
 
+  const selectedRange = getSelectedRange();
+  const rangeLabel = period === 'all'
+    ? 'All dates'
+    : !selectedRange.from || !selectedRange.to
+      ? 'Select date range'
+      : selectedRange.from === selectedRange.to
+      ? fmtDate(selectedRange.from)
+      : `${fmtDate(selectedRange.from)} – ${fmtDate(selectedRange.to)}`;
+  const rangeValidationError = period !== 'all' && (!selectedRange.from || !selectedRange.to)
+    ? 'Select both dates to view attendance records.'
+    : period === 'custom' && selectedRange.from > selectedRange.to
+      ? 'The start date must be on or before the end date.'
+      : '';
   const totalCheckIns = records.filter(r => r.check_type === 'check_in').length;
   const totalCheckOuts = records.filter(r => r.check_type === 'check_out').length;
   const uniqueEmployees = new Set(records.map(r => r.employee_id)).size;
+  const filteredDailySummary = dailySummary.filter(emp => !filterEmp || String(emp.employee_id) === filterEmp);
+  const employeeSummary = Array.from(records.reduce((groups, record) => {
+    const current = groups.get(record.employee_id) || {
+      employee_id: record.employee_id,
+      emp_code: record.emp_code,
+      emp_name: record.emp_name,
+      department_name: record.department_name,
+      records: 0,
+      check_ins: 0,
+      check_outs: 0,
+      dates: new Set(),
+      first_record: record.check_time,
+      last_record: record.check_time,
+    };
+    current.records++;
+    if (record.check_type === 'check_in') current.check_ins++;
+    else current.check_outs++;
+    current.dates.add(String(record.check_time).slice(0, 10));
+    if (record.check_time < current.first_record) current.first_record = record.check_time;
+    if (record.check_time > current.last_record) current.last_record = record.check_time;
+    groups.set(record.employee_id, current);
+    return groups;
+  }, new Map()).values()).map(employee => ({ ...employee, days: employee.dates.size }));
+  const matrixDates = [];
+  if (selectedRange.from && selectedRange.to && selectedRange.from <= selectedRange.to && period !== 'all') {
+    const first = new Date(`${selectedRange.from}T00:00:00`);
+    const last = new Date(`${selectedRange.to}T00:00:00`);
+    const span = Math.round((last - first) / 86400000) + 1;
+    if (span <= 31) {
+      for (let offset = 0; offset < span; offset++) matrixDates.push(addDays(selectedRange.from, offset));
+    }
+  }
+  const matrixByEmployee = new Map();
+  const endDate = selectedRange.to || todayLocal();
+  const employeesWithRecords = new Set(employeeSummary.map((row) => row.employee_id));
+  for (const employee of employees) {
+    const joinDate = String(employee.hire_date || employee.created_at || '').slice(0, 10);
+    if ((!filterEmp || String(employee.id) === filterEmp) &&
+      (!filterDept || String(employee.department_id) === filterDept) &&
+      (employee.is_active || employeesWithRecords.has(employee.id)) &&
+      (!joinDate || joinDate <= endDate)) {
+      matrixByEmployee.set(employee.id, {
+        employee_id: employee.id,
+        emp_code: employee.employee_id,
+        emp_name: `${employee.first_name} ${employee.last_name}`.trim(),
+        department_name: employee.department_name,
+        records: 0,
+        check_ins: 0,
+        check_outs: 0,
+        dayRecords: new Map(),
+      });
+    }
+  }
+  for (const record of records) {
+    let employee = matrixByEmployee.get(record.employee_id);
+    if (!employee) {
+      employee = {
+        employee_id: record.employee_id,
+        emp_code: record.emp_code,
+        emp_name: record.emp_name,
+        department_name: record.department_name,
+        records: 0,
+        check_ins: 0,
+        check_outs: 0,
+        dayRecords: new Map(),
+      };
+      matrixByEmployee.set(record.employee_id, employee);
+    }
+    const day = String(record.check_time).slice(0, 10);
+    const dayRecords = employee.dayRecords.get(day) || [];
+    dayRecords.push(record);
+    employee.dayRecords.set(day, dayRecords);
+    employee.records++;
+    if (record.check_type === 'check_in') employee.check_ins++;
+    else employee.check_outs++;
+  }
+  const sortedMatrixEmployees = Array.from(matrixByEmployee.values()).sort((left, right) => {
+    let result;
+    if (matrixSort.field === 'name') {
+      result = String(left.emp_name || '').localeCompare(String(right.emp_name || ''), undefined, { sensitivity: 'base', numeric: true });
+    } else {
+      const leftPunch = (left.dayRecords.get(matrixSort.field) || []).map((record) => record.check_time).sort()[0] || '';
+      const rightPunch = (right.dayRecords.get(matrixSort.field) || []).map((record) => record.check_time).sort()[0] || '';
+      result = leftPunch.localeCompare(rightPunch);
+      if (result === 0) result = String(left.emp_name || '').localeCompare(String(right.emp_name || ''), undefined, { sensitivity: 'base', numeric: true });
+    }
+    return matrixSort.direction === 'asc' ? result : -result;
+  });
+
+  function toggleSort(sort, setSort, field) {
+    setSort(current => ({
+      field,
+      direction: current.field === field && current.direction === 'asc' ? 'desc' : 'asc',
+    }));
+  }
+
+  function sortIndicator(sort, field) {
+    if (sort.field !== field) return '\u2195';
+    return sort.direction === 'asc' ? '\u2191' : '\u2193';
+  }
+
+  const sortedRecords = records.slice().sort((a, b) => {
+    const left = recordSort.field === 'employee'
+      ? String(a.emp_name || '').toLocaleLowerCase()
+      : String(a.check_time || '');
+    const right = recordSort.field === 'employee'
+      ? String(b.emp_name || '').toLocaleLowerCase()
+      : String(b.check_time || '');
+    const result = left.localeCompare(right, undefined, { numeric: true });
+    return recordSort.direction === 'asc' ? result : -result;
+  });
+
+  const sortedEmployeeSummary = employeeSummary.slice().sort((a, b) => {
+    let result;
+    if (employeeSort.field === 'name') result = String(a.emp_name || '').localeCompare(String(b.emp_name || ''));
+    else if (employeeSort.field === 'days' || employeeSort.field === 'records') result = a[employeeSort.field] - b[employeeSort.field];
+    else result = String(a.last_record || '').localeCompare(String(b.last_record || ''));
+    return employeeSort.direction === 'asc' ? result : -result;
+  });
 
   const repairLookup = {};
   let totalRepairs = 0;
@@ -359,124 +582,380 @@ export default function Attendance() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Attendance Records"
-        subtitle={fmtDate(date)}
+        title="Records"
+        subtitle={`${rangeLabel} · ${records.length} punch record${records.length === 1 ? '' : 's'}`}
         actions={
           <>
-            {selected.size > 0 && (
-              <Button variant="danger" size="sm" onClick={handleBulkDelete}>{ICONS.trash} Delete ({selected.size})</Button>
-            )}
-            <Button variant="secondary" size="sm" onClick={() => { setBulkSearch(''); setShowBulkMark(true); }} className="!text-purple-700 !border-purple-300 !bg-purple-50 hover:!bg-purple-100">{ICONS.bulk} Bulk Mark</Button>
-            <Button variant="primary" size="sm" onClick={() => setShowAdd(true)}>{ICONS.add} Add Record</Button>
-            <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-lg p-1">
-              <DateRangeSelector
-                startDate={exportDateFrom}
-                endDate={exportDateTo}
-                onStartChange={setExportDateFrom}
-                onEndChange={setExportDateTo}
-                dayNav={false}
-              />
-              <div className="w-px h-6 bg-gray-200" />
-              <label className="flex items-center gap-1.5">
-                <span className="text-[10px] font-medium text-gray-400 uppercase">Data</span>
-                <select value={exportData} onChange={(e) => setExportData(e.target.value)}
-                  className="text-xs border border-gray-200 rounded-md px-2 py-1.5 bg-white text-gray-700 focus:outline-none focus:ring-1 focus:ring-blue-500">
-                  <option value="both">Organized + Raw</option>
-                  <option value="organized">Organized</option>
-                  <option value="raw">Raw</option>
-                </select>
-              </label>
-              <button onClick={() => handleExportAttendance('xlsx')} disabled={exporting}
-                className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 rounded disabled:opacity-50">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-                {exporting ? '...' : 'Excel'}
-              </button>
-              <button onClick={() => handleExportAttendance('csv')} disabled={exporting}
-                className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded disabled:opacity-50">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-                CSV
-              </button>
-            </div>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setError('');
+                setBulkSearch('');
+                setShowBulkMark(true);
+              }}
+            >
+              {ICONS.bulk}
+              Bulk mark
+            </Button>
+            <Button onClick={() => { setError(''); setShowAdd(true); }}>
+              {ICONS.add}
+              Add record
+            </Button>
           </>
         }
       />
 
       {error && (
-        <div className="card !p-4 flex items-center gap-3 border-red-200 bg-red-50">
-          <svg className="w-5 h-5 text-red-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4.5c-.77-.833-2.694-.833-3.464 0L3.34 16.5c-.77.833.192 2.5 1.732 2.5z" /></svg>
-          <p className="text-red-600 text-sm flex-1">{error}</p>
-          <Button variant="ghost" size="sm" onClick={() => setError('')}>Dismiss</Button>
+        <Alert
+          variant="danger"
+          title="Attendance action failed"
+          actions={<Button variant="ghost" size="sm" onClick={() => setError('')}>Dismiss</Button>}
+        >
+          {error}
+        </Alert>
+      )}
+
+      {rangeValidationError && (
+        <Alert variant="warning" title="Date range needs attention">
+          {rangeValidationError}
+        </Alert>
+      )}
+
+      <Card
+        title="Records workspace"
+        subtitle="Choose the view, period, filters, exports, and related analysis from one place."
+        bodyClassName="p-0"
+      >
+        <div className="grid grid-cols-2 border-b border-slate-100 lg:grid-cols-4">
+          {[
+            ['Punch records', records.length],
+            ['Employees', uniqueEmployees],
+            ['Check-ins', totalCheckIns],
+            ['Check-outs', totalCheckOuts],
+          ].map(([label, value], index) => (
+            <div
+              key={label}
+              className={`px-5 py-4 ${index % 2 === 0 ? 'border-r border-slate-100' : ''} ${index < 2 ? 'border-b border-slate-100 lg:border-b-0' : ''} lg:border-r lg:last:border-r-0`}
+            >
+              <p className="text-xs font-medium text-slate-500">{label}</p>
+              <p className="mt-1 text-2xl font-semibold tracking-tight text-slate-950">{value}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="border-b border-slate-100 px-5 py-4">
+          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+            <div>
+              <p className="label">View</p>
+              <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1" role="group" aria-label="Record views">
+                {period === 'day' && (
+                  <button
+                    type="button"
+                    aria-pressed={recordView === 'day'}
+                    onClick={() => setRecordView('day')}
+                    className={tabBtn(recordView === 'day')}
+                  >
+                    Day summary
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-pressed={recordView === 'records'}
+                  onClick={() => setRecordView('records')}
+                  className={tabBtn(recordView === 'records')}
+                >
+                  Punch records
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={recordView === 'employees'}
+                  onClick={() => setRecordView('employees')}
+                  className={tabBtn(recordView === 'employees')}
+                >
+                  Employee summary
+                </button>
+              </div>
+            </div>
+
+            <div className="max-w-2xl">
+              <p className="text-sm leading-6 text-slate-500">
+                {recordView === 'day'
+                  ? 'Daily attendance status, hours, punch sessions, and HR corrections.'
+                  : recordView === 'employees'
+                    ? 'Period totals grouped by employee for quick review.'
+                    : 'Every raw punch in the selected period for audit and correction work.'}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Link to="/punctuality" className="btn-ghost btn-xs">Punctuality</Link>
+                <Link to="/monthly-summary" className="btn-ghost btn-xs">Monthly summary</Link>
+                <Link to="/leaves" className="btn-ghost btn-xs">Leave review</Link>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="px-5 py-5">
+          <div className="grid gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.75fr)]">
+            <div className="space-y-5">
+              <div>
+                <p className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">Browse records</p>
+                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  <div className="md:col-span-2 xl:col-span-1">
+                    <label className="label">Period</label>
+                    <div className="flex flex-wrap gap-1" role="group" aria-label="Attendance period">
+                      {[
+                        ['day', 'Day'],
+                        ['week', 'Week'],
+                        ['month', 'Month'],
+                        ['custom', 'Custom'],
+                        ['all', 'All'],
+                      ].map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => {
+                            setPeriod(key);
+                            setRecordView(key === 'day' ? 'day' : 'records');
+                          }}
+                          aria-pressed={period === key}
+                          className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${period === key
+                            ? 'border-blue-600 bg-blue-600 text-white'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {(period === 'day' || period === 'week' || period === 'month') && (
+                    <div>
+                      <label className="label">{period === 'day' ? 'Date' : 'Reference date'}</label>
+                      <div className="flex items-center overflow-hidden rounded-lg border border-slate-300 bg-white">
+                        {period !== 'day' && (
+                          <button
+                            type="button"
+                            onClick={() => shiftPeriod(-1)}
+                            className="px-2.5 py-2.5 text-slate-500 hover:bg-slate-50"
+                            aria-label="Previous period"
+                          >
+                            ‹
+                          </button>
+                        )}
+                        {isBs ? (
+                          <BsDatePicker
+                            value={date ? adToBs(date) : ''}
+                            onChange={(bs) => setDate(bsToAd(bs))}
+                            className="flex-1"
+                          />
+                        ) : (
+                          <input
+                            type="date"
+                            value={date}
+                            onChange={(event) => setDate(event.target.value)}
+                            className="min-w-0 flex-1 px-3 py-2.5 text-sm outline-none"
+                          />
+                        )}
+                        {period !== 'day' && (
+                          <button
+                            type="button"
+                            onClick={() => shiftPeriod(1)}
+                            className="border-l border-slate-200 px-2.5 py-2.5 text-slate-500 hover:bg-slate-50"
+                            aria-label="Next period"
+                          >
+                            ›
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {period === 'custom' && (
+                    <>
+                      <div>
+                        <label className="label">From</label>
+                        {isBs ? (
+                          <BsDatePicker
+                            value={customFrom ? adToBs(customFrom) : ''}
+                            onChange={(bs) => setCustomFrom(bsToAd(bs))}
+                            className="w-full"
+                          />
+                        ) : (
+                          <input
+                            type="date"
+                            value={customFrom}
+                            onChange={(event) => setCustomFrom(event.target.value)}
+                            className="input"
+                          />
+                        )}
+                      </div>
+                      <div>
+                        <label className="label">To</label>
+                        {isBs ? (
+                          <BsDatePicker
+                            value={customTo ? adToBs(customTo) : ''}
+                            onChange={(bs) => setCustomTo(bsToAd(bs))}
+                            className="w-full"
+                          />
+                        ) : (
+                          <input
+                            type="date"
+                            value={customTo}
+                            onChange={(event) => setCustomTo(event.target.value)}
+                            className="input"
+                          />
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  {period === 'all' && (
+                    <div className="flex items-end">
+                      <p className="pb-2 text-sm text-slate-500">Showing all available attendance dates.</p>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="label">Department</label>
+                    <select
+                      value={filterDept}
+                      onChange={(event) => setFilterDept(event.target.value)}
+                      className="select"
+                      aria-label="Filter by department"
+                    >
+                      <option value="">All departments</option>
+                      {departments.map((department) => (
+                        <option key={department.id} value={department.id}>{department.name}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="label">Employee</label>
+                    <select
+                      value={filterEmp}
+                      onChange={(event) => setFilterEmp(event.target.value)}
+                      className="select"
+                      aria-label="Filter by employee"
+                    >
+                      <option value="">All employees</option>
+                      {employees.map((employee) => (
+                        <option key={employee.id} value={employee.id}>
+                          {employee.employee_id} · {employee.first_name} {employee.last_name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    loadRecords();
+                    if (recordView === 'day') loadDailySummary();
+                  }}
+                >
+                  {ICONS.refresh}
+                  Refresh
+                </Button>
+                {(filterDept || filterEmp) && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setFilterDept('');
+                      setFilterEmp('');
+                    }}
+                  >
+                    Clear filters
+                  </Button>
+                )}
+                <span className="text-xs text-slate-400">{rangeLabel}</span>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">Export</p>
+                <p className="mt-1 text-sm leading-5 text-slate-500">
+                  {period === 'all'
+                    ? 'Choose a bounded period before exporting attendance.'
+                    : 'Download the selected attendance period without leaving this workspace.'}
+                </p>
+              </div>
+
+              <div className="mt-4 space-y-4">
+                <div>
+                  <label className="label">Export data</label>
+                  <select
+                    value={exportData}
+                    onChange={(event) => setExportData(event.target.value)}
+                    className="select"
+                  >
+                    <option value="both">Organized + raw</option>
+                    <option value="organized">Organized only</option>
+                    <option value="raw">Raw punches only</option>
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handleExportAttendance('xlsx')}
+                    loading={exporting}
+                    disabled={period === 'all' || !!rangeValidationError}
+                  >
+                    Export Excel
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handleExportAttendance('csv')}
+                    disabled={exporting || period === 'all' || !!rangeValidationError}
+                  >
+                    Export CSV
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      {recordView === 'records' && selected.size > 0 && (
+        <div className="sticky top-20 z-10 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 shadow-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-semibold text-blue-900">
+                {selected.size} record{selected.size === 1 ? '' : 's'} selected
+              </p>
+              <p className="mt-0.5 text-xs text-blue-700">
+                Bulk delete requires an audit reason and is logged by the backend.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>Clear selection</Button>
+              <Button variant="danger" size="sm" onClick={handleBulkDelete}>
+                {ICONS.trash}
+                Delete selected
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <StatCard label="Total Records" value={records.length} accent="blue"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>} />
-        <StatCard label="Employees" value={uniqueEmployees} accent="indigo"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg>} />
-        <StatCard label="Check Ins" value={totalCheckIns} accent="green"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>} />
-        <StatCard label="Check Outs" value={totalCheckOuts} accent="blue"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 14l2-2m0 0l2-2m-2 2l2-2m-2 2l-2-2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>} />
-      </div>
-
-      <div className="card p-4">
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="flex bg-gray-100 rounded-lg p-0.5">
-            <button onClick={() => setShowSummary(false)} className={tabBtn(!showSummary)}>Raw Records</button>
-            <button onClick={() => setShowSummary(true)} className={tabBtn(showSummary)}>Daily Summary</button>
-          </div>
-          <p className="text-[11px] text-gray-400 leading-snug max-w-xs">
-            {showSummary
-              ? 'Organized view — device mistakes like a second check-in where a check-out was intended are auto-fixed, and overtime counts only after office hours.'
-              : 'Raw view — every punch exactly as recorded by the device, with auto-fixed and excluded entries flagged.'}
-          </p>
-          <div className="flex-1" />
-          <div className="w-48">
-            <label className="label">Date</label>
-            <div className="flex items-center rounded-lg border border-gray-200 bg-white overflow-hidden">
-              <button type="button" onClick={() => setDate(addDays(date, -1))} title="Previous day" aria-label="Previous day" className="px-2 py-1.5 text-gray-500 hover:bg-gray-100 transition-colors">
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
-              </button>
-              {isBs ? (
-                <BsDatePicker value={date ? adToBs(date) : ''} onChange={(bs) => setDate(bsToAd(bs))} className="flex-1" />
-              ) : (
-                <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="flex-1 px-1.5 py-1.5 text-xs focus:outline-none" />
-              )}
-              <button type="button" onClick={() => setDate(addDays(date, 1))} title="Next day" aria-label="Next day" className="px-2 py-1.5 text-gray-500 hover:bg-gray-100 border-l border-gray-200 transition-colors">
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
-              </button>
-            </div>
-          </div>
-          <div className="w-44">
-            <label className="label">Department</label>
-            <select value={filterDept} onChange={(e) => setFilterDept(e.target.value)} className="select">
-              <option value="">All departments</option>
-              {departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-          </div>
-          {!showSummary && (
-            <div className="w-48">
-              <label className="label">Employee</label>
-              <select value={filterEmp} onChange={(e) => setFilterEmp(e.target.value)} className="select">
-                <option value="">All employees</option>
-                {employees.map(e => <option key={e.id} value={e.id}>{e.first_name} {e.last_name}</option>)}
-              </select>
-            </div>
-          )}
-          <Button variant="secondary" size="sm" className="mt-5" onClick={showSummary ? loadDailySummary : loadRecords}>
-            {ICONS.refresh} Refresh
-          </Button>
-        </div>
-      </div>
-
-      <Modal open={showAdd} title="Add Attendance Record" subtitle="Manually create a single attendance entry" onClose={() => setShowAdd(false)} footer={
+      <Modal open={showAdd} title="Add Attendance Record" subtitle="Manually create a single attendance entry" onClose={() => { setShowAdd(false); setError(''); }} footer={
         <>
           <Button variant="secondary" onClick={() => setShowAdd(false)}>Cancel</Button>
           <Button type="submit" form="addForm">Add Record</Button>
         </>
       }>
         <form id="addForm" onSubmit={handleAdd} className="space-y-4">
+          {error && <Alert variant="danger">{error}</Alert>}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Select label="Employee *" required value={addForm.employee_id} onChange={(e) => setAddForm({ ...addForm, employee_id: e.target.value })}>
               <option value="">Select employee</option>
@@ -506,13 +985,14 @@ export default function Attendance() {
         </form>
       </Modal>
 
-      <Modal open={showBulkMark} title="Bulk Mark Attendance" subtitle="Mark check-in/out for multiple employees at once" onClose={() => setShowBulkMark(false)} footer={
+      <Modal open={showBulkMark} title="Bulk Mark Attendance" subtitle="Mark check-in/out for multiple employees at once" onClose={() => { setShowBulkMark(false); setError(''); }} footer={
         <>
           <Button variant="secondary" onClick={() => setShowBulkMark(false)}>Cancel</Button>
           <Button variant="success" type="submit" form="bulkForm">Mark Attendance</Button>
         </>
       }>
         <form id="bulkForm" onSubmit={handleBulkMark} className="space-y-4">
+          {error && <Alert variant="danger">{error}</Alert>}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             {isBs ? (
               <div>
@@ -575,8 +1055,9 @@ export default function Attendance() {
           </>
         }>
         <form id="correctionForm" onSubmit={saveCorrection} className="space-y-4">
+          {error && <Alert variant="danger">{error}</Alert>}
           <Select label="Day Status *" value={correctionForm.status} onChange={(e) => setCorrectionForm({ ...correctionForm, status: e.target.value })}>
-            <option value="">No correction (auto-detected)</option>
+            <option value="">Clear correction (auto-detect)</option>
             {CORRECTION_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </Select>
           <Input label="Note" value={correctionForm.note} onChange={(e) => setCorrectionForm({ ...correctionForm, note: e.target.value })} placeholder="Optional note for the audit trail" />
@@ -587,27 +1068,27 @@ export default function Attendance() {
         </form>
       </Modal>
 
-      {showSummary && totalRepairs > 0 && (
+      {recordView === 'day' && totalRepairs > 0 && (
         <div className="card !p-3 flex items-center gap-3 border-amber-200 bg-amber-50">
           <svg className="w-5 h-5 text-amber-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
           <p className="text-amber-700 text-sm flex-1">
-            {totalRepairs} mis-typed device punch{totalRepairs === 1 ? '' : 'es'} auto-fixed in this summary. View <button onClick={() => setShowSummary(false)} className="underline font-semibold">Raw Records</button> to see each original entry and why it was fixed.
+            {totalRepairs} mis-typed device punch{totalRepairs === 1 ? '' : 'es'} auto-fixed in this summary. View <button onClick={() => setRecordView('records')} className="underline font-semibold">Punch Records</button> to see each original entry and why it was fixed.
           </p>
         </div>
       )}
 
-      {showSummary ? (
+      {recordView === 'day' ? (
         <div className="card overflow-hidden">
           {loadingSummary ? (
             <LoadingScreen message="Loading summary..." />
-          ) : dailySummary.length === 0 ? (
+          ) : filteredDailySummary.length === 0 ? (
             <EmptyState
               icon={<svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>}
               title="No summary data"
               message="No summary data for this date" />
           ) : (
             <div className="p-4">
-              {dailySummary.map((emp) => {
+              {filteredDailySummary.map((emp) => {
                 const fmt = (dt) => dt ? new Date(dt).toLocaleString('en-US', { hour: '2-digit', minute: '2-digit' }) : '---';
                 const fmtFull = (dt) => dt ? new Date(dt).toLocaleString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '---';
 
@@ -763,19 +1244,171 @@ export default function Attendance() {
             </div>
           )}
         </div>
-      ) : (
+      ) : recordView === 'employees' && matrixDates.length > 0 ? (
+        <div className="card overflow-hidden">
+          <div className="border-b border-gray-100 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-gray-800">Attendance by day</h3>
+              <p className="text-xs text-gray-500">Select a date heading to sort by its first recorded punch. Dates show English and Bikram Sambat.</p>
+            </div>
+            <span className="text-xs text-gray-500">{sortedMatrixEmployees.length} employees · {matrixDates.length} days</span>
+          </div>
+          <div className="table-wrap max-h-[70vh]">
+            <table className="table min-w-max">
+              <thead className="sticky top-0 z-20">
+                <tr>
+                  <th className="th sticky left-0 z-30 min-w-56 bg-slate-50">
+                    <button type="button" onClick={() => toggleSort(matrixSort, setMatrixSort, 'name')} aria-label={`Sort by employee name ${sortIndicator(matrixSort, 'name')}`} className="font-semibold hover:text-blue-700">
+                      Employee {sortIndicator(matrixSort, 'name')}
+                    </button>
+                  </th>
+                  {matrixDates.map((day, index) => {
+                    const [bsYear, bsMonth, bsDay] = adToBs(day).split('-').map(Number);
+                    const englishDate = formatEnglishDate(day);
+                    const nepaliDate = `${bsMonthName(bsMonth)} ${bsDay}${bsYear ? `, ${bsYear}` : ''}`;
+                    return (
+                      <th key={day} className="th min-w-28 px-2 text-center">
+                        <button type="button" onClick={() => toggleSort(matrixSort, setMatrixSort, day)}
+                          aria-label={`Sort by ${englishDate}, ${nepaliDate} ${sortIndicator(matrixSort, day)}`}
+                          className="flex w-full flex-col items-center gap-0.5 hover:text-blue-700">
+                          <span className="font-bold text-slate-700">D{index + 1} {sortIndicator(matrixSort, day)}</span>
+                          <span className="text-[10px] font-medium text-slate-600">{englishDate}</span>
+                          <span className="text-[10px] text-indigo-600">{nepaliDate}</span>
+                        </button>
+                      </th>
+                    );
+                  })}
+                  <th className="th min-w-20 text-center">Days</th>
+                  <th className="th min-w-20 text-center">Punches</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  <tr><td colSpan={matrixDates.length + 3}><LoadingScreen message="Loading attendance matrix..." /></td></tr>
+                ) : sortedMatrixEmployees.length === 0 ? (
+                  <tr><td colSpan={matrixDates.length + 3}><EmptyState title="No employees found" message="No employees match the current filters." /></td></tr>
+                ) : sortedMatrixEmployees.map((employee) => {
+                  const daysWithRecords = matrixDates.filter((day) => employee.dayRecords.has(day)).length;
+                  return (
+                    <tr key={employee.employee_id} className="tr-hover">
+                      <td className="td sticky left-0 z-10 min-w-56 bg-white">
+                        <div className="font-medium text-gray-800">{employee.emp_name}</div>
+                        <div className="text-[10px] font-mono text-gray-400">{employee.emp_code} · {employee.department_name || 'No department'}</div>
+                      </td>
+                      {matrixDates.map((day) => {
+                        const dayRecords = employee.dayRecords.get(day) || [];
+                        const checkIns = dayRecords.filter((record) => record.check_type === 'check_in');
+                        const checkOuts = dayRecords.filter((record) => record.check_type === 'check_out');
+                        const firstIn = checkIns.map((record) => record.check_time).sort()[0];
+                        const lastOut = checkOuts.map((record) => record.check_time).sort().at(-1);
+                        return (
+                          <td key={day} className={`td min-w-28 px-2 text-center ${dayRecords.length ? 'bg-emerald-50/50' : ''}`}>
+                            <button type="button" disabled={!dayRecords.length}
+                              onClick={() => { setDate(day); setPeriod('day'); setRecordView('day'); }}
+                              aria-label={dayRecords.length ? `${formatEnglishDate(day)} ${formatBsDate(day)}, ${checkIns.length} check-ins, ${checkOuts.length} check-outs. Open day summary.` : `${formatEnglishDate(day)} ${formatBsDate(day)}, no punches recorded`}
+                              className={`flex w-full flex-col items-center gap-0.5 rounded px-1 py-1 text-[10px] ${dayRecords.length ? 'hover:bg-emerald-100' : 'cursor-default text-gray-300'}`}>
+                              {firstIn && <span className="text-emerald-700">IN {formatClock(firstIn)}</span>}
+                              {lastOut && <span className="text-blue-700">OUT {formatClock(lastOut)}</span>}
+                              {dayRecords.length > (checkIns.length ? 1 : 0) + (checkOuts.length ? 1 : 0) && (
+                                <span className="text-gray-500">+{dayRecords.length - (checkIns.length ? 1 : 0) - (checkOuts.length ? 1 : 0)} punches</span>
+                              )}
+                              {!dayRecords.length && <span>—</span>}
+                            </button>
+                          </td>
+                        );
+                      })}
+                      <td className="td text-center font-medium text-gray-700">{daysWithRecords}</td>
+                      <td className="td text-center font-medium text-gray-700">{employee.records}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : recordView === 'employees' ? (
         <div className="card overflow-hidden">
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th className="th w-10"><input type="checkbox" checked={selected.size === records.length && records.length > 0} onChange={toggleSelectAll} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" /></th>
-                  <th className="th">Employee</th>
+                  <th className="th">
+                    <button type="button" onClick={() => toggleSort(employeeSort, setEmployeeSort, 'name')} aria-label={`Sort employees ${sortIndicator(employeeSort, 'name')}`} className="font-semibold hover:text-blue-700">
+                      Employee {sortIndicator(employeeSort, 'name')}
+                    </button>
+                  </th>
+                  <th className="th">Department</th>
+                  <th className="th">
+                    <button type="button" onClick={() => toggleSort(employeeSort, setEmployeeSort, 'days')} className="font-semibold hover:text-blue-700">
+                      Active Days {sortIndicator(employeeSort, 'days')}
+                    </button>
+                  </th>
+                  <th className="th">
+                    <button type="button" onClick={() => toggleSort(employeeSort, setEmployeeSort, 'records')} className="font-semibold hover:text-blue-700">
+                      Punches {sortIndicator(employeeSort, 'records')}
+                    </button>
+                  </th>
+                  <th className="th">Check Ins</th>
+                  <th className="th">Check Outs</th>
+                  <th className="th">First Record</th>
+                  <th className="th">
+                    <button type="button" onClick={() => toggleSort(employeeSort, setEmployeeSort, 'last_record')} className="font-semibold hover:text-blue-700">
+                      Latest Record {sortIndicator(employeeSort, 'last_record')}
+                    </button>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  <tr><td colSpan="8"><LoadingScreen message="Loading employee summary..." /></td></tr>
+                ) : sortedEmployeeSummary.length === 0 ? (
+                  <tr><td colSpan="8"><EmptyState title="No employee attendance" message={`No attendance records found for ${rangeLabel.toLowerCase()}.`} /></td></tr>
+                ) : sortedEmployeeSummary.map((employee) => (
+                  <tr key={employee.employee_id} className="tr-hover">
+                    <td className="td">
+                      <button type="button" onClick={() => { setFilterEmp(String(employee.employee_id)); setRecordView('records'); }} className="text-left">
+                        <span className="block font-medium text-gray-800 hover:text-blue-700">{employee.emp_name}</span>
+                        <span className="text-gray-400 text-[10px] font-mono">{employee.emp_code}</span>
+                      </button>
+                    </td>
+                    <td className="td text-gray-500 text-xs">{employee.department_name || '—'}</td>
+                    <td className="td text-gray-700">{employee.days}</td>
+                    <td className="td text-gray-700">{employee.records}</td>
+                    <td className="td text-emerald-700">{employee.check_ins}</td>
+                    <td className="td text-blue-700">{employee.check_outs}</td>
+                    {[employee.first_record, employee.last_record].map((dateTime, index) => (
+                      <td key={index} className="td text-xs">
+                        <span className="block text-gray-700">{formatEnglishDate(dateTime)}</span>
+                        <span className="block text-gray-500">{formatBsDate(dateTime)} · {formatClock(dateTime)}</span>
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <div className="attendance-records-card">
+          <div className="table-wrap">
+            <table className="attendance-records-table">
+              <thead>
+                <tr>
+                  <th className="th w-10"><input type="checkbox" aria-label="Select all attendance records" checked={selected.size === records.length && records.length > 0} onChange={toggleSelectAll} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" /></th>
+                  <th className="th">
+                    <button type="button" onClick={() => toggleSort(recordSort, setRecordSort, 'employee')} aria-label={`Sort records by employee ${sortIndicator(recordSort, 'employee')}`} className="font-semibold hover:text-blue-700">
+                      Employee {sortIndicator(recordSort, 'employee')}
+                    </button>
+                  </th>
                   <th className="th">Department</th>
                   <th className="th">Mode</th>
                   <th className="th">Type</th>
                   <th className="th">Status</th>
-                  <th className="th">Time</th>
+                  <th className="th">
+                    <button type="button" onClick={() => toggleSort(recordSort, setRecordSort, 'check_time')} aria-label={`Sort records by date and time ${sortIndicator(recordSort, 'check_time')}`} className="font-semibold hover:text-blue-700">
+                      Date &amp; Time {sortIndicator(recordSort, 'check_time')}
+                    </button>
+                  </th>
                   <th className="th">Source</th>
                   <th className="th">Notes</th>
                   <th className="th text-right">Actions</th>
@@ -789,16 +1422,16 @@ export default function Attendance() {
                     <EmptyState
                       icon={<svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>}
                       title="No attendance records"
-                      message="No attendance records for this date" />
+                      message={`No attendance records for ${rangeLabel.toLowerCase()}`} />
                   </td></tr>
                 ) : (
-                  records.map(rec => {
+                  sortedRecords.map(rec => {
                     const status = getRecordStatus(rec);
                     return (
                       <tr key={rec.id} className={`tr-hover ${selected.has(rec.id) ? '!bg-blue-50' : ''}`}>
                         {editingId === rec.id ? (
                           <>
-                            <td className="td"><input type="checkbox" checked className="rounded" disabled /></td>
+                            <td className="td"><input type="checkbox" aria-label={`Selected attendance record for ${rec.emp_name}`} checked className="rounded" disabled /></td>
                             <td className="td font-medium"><span className="text-gray-400 text-xs mr-1 font-mono">{rec.emp_code}</span>{rec.emp_name}</td>
                             <td className="td text-gray-500 text-xs">{rec.department_name || '—'}</td>
                             <td className="td">
@@ -834,7 +1467,7 @@ export default function Attendance() {
                         ) : (
                           <>
                             <td className="td">
-                              <input type="checkbox" checked={selected.has(rec.id)} onChange={() => toggleSelect(rec.id)} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
+                              <input type="checkbox" aria-label={`Select attendance record for ${rec.emp_name} at ${rec.check_time}`} checked={selected.has(rec.id)} onChange={() => toggleSelect(rec.id)} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
                             </td>
                             <td className="td">
                               <div className="flex items-center gap-2">
@@ -867,7 +1500,10 @@ export default function Attendance() {
                             <td className="td">
                               {status === 'late' ? <span className="badge-yellow !text-[10px]">Late</span> : status === 'on_time' ? <span className="badge-green !text-[10px]">On Time</span> : <span className="text-gray-400 text-xs">—</span>}
                             </td>
-                            <td className="td font-mono text-xs text-gray-600">{formatTime(rec.check_time)}</td>
+                            <td className="td text-xs">
+                              <span className="block text-gray-700">{formatEnglishDate(rec.check_time)}</span>
+                              <span className="block font-mono text-gray-500">{formatBsDate(rec.check_time)} · {formatClock(rec.check_time)}</span>
+                            </td>
                             <td className="td">
                               <span className={`text-xs font-medium ${rec.source === 'device' ? 'text-purple-600' : rec.source === 'override' ? 'text-orange-600' : 'text-gray-500'}`}>{rec.source}</span>
                             </td>

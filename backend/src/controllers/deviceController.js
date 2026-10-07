@@ -5,6 +5,56 @@ const connectionManager = require('../services/device/connectionManager');
 const { getCachedSettings } = require('../services/settings');
 const { startAutoSync, stopAutoSync, getAutoSyncStatus } = require('../services/device/syncService');
 const { parseId, isValidIp } = require('../utils/validate');
+const { testConnection, normalizePort, getDeviceInformation, managedConnectionTestResult } = require('../services/device/deviceDiagnostics');
+
+
+async function testDeviceConnection(req, res) {
+  try {
+    const ip_address = req.body?.ip_address;
+    const port = normalizePort(req.body?.port ?? 4370);
+    if (!ip_address || !isValidIp(ip_address)) {
+      return res.status(400).json({ error: 'A valid IP address is required.' });
+    }
+    const result = await testConnection({ ip_address, port });
+    res.json({ message: 'Device is reachable and responded to the ZKTeco handshake.', result });
+  } catch (error) {
+    console.warn('Test device connection failed:', error.message);
+    res.status(400).json({
+      error: error.message || 'Device connection test failed.',
+      result: { reachable: false, handshake: false },
+    });
+  }
+}
+
+async function testSavedDeviceConnection(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
+    const device = deviceRepository.findById(id);
+    if (!device) return res.status(404).json({ error: 'Device not found.' });
+
+    // Do not open a second ZKTeco socket when this device is already held by
+    // the realtime ConnectionManager. Some terminals allow only one active
+    // command/session reliably, so a second handshake can fail even while the
+    // managed realtime session is healthy.
+    const managedResult = managedConnectionTestResult(connectionManager.getStatus(id));
+    if (managedResult) {
+      return res.json({
+        message: 'Device is already connected through the managed realtime session.',
+        result: managedResult,
+      });
+    }
+
+    const result = await testConnection({ ip_address: device.ip_address, port: device.port });
+    res.json({ message: 'Device is reachable and responded to the ZKTeco handshake.', result });
+  } catch (error) {
+    console.warn('Test saved device connection failed:', error.message);
+    res.status(400).json({
+      error: error.message || 'Device connection test failed.',
+      result: { reachable: false, handshake: false },
+    });
+  }
+}
 
 async function listDevices(req, res) {
   try {
@@ -75,6 +125,7 @@ async function connectDevice(req, res) {
     const existing = deviceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
     const result = await connectionManager.connect(id);
+    await startAutoSync(id);
     const status = connectionManager.getStatus(id);
     res.json({ message: 'Device connected', status, result });
   } catch (error) {
@@ -94,6 +145,21 @@ async function disconnectDevice(req, res) {
   } catch (error) {
     console.error('Disconnect device error:', error);
     res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+
+async function deviceInfo(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
+    const device = deviceRepository.findById(id);
+    if (!device) return res.status(404).json({ error: 'Device not found.' });
+    const info = await getDeviceInformation(id, device);
+    res.json({ info });
+  } catch (error) {
+    console.error('Device info error:', error);
+    res.status(503).json({ error: error.message || 'Unable to read device information.' });
   }
 }
 
@@ -173,7 +239,8 @@ async function toggleAutoSync(req, res) {
 
 module.exports = {
   listDevices, createDevice, updateDevice, deleteDevice,
-  connectDevice, disconnectDevice, deviceStatus,
+  testDeviceConnection, testSavedDeviceConnection,
+  connectDevice, disconnectDevice, deviceStatus, deviceInfo,
   pullLogsFromDevice, syncLogsToDatabase,
   getAutoSyncStatus: getAutoSyncStatusCtrl, toggleAutoSync,
 };

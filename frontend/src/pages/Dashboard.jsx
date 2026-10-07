@@ -1,27 +1,45 @@
-import { useEffect, useState, useRef, useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import api from '../services/api';
-import { useDateSystem } from '../context/DateSystemContext';
 import { getSocket } from '../services/socket';
+import { useDateSystem } from '../context/DateSystemContext';
 import { todayLocal, toDateStrLocal } from '../utils/date';
 import { adToBs, bsToAd } from '../utils/bikramSambat';
 import BsDatePicker from '../components/ui/BsDatePicker';
-import StatCard from '../components/ui/StatCard';
+import Alert from '../components/ui/Alert';
+import Badge from '../components/ui/Badge';
 import Button from '../components/ui/Button';
+import Card from '../components/ui/Card';
+import PageHeader from '../components/ui/PageHeader';
+import Section from '../components/ui/Section';
+import StatCard from '../components/ui/StatCard';
 import { LoadingScreen } from '../components/ui/Spinner';
-import {
-  ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid,
-  PieChart, Pie, Cell, BarChart, Bar, Legend,
-} from 'recharts';
-
-const PIE_COLORS = { present: '#10b981', absent: '#ef4444', partial: '#f59e0b' };
 
 function lastNDays(n) {
   return Array.from({ length: n }, (_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() - (n - 1 - i));
-    return toDateStrLocal(d);
+    const date = new Date();
+    date.setDate(date.getDate() - (n - 1 - i));
+    return toDateStrLocal(date);
   });
 }
+
+const PRESENT_STATUSES = new Set([
+  'present',
+  'partial',
+  'half_day',
+  'official_duty',
+  'work_from_home',
+  'training',
+  'business_trip',
+]);
 
 export default function Dashboard() {
   const [stats, setStats] = useState(null);
@@ -30,24 +48,54 @@ export default function Dashboard() {
   const [trend, setTrend] = useState([]);
   const [dayInfo, setDayInfo] = useState({ is_weekend: false, is_holiday: false });
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadWarning, setLoadWarning] = useState('');
   const [date, setDate] = useState(todayLocal());
-  const [deviceInfo, setDeviceInfo] = useState({ status: 'offline', lastSyncAt: null, lastSyncCount: 0, deviceName: null });
+  const [deviceInfo, setDeviceInfo] = useState({
+    status: 'offline',
+    lastSyncAt: null,
+    lastSyncCount: 0,
+    deviceName: null,
+  });
   const [settings, setSettings] = useState(null);
   const [liveFeed, setLiveFeed] = useState([]);
   const { isBs, fmtDate, fmtDateShort } = useDateSystem();
   const feedRef = useRef(null);
 
   const loadDashboardData = useCallback(async () => {
+    setRefreshing(true);
     try {
-      const [statsRes, summaryRes, recordsRes, settingsRes, trendRes] = await Promise.allSettled([
+      const results = await Promise.allSettled([
         api.get('/attendance/stats', { params: { date } }),
         api.get('/attendance/summary', { params: { date } }),
         api.get('/attendance', { params: { date } }),
-        api.get('/settings').catch(() => ({ data: { settings: {} } })),
-        Promise.all(lastNDays(7).map((d) => api.get('/attendance/stats', { params: { date: d } }))),
+        api.get('/settings'),
+        Promise.all(lastNDays(7).map((day) => api.get('/attendance/stats', { params: { date: day } }))),
+        api.get('/devices'),
       ]);
 
+      const [statsRes, summaryRes, recordsRes, settingsRes, trendRes, devicesRes] = results;
+      const resources = [
+        ['attendance stats', statsRes],
+        ['attendance summary', summaryRes],
+        ['attendance records', recordsRes],
+        ['settings', settingsRes],
+        ['attendance trend', trendRes],
+        ['device status', devicesRes],
+      ];
+
+      const failed = resources.filter(([, result]) => result.status === 'rejected');
+      failed.forEach(([resource, result]) => {
+        console.error(`[Dashboard] Failed to load ${resource}:`, result.reason);
+      });
+      setLoadWarning(
+        failed.length > 0
+          ? `${failed.length} dashboard source${failed.length === 1 ? '' : 's'} could not be refreshed. Existing data is kept where available.`
+          : ''
+      );
+
       if (statsRes.status === 'fulfilled') setStats(statsRes.value.data);
+
       if (summaryRes.status === 'fulfilled') {
         setSummary(summaryRes.value.data.summary || []);
         setDayInfo({
@@ -55,25 +103,51 @@ export default function Dashboard() {
           is_holiday: !!summaryRes.value.data.is_holiday,
         });
       }
-      if (recordsRes.status === 'fulfilled') setRecentRecords(recordsRes.value.data.records || []);
-      if (settingsRes.status === 'fulfilled') setSettings(settingsRes.value.data.settings);
+
+      if (recordsRes.status === 'fulfilled') {
+        setRecentRecords(recordsRes.value.data.records || []);
+      }
+
+      if (settingsRes.status === 'fulfilled') {
+        setSettings(settingsRes.value.data.settings);
+      }
 
       if (trendRes.status === 'fulfilled') {
         const days = lastNDays(7);
-        setTrend(days.map((d, i) => {
-          const s = trendRes.value[i]?.data || {};
+        setTrend(days.map((day, index) => {
+          const data = trendRes.value[index]?.data || {};
           return {
-            day: new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short' }),
-            date: d,
-            Present: s.present || 0,
-            Absent: (s.is_weekend || s.is_holiday) ? 0 : (s.absent || 0),
+            day: new Date(day + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short' }),
+            date: day,
+            Present: data.presentCount || 0,
+            Absent: (data.is_weekend || data.is_holiday) ? 0 : (data.absentCount || 0),
           };
         }));
       }
-    } catch (err) {
-      console.error(err);
+
+      if (devicesRes.status === 'fulfilled') {
+        const devices = devicesRes.value.data.devices || [];
+        const device = devices.find((item) => item.is_online) || devices[0];
+        setDeviceInfo(device ? {
+          status: device.sync_status?.status && device.sync_status.status !== 'inactive'
+            ? device.sync_status.status
+            : device.connection_status || (device.is_online ? 'connected' : 'offline'),
+          lastSyncAt: device.sync_status?.lastSyncAt || device.last_sync_at || null,
+          lastSyncCount: device.sync_status?.lastSyncCount || 0,
+          deviceName: device.name,
+        } : {
+          status: 'offline',
+          lastSyncAt: null,
+          lastSyncCount: 0,
+          deviceName: null,
+        });
+      }
+    } catch (error) {
+      console.error(error);
+      setLoadWarning('Dashboard data could not be refreshed.');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [date]);
 
@@ -83,24 +157,26 @@ export default function Dashboard() {
 
   useEffect(() => {
     const socket = getSocket();
-    if (!socket) return;
+    if (!socket) return undefined;
 
     function onAttendanceNew(data) {
       const { record } = data;
       if (!record) return;
 
-      const recDate = record.check_time ? toDateStrLocal(new Date(record.check_time)) : null;
-      if (recDate === date) {
-        setRecentRecords(prev => {
-          const exists = prev.some(r => r.id === record.id);
-          if (exists) return prev;
-          return [record, ...prev].slice(0, 100);
+      const recordDate = record.check_time
+        ? toDateStrLocal(new Date(record.check_time))
+        : null;
+
+      if (recordDate === date) {
+        setRecentRecords((previous) => {
+          if (previous.some((item) => item.id === record.id)) return previous;
+          return [record, ...previous].slice(0, 100);
         });
       }
 
-      setLiveFeed(prev => {
+      setLiveFeed((previous) => {
         const item = {
-          id: record.id + '-' + Date.now(),
+          id: String(record.id) + '-' + String(Date.now()),
           emp_name: record.emp_name,
           emp_code: record.emp_code,
           check_type: record.check_type,
@@ -108,10 +184,10 @@ export default function Dashboard() {
           source: record.source,
           device_name: data.deviceInfo?.name || null,
         };
-        return [item, ...prev].slice(0, 50);
+        return [item, ...previous].slice(0, 50);
       });
 
-      if (recDate === date) loadDashboardData();
+      if (recordDate === date) loadDashboardData();
     }
 
     function onDeviceStatus(data) {
@@ -121,8 +197,9 @@ export default function Dashboard() {
         lastSyncCount: data.lastSyncCount || 0,
         deviceName: data.deviceName,
       });
+
       if (data.status === 'offline' || data.status === 'disconnected') {
-        setTimeout(() => loadDashboardData(), 1000);
+        window.setTimeout(() => loadDashboardData(), 1000);
       }
     }
 
@@ -139,373 +216,409 @@ export default function Dashboard() {
     if (feedRef.current) feedRef.current.scrollTop = 0;
   }, [liveFeed]);
 
-  function formatTime(dt) {
-    if (!dt) return '---';
-    return new Date(dt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+  function formatTime(value) {
+    if (!value) return '—';
+    return new Date(value).toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
   }
 
-  function formatDateTime(dt) {
-    if (!dt) return '---';
-    return new Date(dt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
+  function formatDateTime(value) {
+    if (!value) return '—';
+    return new Date(value).toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+    });
   }
 
-  function statusBadge() {
-    const s = deviceInfo.status;
-    if (s === 'realtime' || s === 'connected') return { color: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', label: 'Device Connected' };
-    if (s === 'syncing' || s === 'polling') return { color: 'bg-blue-50 text-blue-700 border-blue-200', dot: 'bg-blue-500 animate-pulse', label: s === 'syncing' ? 'Syncing...' : 'Watching...' };
-    if (s === 'connecting') return { color: 'bg-amber-50 text-amber-700 border-amber-200', dot: 'bg-amber-500 animate-pulse', label: 'Connecting...' };
-    if (s === 'error') return { color: 'bg-red-50 text-red-700 border-red-200', dot: 'bg-red-500', label: 'Device Error' };
-    return { color: 'bg-gray-100 text-gray-500 border-gray-200', dot: 'bg-gray-400', label: 'Device Offline' };
+  function getDeviceStatus() {
+    const status = deviceInfo.status;
+    if (status === 'realtime' || status === 'connected') {
+      return { variant: 'green', label: 'Connected' };
+    }
+    if (status === 'syncing' || status === 'polling') {
+      return { variant: 'blue', label: status === 'syncing' ? 'Syncing' : 'Watching' };
+    }
+    if (status === 'connecting') return { variant: 'yellow', label: 'Connecting' };
+    if (status === 'error') return { variant: 'red', label: 'Error' };
+    return { variant: 'gray', label: 'Offline' };
   }
 
   if (loading) return <LoadingScreen message="Loading dashboard..." />;
 
-  const badge = statusBadge();
+  const deviceStatus = getDeviceStatus();
   const isNonWorking = dayInfo.is_weekend || dayInfo.is_holiday;
-  const presentList = summary.filter(s => s.status === 'present' || s.status === 'partial');
-  const absentList = summary.filter(s => s.status === 'absent');
-  const partialList = summary.filter(s => s.status === 'partial');
-  const presentCount = stats?.present ?? 0;
-  const totalEmployees = stats?.total_employees ?? 0;
-  const attendanceRate = totalEmployees > 0 ? Math.round((presentCount / totalEmployees) * 100) : 0;
-  const checkedInNow = presentList.filter(s => s.first_check_in && !s.last_check_out).length;
-
-  const pieData = [
-    { name: 'Present', value: presentList.filter(s => s.status === 'present').length, color: PIE_COLORS.present },
-    { name: 'Partial', value: partialList.length, color: PIE_COLORS.partial },
-    { name: 'Absent', value: absentList.length, color: PIE_COLORS.absent },
-  ].filter(d => d.value > 0);
-
-  const barData = [
-    { name: 'Present', value: presentCount, color: '#10b981' },
-    { name: 'Late', value: stats?.late ?? 0, color: '#f59e0b' },
-    { name: 'Absent', value: stats?.absent ?? 0, color: '#ef4444' },
-  ];
+  const presentList = summary.filter((row) => PRESENT_STATUSES.has(row.status));
+  const absentList = summary.filter((row) => row.status === 'absent' || row.status === 'leave');
+  const lateList = summary.filter((row) => row.is_late);
+  const presentCount = stats?.presentCount ?? presentList.length;
+  const totalEmployees = stats?.totalEmployees ?? summary.length;
+  const absentCount = stats?.absentCount ?? absentList.length;
+  const lateCount = stats?.lateCount ?? lateList.length;
+  const attendanceRate = totalEmployees > 0
+    ? Math.round((presentCount / totalEmployees) * 100)
+    : 0;
+  const checkedInNow = presentList.filter(
+    (row) => row.first_check_in && !row.last_check_out
+  ).length;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="page-title">{settings?.company_name || 'Dashboard'}</h2>
-          <p className="page-subtitle">
-            {fmtDate(date)}
-          </p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border ${badge.color}`}>
-            <span className={`w-2 h-2 rounded-full ${badge.dot}`} />
-            {badge.label}
-            {deviceInfo.deviceName && <span className="opacity-60 font-normal">({deviceInfo.deviceName})</span>}
-          </span>
-          {deviceInfo.lastSyncAt && (
-            <span className="text-xs text-gray-400 hidden sm:inline">Last sync: {formatDateTime(deviceInfo.lastSyncAt)}</span>
-          )}
-          {isBs ? (
-            <BsDatePicker value={date ? adToBs(date) : ''} onChange={(bs) => setDate(bsToAd(bs))} className="!w-auto" />
-          ) : (
-            <input type="date" value={date} onChange={e => setDate(e.target.value)} className="input !w-auto" />
-          )}
-          <Button variant="secondary" size="sm" onClick={loadDashboardData} title="Refresh">
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-            </svg>
-            Refresh
-          </Button>
-        </div>
+      <PageHeader
+        eyebrow={settings?.company_name || undefined}
+        title="Dashboard"
+        subtitle={fmtDate(date)}
+        actions={
+          <>
+            {isBs ? (
+              <BsDatePicker
+                value={date ? adToBs(date) : ''}
+                onChange={(bs) => setDate(bsToAd(bs))}
+                className="!w-auto"
+              />
+            ) : (
+              <input
+                type="date"
+                value={date}
+                onChange={(event) => setDate(event.target.value)}
+                className="input !w-auto"
+                aria-label="Dashboard date"
+              />
+            )}
+            <Button variant="secondary" onClick={loadDashboardData} loading={refreshing}>
+              Refresh
+            </Button>
+          </>
+        }
+      />
+
+      {loadWarning && (
+        <Alert
+          variant="warning"
+          title="Some dashboard data is unavailable"
+          actions={<Button variant="ghost" size="sm" onClick={loadDashboardData}>Retry</Button>}
+        >
+          {loadWarning}
+        </Alert>
+      )}
+
+      {isNonWorking && (
+        <Alert variant="info" title={dayInfo.is_holiday ? 'Holiday' : 'Weekend'}>
+          No attendance is expected for this date. Punches are still shown if records exist.
+        </Alert>
+      )}
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard
+          label="Present"
+          value={presentCount}
+          sub={totalEmployees > 0 ? `${attendanceRate}% of ${totalEmployees} staff` : 'No staff configured'}
+          accent="green"
+        />
+        <StatCard
+          label="Absent"
+          value={isNonWorking ? '—' : absentCount}
+          sub={isNonWorking ? 'Non-working day' : 'Needs review today'}
+          accent="red"
+        />
+        <StatCard
+          label="Late"
+          value={lateCount}
+          sub="Past configured threshold"
+          accent="amber"
+        />
+        <StatCard
+          label="Checked in now"
+          value={checkedInNow}
+          sub="Checked in without check-out"
+          accent="blue"
+        />
       </div>
 
-      {settings && (
-        <div className="card !rounded-2xl bg-gradient-to-r from-blue-50 to-indigo-50 border-blue-100 p-4 flex flex-wrap items-center gap-4">
-          <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center shadow-sm">
-            <svg className="w-5 h-5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
+      <Card>
+        <div className="grid gap-5 lg:grid-cols-[1fr_auto] lg:items-center">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div>
+              <p className="text-xs font-medium text-slate-500">Standard shift</p>
+              <p className="mt-1 text-sm font-semibold text-slate-900">
+                {settings?.shift_start || '09:00'} – {settings?.shift_end || '17:00'}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs font-medium text-slate-500">Late threshold</p>
+              <p className="mt-1 text-sm font-semibold text-slate-900">
+                {settings?.late_threshold_minutes ?? 15} minutes
+              </p>
+            </div>
+            <div>
+              <p className="text-xs font-medium text-slate-500">Full day</p>
+              <p className="mt-1 text-sm font-semibold text-slate-900">
+                {settings?.working_hours_full_day || 8} hours
+              </p>
+            </div>
           </div>
-          <div className="flex-1 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
-            <div><span className="text-gray-500">Shift:</span><span className="ml-1.5 font-semibold text-gray-800">{settings.shift_start} – {settings.shift_end}</span></div>
-            <div className="w-px h-4 bg-blue-200 hidden sm:block" />
-            <div><span className="text-gray-500">Late after:</span><span className="ml-1.5 font-semibold text-gray-800">{settings.late_threshold_minutes} min</span></div>
-            <div className="w-px h-4 bg-blue-200 hidden sm:block" />
-            <div><span className="text-gray-500">Full day:</span><span className="ml-1.5 font-semibold text-gray-800">{settings.working_hours_full_day || 8}h</span></div>
-          </div>
-          <div className="text-right">
-            {isNonWorking ? (
-              <>
-                <p className="text-2xl font-bold text-purple-600">{dayInfo.is_holiday ? 'Holiday' : 'Weekend'}</p>
-                <p className="text-[10px] text-gray-500 uppercase tracking-wide">No attendance expected</p>
-              </>
-            ) : (
-              <>
-                <p className="text-2xl font-bold text-blue-600">{attendanceRate}%</p>
-                <p className="text-[10px] text-gray-500 uppercase tracking-wide">Attendance rate</p>
-              </>
+
+          <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+            <span className="text-xs text-slate-500">Device</span>
+            <Badge variant={deviceStatus.variant}>{deviceStatus.label}</Badge>
+            {deviceInfo.deviceName && (
+              <span className="text-xs font-medium text-slate-700">{deviceInfo.deviceName}</span>
+            )}
+            {deviceInfo.lastSyncAt && (
+              <span className="text-xs text-slate-400">
+                Last sync {formatDateTime(deviceInfo.lastSyncAt)}
+              </span>
             )}
           </div>
         </div>
-      )}
+      </Card>
 
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
-        <StatCard label="Total Staff" value={totalEmployees}
-          accent="blue"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg>} />
-        <StatCard label="Present" value={presentCount} accent="green"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>} />
-        <StatCard label="Absent" value={stats?.absent ?? 0} accent="red"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 14l2-2m0 0l2-2m-2 2l2-2m-2 2l-2-2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>} />
-        <StatCard label="Late" value={stats?.late ?? 0} accent="amber"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>} />
-        <StatCard label="On Time" value={stats?.on_time ?? 0} accent="indigo"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" /></svg>} />
-        <StatCard label="Checked In Now" value={checkedInNow} accent={checkedInNow > 0 ? 'green' : 'blue'}
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1" /></svg>} />
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
+        <Card
+          title="7-day attendance trend"
+          subtitle="Present and absent counts. Weekends and holidays are excluded from absence."
+          bodyClassName="p-4"
+        >
+          <div className="h-72">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={trend} margin={{ top: 10, right: 10, bottom: 0, left: -20 }}>
+                <defs>
+                  <linearGradient id="dashboardPresent" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.22} />
+                    <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                  </linearGradient>
+                  <linearGradient id="dashboardAbsent" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#f87171" stopOpacity={0.18} />
+                    <stop offset="95%" stopColor="#f87171" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                <XAxis dataKey="day" tick={{ fontSize: 12, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 12, fill: '#64748b' }} axisLine={false} tickLine={false} allowDecimals={false} />
+                <Tooltip
+                  contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 }}
+                  labelFormatter={(_, points) => {
+                    const pointDate = points?.[0]?.payload?.date;
+                    return pointDate ? fmtDateShort(pointDate) : '';
+                  }}
+                />
+                <Area type="monotone" dataKey="Present" stroke="#059669" strokeWidth={2} fill="url(#dashboardPresent)" />
+                <Area type="monotone" dataKey="Absent" stroke="#ef4444" strokeWidth={2} fill="url(#dashboardAbsent)" />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+
+        <Card title="Needs attention" subtitle="Exceptions worth reviewing for the selected day">
+          <div className="space-y-4">
+            <div className="flex items-center justify-between rounded-xl border border-slate-200 px-4 py-3">
+              <div>
+                <p className="text-sm font-medium text-slate-900">Late arrivals</p>
+                <p className="mt-0.5 text-xs text-slate-500">Past configured threshold</p>
+              </div>
+              <Badge variant={lateCount > 0 ? 'yellow' : 'green'}>{lateCount}</Badge>
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl border border-slate-200 px-4 py-3">
+              <div>
+                <p className="text-sm font-medium text-slate-900">Absent employees</p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {isNonWorking ? 'Not applicable today' : 'No qualifying attendance'}
+                </p>
+              </div>
+              <Badge variant={!isNonWorking && absentCount > 0 ? 'red' : 'gray'}>
+                {isNonWorking ? '—' : absentCount}
+              </Badge>
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl border border-slate-200 px-4 py-3">
+              <div>
+                <p className="text-sm font-medium text-slate-900">Device connection</p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {deviceInfo.deviceName || 'No device selected'}
+                </p>
+              </div>
+              <Badge variant={deviceStatus.variant}>{deviceStatus.label}</Badge>
+            </div>
+          </div>
+        </Card>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-6">
-          <div className="card sm:col-span-2">
-            <div className="card-header">
-              <div>
-                <h3 className="card-title">Attendance Trend</h3>
-                <p className="card-subtitle">Present vs absent over the last 7 days (weekends/holidays excluded from absent)</p>
-              </div>
-              <div className="flex gap-3 text-xs text-gray-500">
-                <span className="flex items-center gap-1.5"><span className="dot bg-emerald-500" />Present</span>
-                <span className="flex items-center gap-1.5"><span className="dot bg-red-400" />Absent</span>
-              </div>
-            </div>
-            <div className="p-4 h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={trend} margin={{ top: 10, right: 10, bottom: 0, left: -20 }}>
-                  <defs>
-                    <linearGradient id="gPresent" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
-                      <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
-                    </linearGradient>
-                    <linearGradient id="gAbsent" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#f87171" stopOpacity={0.3} />
-                      <stop offset="95%" stopColor="#f87171" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" vertical={false} />
-                  <XAxis dataKey="day" tick={{ fontSize: 12, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fontSize: 12, fill: '#94a3b8' }} axisLine={false} tickLine={false} allowDecimals={false} />
-                  <Tooltip contentStyle={{ borderRadius: 12, border: '1px solid #e2e8f0', fontSize: 12 }} labelFormatter={(_, p) => { const d = p?.[0]?.payload?.date; return d ? fmtDateShort(d) : ''; }} />
-                  <Area type="monotone" dataKey="Present" stroke="#10b981" strokeWidth={2} fill="url(#gPresent)" />
-                  <Area type="monotone" dataKey="Absent" stroke="#f87171" strokeWidth={2} fill="url(#gAbsent)" />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-            <p className="px-4 pb-3 text-[10px] text-gray-400">Weekends and holidays show no absent count.</p>
-          </div>
-
-          <div className="card">
-            <div className="card-header">
-              <div>
-                <h3 className="card-title">Today's Status</h3>
-                <p className="card-subtitle">Present, partial and absent split</p>
-              </div>
-            </div>
-            <div className="p-4 h-56 flex items-center justify-center">
-              {pieData.length === 0 ? (
-                <p className="text-sm text-gray-400">{isNonWorking ? 'No attendance expected today' : 'No data for today yet'}</p>
-              ) : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie data={pieData} dataKey="value" nameKey="name" innerRadius={45} outerRadius={75} paddingAngle={3} strokeWidth={0}>
-                      {pieData.map(entry => <Cell key={entry.name} fill={entry.color} />)}
-                    </Pie>
-                    <Tooltip contentStyle={{ borderRadius: 12, border: '1px solid #e2e8f0', fontSize: 12 }} />
-                    <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
-                  </PieChart>
-                </ResponsiveContainer>
-              )}
-            </div>
-          </div>
-
-          <div className="card">
-            <div className="card-header">
-              <div>
-                <h3 className="card-title">Daily Comparison</h3>
-                <p className="card-subtitle">Present, late and absent counts</p>
-              </div>
-            </div>
-            <div className="p-4 h-56">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={barData} margin={{ top: 10, right: 10, bottom: 0, left: -20 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" vertical={false} />
-                  <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fontSize: 12, fill: '#94a3b8' }} axisLine={false} tickLine={false} allowDecimals={false} />
-                  <Tooltip contentStyle={{ borderRadius: 12, border: '1px solid #e2e8f0', fontSize: 12 }} cursor={{ fill: '#f8fafc' }} />
-                  <Bar dataKey="value" radius={[8, 8, 0, 0]} maxBarSize={56}>
-                    {barData.map(entry => <Cell key={entry.name} fill={entry.color} />)}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </div>
-
-        <div className="space-y-6">
-          <div className="card overflow-hidden">
-            <div className="card-header">
-              <div className="flex items-center gap-2">
-                <span className="dot bg-purple-500 animate-pulse" />
-                <h3 className="card-title">Live Activity Feed</h3>
-              </div>
-              {liveFeed.length > 0 && <span className="badge-purple animate-pulse">LIVE</span>}
-            </div>
-            <div ref={feedRef} className="max-h-[26rem] overflow-y-auto">
-              {liveFeed.length === 0 ? (
-                <div className="empty">Waiting for live scans…</div>
-              ) : (
-                <div className="divide-y divide-gray-100">
-                  {liveFeed.map((item) => (
-                    <div key={item.id} className="px-5 py-3 hover:bg-blue-50/40 transition-colors">
-                      <div className="flex items-center gap-3">
-                        <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${item.check_type === 'check_in' ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'}`}>
-                          {(item.emp_name || '?')[0]}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-gray-800 truncate">{item.emp_name}</p>
-                          <p className="text-[10px] text-gray-400">{item.emp_code}</p>
-                        </div>
-                        <div className="text-right flex-shrink-0">
-                          <span className={`badge ${item.check_type === 'check_in' ? 'badge-green' : 'badge-blue'} !text-[10px]`}>
-                            {item.check_type === 'check_in' ? 'In' : 'Out'}
-                          </span>
-                          <p className="text-[10px] text-gray-400 mt-0.5">{formatTime(item.check_time)}</p>
-                        </div>
-                      </div>
-                      {item.device_name && <p className="text-[10px] text-gray-300 mt-1 ml-11">{item.device_name}</p>}
+      <div className="grid gap-6 xl:grid-cols-2">
+        <Card
+          title="Live activity"
+          subtitle="New scans received while this dashboard is open"
+          actions={liveFeed.length > 0 ? <Badge variant="purple">Live</Badge> : null}
+          bodyClassName="p-0"
+        >
+          <div ref={feedRef} className="max-h-80 overflow-y-auto">
+            {liveFeed.length === 0 ? (
+              <div className="empty">Waiting for live scans…</div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {liveFeed.map((item) => (
+                  <div key={item.id} className="flex items-center gap-3 px-5 py-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-700">
+                      {(item.emp_name || '?')[0]}
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {recentRecords.length > 0 && (
-            <div className="card overflow-hidden">
-              <div className="card-header">
-                <h3 className="card-title">Today's Records ({recentRecords.length})</h3>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-slate-900">{item.emp_name}</p>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {item.emp_code}{item.device_name ? ` · ${item.device_name}` : ''}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <Badge variant={item.check_type === 'check_in' ? 'green' : 'blue'}>
+                        {item.check_type === 'check_in' ? 'In' : 'Out'}
+                      </Badge>
+                      <p className="mt-1 text-xs text-slate-500">{formatTime(item.check_time)}</p>
+                    </div>
+                  </div>
+                ))}
               </div>
-              <div className="max-h-64 overflow-y-auto">
+            )}
+          </div>
+        </Card>
+
+        <Card
+          title="Recent records"
+          subtitle={recentRecords.length > 0
+            ? `Latest ${Math.min(recentRecords.length, 10)} of ${recentRecords.length} records`
+            : 'No attendance records for this date'}
+          bodyClassName="p-0"
+        >
+          {recentRecords.length === 0 ? (
+            <div className="empty">No punch records for the selected date.</div>
+          ) : (
+            <div className="table-wrap max-h-80">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th className="th">Employee</th>
+                    <th className="th">Type</th>
+                    <th className="th">Time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recentRecords.slice(0, 10).map((record) => (
+                    <tr key={record.id} className="tr-hover">
+                      <td className="td">
+                        <p className="text-sm font-medium text-slate-900">{record.emp_name}</p>
+                        <p className="text-xs text-slate-500">{record.emp_code}</p>
+                      </td>
+                      <td className="td">
+                        <Badge variant={record.check_type === 'check_in' ? 'green' : 'blue'}>
+                          {record.check_type === 'check_in'
+                            ? (record.is_overtime ? 'Overtime in' : 'Check in')
+                            : (record.is_overtime ? 'Overtime out' : 'Check out')}
+                        </Badge>
+                      </td>
+                      <td className="td font-mono text-xs text-slate-600">
+                        {formatTime(record.check_time)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      </div>
+
+      <Section
+        title="People today"
+        description="Operational detail for the selected day. These tables use the same attendance calculation as Records."
+      >
+        <div className="grid gap-6 xl:grid-cols-2">
+          <Card
+            title={`Present (${presentList.length})`}
+            subtitle="Employees with present-like attendance or approved working status"
+            bodyClassName="p-0"
+          >
+            {presentList.length === 0 ? (
+              <div className="empty">No one is present yet.</div>
+            ) : (
+              <div className="table-wrap max-h-96">
                 <table className="table">
                   <thead>
-                    <tr><th className="th">Employee</th><th className="th">Type</th><th className="th">Time</th></tr>
+                    <tr>
+                      <th className="th">Employee</th>
+                      <th className="th">In</th>
+                      <th className="th">Out</th>
+                      <th className="th">Hours</th>
+                      <th className="th">Status</th>
+                    </tr>
                   </thead>
                   <tbody>
-                    {recentRecords.slice(0, 12).map((rec) => (
-                      <tr key={rec.id} className="tr-hover">
+                    {presentList.map((row) => (
+                      <tr key={row.employee_id} className="tr-hover">
                         <td className="td">
-                          <span className="text-gray-400 text-xs mr-2 font-mono">{rec.emp_code}</span>
-                          <span className="font-medium text-gray-800 text-sm">{rec.emp_name}</span>
+                          <p className="text-sm font-medium text-slate-900">{row.emp_name}</p>
+                          <p className="text-xs text-slate-500">
+                            {row.emp_code}{row.department_name ? ` · ${row.department_name}` : ''}
+                          </p>
+                        </td>
+                        <td className="td font-mono text-xs text-slate-700">{formatTime(row.first_check_in)}</td>
+                        <td className="td font-mono text-xs text-slate-700">{formatTime(row.last_check_out)}</td>
+                        <td className="td text-xs font-medium text-slate-700">
+                          {row.working_hours ? `${row.working_hours}h` : '—'}
                         </td>
                         <td className="td">
-                          <span className={`badge ${rec.check_type === 'check_in' ? 'badge-green' : 'badge-blue'} !text-[10px]`}>
-                            {rec.check_type === 'check_in' ? (rec.is_overtime ? 'Overtime In' : 'Check In') : (rec.is_overtime ? 'Overtime Out' : 'Check Out')}
-                          </span>
+                          <Badge variant={row.is_late ? 'yellow' : row.status === 'half_day' ? 'orange' : 'green'}>
+                            {row.is_late ? 'Late' : row.status === 'half_day' ? 'Half day' : 'On time'}
+                          </Badge>
                         </td>
-                        <td className="td font-mono text-xs text-gray-600">{formatTime(rec.check_time)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="card overflow-hidden">
-          <div className="card-header">
-            <div className="flex items-center gap-2">
-              <span className="dot bg-emerald-500" />
-              <h3 className="card-title">Present Today ({presentList.length})</h3>
-            </div>
-            {partialList.length > 0 && <span className="badge-yellow">{partialList.length} partial</span>}
-          </div>
-          <div className="max-h-96 overflow-y-auto">
-            {presentList.length === 0 ? (
-              <div className="empty">No one present yet</div>
-            ) : (
-              <table className="table">
-                <thead>
-                  <tr><th className="th">Employee</th><th className="th">Dept</th><th className="th">In</th><th className="th">Out</th><th className="th">Hours</th><th className="th">OT</th><th className="th">Status</th></tr>
-                </thead>
-                <tbody>
-                  {presentList.map((s) => (
-                    <tr key={s.employee_id} className="tr-hover">
-                      <td className="td">
-                        <div className="flex items-center gap-2">
-                          <div className="w-7 h-7 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700 text-xs font-bold">{(s.emp_name || '?')[0]}</div>
-                          <div>
-                            <p className="font-medium text-gray-800 text-sm">{s.emp_name}</p>
-                            <p className="text-gray-400 text-[11px]">{s.emp_code}</p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="td text-gray-500 text-xs">{s.department_name || '—'}</td>
-                      <td className="td font-mono text-xs text-emerald-600">{formatTime(s.first_check_in)}</td>
-                      <td className="td font-mono text-xs text-blue-600">{s.last_check_out ? formatTime(s.last_check_out) : <span className="text-gray-300">—</span>}</td>
-                      <td className={`td text-xs font-medium ${s.working_hours >= parseFloat(settings?.working_hours_full_day ?? 8) ? 'text-emerald-600' : s.working_hours >= parseFloat(settings?.working_hours_half_day ?? 4) ? 'text-amber-600' : s.working_hours ? 'text-red-500' : ''}`}>
-                        {s.working_hours ? `${s.working_hours}h` : '—'}
-                      </td>
-                      <td className="td font-mono text-xs font-semibold">{s.ot_hours > 0 ? <span className="text-orange-600">{s.ot_hours.toFixed(2)}h</span> : <span className="text-gray-300">—</span>}</td>
-                      <td className="td">
-                        {s.is_late ? <span className="badge-yellow !text-[10px]">Late</span> : s.status === 'partial' ? <span className="badge-orange !text-[10px]">Partial</span> : <span className="badge-green !text-[10px]">On Time</span>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             )}
-          </div>
-        </div>
+          </Card>
 
-        <div className="card overflow-hidden">
-          <div className="card-header">
-            <div className="flex items-center gap-2">
-              <span className={`dot ${isNonWorking ? 'bg-purple-500' : 'bg-red-500'}`} />
-              <h3 className="card-title">Absent Today ({absentList.length})</h3>
-            </div>
-            {isNonWorking && <span className="badge-purple">{dayInfo.is_holiday ? 'Holiday' : 'Weekend'}</span>}
-          </div>
-          <div className={`max-h-72 overflow-y-auto ${isNonWorking ? 'opacity-60' : ''}`}>
-            {absentList.length === 0 ? (
-              isNonWorking ? (
-                <div className="empty">{dayInfo.is_holiday ? 'Holiday' : 'Weekend'} — no attendance required</div>
-              ) : (
-                <div className="empty">Everyone is present</div>
-              )
+          <Card
+            title={`Absent (${isNonWorking ? 0 : absentList.length})`}
+            subtitle={isNonWorking ? 'No attendance expected on this date' : 'Employees with no qualifying attendance'}
+            bodyClassName="p-0"
+          >
+            {isNonWorking ? (
+              <div className="empty">No absence review required on a non-working day.</div>
+            ) : absentList.length === 0 ? (
+              <div className="empty">
+                {totalEmployees === 0 ? 'No employee data available.' : 'Everyone is accounted for.'}
+              </div>
             ) : (
-              <table className="table">
-                <thead>
-                  <tr><th className="th">Employee</th><th className="th">Dept</th><th className="th">Designation</th></tr>
-                </thead>
-                <tbody>
-                  {absentList.map((s) => (
-                    <tr key={s.employee_id} className="tr-hover">
-                      <td className="td">
-                        <div className="flex items-center gap-2">
-                          <div className="w-7 h-7 rounded-full bg-red-100 flex items-center justify-center text-red-600 text-xs font-bold">{(s.emp_name || '?')[0]}</div>
-                          <div>
-                            <p className="font-medium text-gray-800 text-sm">{s.emp_name}</p>
-                            <p className="text-gray-400 text-[11px]">{s.emp_code}</p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="td text-gray-500 text-xs">{s.department_name || '—'}</td>
-                      <td className="td text-gray-400 text-xs">{s.designation || '—'}</td>
+              <div className="table-wrap max-h-96">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th className="th">Employee</th>
+                      <th className="th">Department</th>
+                      <th className="th">Designation</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {absentList.map((row) => (
+                      <tr key={row.employee_id} className="tr-hover">
+                        <td className="td">
+                          <p className="text-sm font-medium text-slate-900">{row.emp_name}</p>
+                          <p className="text-xs text-slate-500">{row.emp_code}</p>
+                        </td>
+                        <td className="td text-xs text-slate-600">{row.department_name || '—'}</td>
+                        <td className="td text-xs text-slate-600">{row.designation || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
-          </div>
+          </Card>
         </div>
-      </div>
+      </Section>
     </div>
   );
 }

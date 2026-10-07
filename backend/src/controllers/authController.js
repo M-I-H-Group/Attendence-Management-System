@@ -1,0 +1,146 @@
+const {
+  PASSWORD_MAX_LENGTH,
+  normalizeUsername,
+  findUserByUsername,
+  verifyPassword,
+  publicUser,
+  createSession,
+  destroySession,
+  markLogin,
+  getSessionTokenFromCookieHeader,
+  buildSessionCookie,
+  buildClearSessionCookie,
+} = require('../services/authService');
+
+const attempts = new Map();
+
+function limiterConfig() {
+  const maxAttempts = Math.min(Math.max(Number.parseInt(process.env.AUTH_LOGIN_MAX_ATTEMPTS || '5', 10) || 5, 3), 20);
+  const windowMinutes = Math.min(Math.max(Number.parseInt(process.env.AUTH_LOGIN_WINDOW_MINUTES || '15', 10) || 15, 1), 120);
+  return { maxAttempts, windowMs: windowMinutes * 60 * 1000 };
+}
+
+function attemptKey(req) {
+  return String(req.ip || req.socket?.remoteAddress || 'unknown');
+}
+
+function getAttemptState(key, now = Date.now()) {
+  const config = limiterConfig();
+  const current = attempts.get(key);
+
+  if (current?.blockedUntil > now) return current;
+
+  if (!current || now - current.startedAt >= config.windowMs || current.blockedUntil > 0) {
+    const fresh = { failures: 0, startedAt: now, blockedUntil: 0 };
+    attempts.set(key, fresh);
+    return fresh;
+  }
+
+  return current;
+}
+
+function blockedForMs(key, now = Date.now()) {
+  const state = getAttemptState(key, now);
+  return Math.max(0, state.blockedUntil - now);
+}
+
+function recordFailure(key, now = Date.now()) {
+  const config = limiterConfig();
+  const state = getAttemptState(key, now);
+  state.failures += 1;
+  if (state.failures >= config.maxAttempts) {
+    state.blockedUntil = now + config.windowMs;
+  }
+  attempts.set(key, state);
+  return state;
+}
+
+function clearFailures(key) {
+  attempts.delete(key);
+}
+
+function noStore(res) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+}
+
+async function login(req, res, next) {
+  noStore(res);
+
+  const username = normalizeUsername(req.body?.username);
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+  if (!username || !password || password.length > PASSWORD_MAX_LENGTH) {
+    return res.status(400).json({ error: 'Username and password are required.' });
+  }
+
+  const key = attemptKey(req);
+  const blocked = blockedForMs(key);
+  if (blocked > 0) {
+    const retryAfter = Math.max(1, Math.ceil(blocked / 1000));
+    res.setHeader('Retry-After', String(retryAfter));
+    return res.status(429).json({
+      error: 'Too many failed sign-in attempts. Try again later.',
+      code: 'AUTH_RATE_LIMITED',
+      retry_after_seconds: retryAfter,
+    });
+  }
+
+  try {
+    const user = findUserByUsername(username);
+    const passwordOk = await verifyPassword(password, user?.password_hash || '');
+
+    if (!user || Number(user.is_active) !== 1 || !passwordOk) {
+      recordFailure(key);
+      return res.status(401).json({
+        error: 'Invalid username or password.',
+        code: 'INVALID_CREDENTIALS',
+      });
+    }
+
+    clearFailures(key);
+    markLogin(user.id);
+    const session = createSession(user.id, {
+      ipAddress: req.ip || req.socket?.remoteAddress || '',
+      userAgent: req.get('user-agent') || '',
+    });
+
+    res.setHeader('Set-Cookie', buildSessionCookie(session.token));
+    return res.status(200).json({
+      user: publicUser(user),
+      session: { expires_at: session.expiresAt },
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+function me(req, res) {
+  noStore(res);
+  return res.json({
+    user: req.user,
+    session: {
+      expires_at: req.auth?.expiresAt || null,
+    },
+  });
+}
+
+function logout(req, res, next) {
+  noStore(res);
+  try {
+    const token = getSessionTokenFromCookieHeader(req.headers.cookie);
+    if (token) destroySession(token);
+    res.setHeader('Set-Cookie', buildClearSessionCookie());
+    return res.status(204).end();
+  } catch (error) {
+    return next(error);
+  }
+}
+
+module.exports = {
+  login,
+  me,
+  logout,
+  _attempts: attempts,
+  _limiterConfig: limiterConfig,
+};

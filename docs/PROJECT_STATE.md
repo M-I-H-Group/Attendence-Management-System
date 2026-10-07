@@ -1,0 +1,1782 @@
+# PROJECT_STATE
+
+## Purpose
+This file is the durable source of truth for the Attendance Management System codebase. It records the repository shape, architecture, data model, business rules, device integration, frontend flows, known defects, production risks, and recommended next phases.
+
+Last audited branch: `master`
+Last audited commit: `e040dce494ef83ca91da521a1bd5deb479645aff` (`first commit`)
+Audit branch: `docs/codebase-knowledge`
+
+> Important: actual code and Git history always override this document. Re-audit affected files before every implementation phase.
+
+---
+
+## 1. Product goal
+
+Single-company attendance management application for MIH Group Pvt Ltd with:
+- employee and department management
+- daily attendance records
+- ZKTeco biometric device integration
+- live device/activity updates through Socket.IO
+- punctuality classification
+- attendance summaries and exports
+- holidays
+- attendance-driven absence/leave derivation
+- sandwich leave policy
+- Gregorian (AD) and Bikram Sambat (BS) date display
+- configurable work schedule and attendance rules
+
+The application is currently an internal admin/HR-style system. There is no implemented user/account model, login flow, or real authorization.
+
+---
+
+## 2. Repository layout
+
+```text
+/
+├─ package.json                 root dev orchestration
+├─ package-lock.json
+├─ README.md                    currently stale/inaccurate in several places
+├─ .gitignore
+├─ backend/
+│  ├─ package.json
+│  ├─ package-lock.json
+│  ├─ data/ams.db               runtime SQLite database committed to Git
+│  └─ src/
+│     ├─ server.js
+│     ├─ config/
+│     │  ├─ cors.js
+│     │  └─ database.js
+│     ├─ controllers/
+│     ├─ middlewares/auth.js
+│     ├─ repositories/
+│     ├─ routes/
+│     ├─ services/
+│     │  └─ device/
+│     │     └─ connectors/
+│     └─ utils/
+└─ frontend/
+   ├─ package.json
+   ├─ vite.config.js
+   ├─ index.html
+   ├─ public/
+   └─ src/
+      ├─ main.jsx
+      ├─ App.jsx
+      ├─ index.css
+      ├─ components/
+      ├─ context/
+      ├─ pages/
+      ├─ services/
+      └─ utils/
+```
+
+Architecture is intended to be:
+`route -> controller -> service/repository -> database/device`
+
+In practice, many controllers and services query the database directly, so business rules are duplicated across daily attendance, reports, sandwich logic, and device synchronization.
+
+---
+
+## 3. Technology stack
+
+### Backend
+- Node.js / CommonJS
+- Express 4
+- Socket.IO 4
+- sql.js (SQLite database loaded in memory and periodically exported)
+- zkteco-js
+- ExcelJS
+- xlsx is installed but should be reviewed/removed
+- dotenv
+- CORS
+
+### Frontend
+- React 19
+- Vite 8
+- React Router 7
+- Axios
+- Socket.IO client
+- Recharts
+- Tailwind CSS 4
+- oxlint
+
+### Current persistence model
+`backend/src/config/database.js` loads `backend/data/ams.db` fully into sql.js memory. Mutations are exported back to disk every 3 seconds and again on process exit/signals.
+
+This wrapper mimics part of the better-sqlite3 API:
+- `prepare(sql).all(...params)`
+- `prepare(sql).get(...params)`
+- `prepare(sql).run(...params)`
+- `exec(sql)`
+- `pragma(...)`
+
+Important defect: reads currently set `_dirty = true`, causing unnecessary full DB rewrites.
+
+---
+
+## 4. Backend startup and runtime flow
+
+Entry: `backend/src/server.js`
+
+Startup sequence:
+1. load dotenv
+2. create Express + HTTP server
+3. configure CORS
+4. parse JSON/urlencoded bodies
+5. initialize Socket.IO
+6. mount all API routes under `/api`
+7. initialize sql.js database
+8. create tables/indexes directly from `runMigrations()`
+9. seed default settings if settings table is empty
+10. warm settings cache
+11. start periodic sandwich resync
+12. listen on configured port (default 5001)
+13. auto-connect active biometric devices
+14. start device auto-sync
+
+Shutdown attempts to:
+- shut down device manager
+- close HTTP server
+- force exit after 10s fallback
+
+There is no migration version table and no external migration tooling. Schema changes are embedded in `server.js`.
+
+---
+
+## 5. Database schema
+
+### departments
+- id PK
+- name UNIQUE
+- code UNIQUE
+- description
+- is_active
+- timestamps
+
+### employees
+- id PK
+- employee_id UNIQUE
+- first_name
+- last_name
+- email
+- phone
+- department_id FK -> departments
+- designation
+- device_id
+- device_enroll_id
+- device_display_name exists conceptually in controllers/UI but is not persisted as an employee column in the current CREATE TABLE
+- hire_date
+- is_active
+- per-employee shift overrides:
+  - shift_start
+  - shift_end
+  - grace_period_minutes
+  - late_threshold_minutes
+  - working_hours_full_day
+  - working_hours_half_day
+- timestamps
+
+### attendance_records
+- id PK
+- employee_id FK -> employees ON DELETE CASCADE
+- check_time
+- check_type: check_in/check_out
+- is_overtime
+- device_ip
+- device_sn
+- source: device/manual/import/override
+- notes
+- created_at
+- indexes on time and employee/time/type
+
+No schema-level UNIQUE constraint currently enforces attendance deduplication even though repositories use `INSERT OR IGNORE` in places.
+
+### holidays
+- id
+- name
+- date
+- description
+- is_recurring
+- timestamps
+
+### leave_requests
+Used as both historical/manual leave storage and materialized derived absence/sandwich rows.
+- employee_id
+- leave_type
+- start_date/end_date
+- reason
+- status pending/approved/rejected
+- is_sandwich
+- sandwich block boundaries
+- auto_generated
+- timestamps
+
+### attendance_day_status
+Manual HR correction/override per employee/day:
+- present
+- absent
+- half_day
+- official_duty
+- work_from_home
+- training
+- business_trip
+- leave
+Unique by employee/date.
+
+### device_configs
+- device identity/name
+- IP/port
+- model/location
+- is_active
+- last_sync_at
+- timestamps
+
+### device_user_mapping
+Maps one app employee to one user id on one biometric device.
+Unique:
+- (device_id, employee_id)
+- (device_id, device_user_id)
+
+Includes:
+- device_user_name
+- direction
+- sync_status pending/synced/failed
+
+### system_settings
+Key/value string store.
+
+### sync_logs
+Device sync log table. Present in schema but not consistently used by runtime code.
+
+### sync_queue
+Queue table. Present in schema but current device sync code primarily uses in-memory intervals/mutexes rather than this table.
+
+---
+
+## 6. Settings model
+
+Source: `backend/src/services/settings.js`
+
+Settings are strings in the DB/cache.
+
+Major groups:
+- company
+- regional/date system
+- work schedule
+- leave
+- attendance rules
+- device
+- notifications
+- attendance rating
+
+Default timezone: `Asia/Kathmandu`
+Default date system: AD
+Default shift: 09:00-17:00
+Default weekend days: Sunday + Saturday (`0,6`)
+Default full day: 8h
+Default half day: 4h
+
+Per-employee shift fields override global settings via `getEmployeeShift()`.
+
+Important mismatch:
+`settingsRepository.getSettings()` returns DB rows as an array, while the frontend and most services expect a key/value object. `updateSettings()` returns the object from `loadSettings()`, but initial GET behavior is inconsistent.
+
+Several settings are exposed in UI without complete backing features:
+- leave approval / leave allowance settings
+- notification settings
+- email notification settings
+- carry-forward settings
+
+---
+
+## 7. Authentication and authorization
+
+File: `backend/src/middlewares/auth.js`
+
+Current implementation is a complete no-op.
+
+All functions call `next()` and all API routes are mounted without auth middleware.
+
+Consequences:
+- anyone who can reach the backend can read and mutate employees
+- anyone can edit attendance
+- anyone can delete records
+- anyone can modify system settings
+- anyone can operate biometric device endpoints
+- Socket.IO clients are unauthenticated
+
+This is a P0 production blocker.
+
+Recommended minimal target:
+- users table
+- password hashing
+- secure session or short-lived access token + refresh strategy
+- roles: admin / HR / viewer
+- route-level permissions
+- Socket.IO authentication using same identity
+- server-enforced authorization; never rely on hidden frontend controls
+
+---
+
+## 8. Attendance domain
+
+### Raw records
+Attendance data is stored as event rows:
+- check_in/check_out
+- regular/overtime
+- source and device metadata
+
+### Daily summary repository
+`attendanceRepository.dailySummary()` returns:
+- first regular check-in
+- last regular check-out
+- GROUP_CONCAT of regular check-ins/outs
+- GROUP_CONCAT of overtime check-ins/outs
+- employee/department/shift metadata
+
+Important contract mismatch:
+GROUP_CONCAT returns strings, but downstream punch helpers expect arrays of `Date` objects.
+
+### Punch normalization
+`services/punchSession.js`:
+- deduplicates near-identical events
+- attempts to repair alternating check-in/check-out sequence
+- flips repeated same-type events
+- converts a day-starting check-out into check-in
+- can exclude overtime punches before shift end
+- returns repairs for audit/display
+
+`pairPunchSessions(checkInTimes, checkOutTimes, minGapMs)` expects arrays.
+
+Current daily summary controller calls it with an object instead of arrays and then passes that result into `normalizePunchSequence()`, which is an incompatible call chain.
+
+### Punctuality
+`services/punctuality.js` is a pure classifier using:
+- firstCheckIn Date
+- lastCheckOut Date
+- shift start/end
+- late threshold
+
+It produces labels such as:
+- early_bird
+- on_time
+- early_leaver
+- turtle
+- extended_day
+- late
+- late_early_leave
+- no_check_out
+- no_check_in
+
+Frontend metadata mirrors these keys.
+
+### Day status corrections
+`services/dayStatus.js` defines:
+Present-like:
+- present
+- half_day
+- official_duty
+- work_from_home
+- training
+- business_trip
+
+Away-like:
+- absent
+- leave
+
+Correction precedence in reporting:
+correction > sandwich > holiday > weekend > attendance > unpaid absence.
+
+---
+
+## 9. Critical attendance defects found during audit
+
+### A. Undefined variable in daily summary
+`attendanceController.buildDaySummary()` defines `isHoliday` but checks `isHolidayDay`.
+
+Result: runtime ReferenceError in absent-day path.
+
+### B. Wrong punch helper contract
+Daily summary calls:
+`pairPunchSessions({ shiftStart, shiftEnd, checkIns, checkOuts })`
+
+Actual function expects:
+`pairPunchSessions(checkInTimes, checkOutTimes, minGapMs)`
+
+### C. Wrong normalize contract
+The result of `pairPunchSessions()` is an array of sessions, but `normalizePunchSequence()` expects an object of punch arrays.
+
+### D. Punctuality API mismatch
+Attendance controller calls `classifyPunctuality(firstCheckInStr, shiftStartStr, grace)`.
+Actual service expects one object with Date values and shift start/end/threshold fields.
+
+### E. Undefined variable in manual status update
+`setDayStatus()` destructures `employee_id` but calls `resyncEmployee(employeeId,...)`.
+
+### F. UI/backend bulk mark mismatch
+Frontend sends:
+- employee_ids
+- date
+- check_in_time
+- check_out_time
+- notes
+- is_overtime
+
+Backend expects:
+- employee_ids
+- date
+- check_type
+- notes
+
+Backend then hardcodes 09:00/17:00.
+
+### G. UI/backend bulk delete mismatch
+Frontend sends:
+- ids
+- override_reason
+
+Backend expects:
+- employee_ids
+- from
+- to
+
+### H. audit reason is UI-only
+Frontend requires `override_reason` for edits/deletes, but backend update/delete handlers ignore it and there is no immutable audit-log table.
+
+### I. overtime summary inconsistency
+Daily repository does not produce `ot_hours`, yet controller reads `row.ot_hours`.
+
+These defects mean daily attendance summaries must not be trusted until repaired and tested.
+
+---
+
+## 10. Leave and sandwich model
+
+The current product is attendance-driven rather than leave-request-driven.
+
+`Leaves.jsx` explicitly presents leave as derived:
+- working day without attendance -> unpaid absence
+- eligible holiday/weekend block bracketed by away days -> sandwich unpaid
+- historical manual leave may remain
+
+### sandwichPolicy.js
+Pure logic finds maximal contiguous non-working blocks and converts them to unpaid when both adjacent working days are leave/away.
+Configurable:
+- enabled
+- max block length
+- include weekends
+- include holidays
+
+### sandwichSync.js
+For each employee:
+1. determines a processing window
+2. reads manual approved leave
+3. reads holidays/weekends
+4. reads actual attendance dates
+5. reads day-status corrections
+6. derives completed working-day absences
+7. combines manual leave + absence + away corrections
+8. computes sandwich days
+9. deletes/re-materializes auto-generated leave rows
+
+There is per-employee promise serialization to reduce concurrent resync conflicts.
+
+Important issues:
+- join-date logic uses a max between hire_date and created_at; verify intended semantics
+- current-day/today calculations sometimes use host-local date rather than organization timezone
+- materialized auto leave is deleted and recreated rather than updated transactionally
+- leave rows mix historical manual concepts and generated absence concepts in one table
+
+### Leave endpoint defect
+`leaveController.listLeaves()` passes two arguments to a repository function that accepts one object. Requested filters are ignored.
+
+---
+
+## 11. Reports
+
+Main file: `backend/src/controllers/reportController.js`.
+This file is very large and combines:
+- range resolution
+- AD/BS month logic
+- employee filtering
+- work-day counting
+- holidays
+- corrections
+- leave/sandwich logic
+- attendance event normalization
+- hour aggregation
+- lateness
+- raw punch log
+- Excel/CSV exports
+
+This is a high-risk god controller.
+
+Confirmed defects:
+- MySQL `CONCAT()` remains although runtime DB is SQLite
+- invalid SQL such as `WHERE 1=1 date >= ?`
+- invalid SQL such as `WHERE 1=1 ( ... )`
+- several uses of `db().prepare(sql, params)` without `.all(...params)`
+- later code assumes those values are arrays
+- duplicated date/session/attendance logic diverges from daily summary logic
+
+Target architecture:
+- one tested attendance-day calculation engine
+- report aggregation consumes normalized day results
+- exports consume same normalized report DTOs
+- no business rules embedded in Excel/CSV formatting
+
+---
+
+## 12. Device integration
+
+### Intended layering
+```text
+deviceController
+    |
+connectionManager
+    |
+connector registry
+    |
+zktecoAdapter / ZKTecoDevice
+```
+
+### ZKTeco states
+Mapped in `device/zkteco.js`:
+- 0 check in
+- 1 check out
+- 2 break out -> regular check_out
+- 3 break in -> regular check_in
+- 4 overtime in
+- 5 overtime out
+
+Unknown state defaults to check-in, which is risky because unknown device states should normally be rejected/logged rather than silently classified.
+
+### Connection manager
+Maintains in-memory connection state and emits status via Socket.IO.
+Active devices auto-connect during startup.
+
+### Sync service
+- pulls logs from device
+- resolves employee by device_enroll_id or employee_id
+- converts device time using a manually configured offset
+- suppresses exact and near duplicates
+- inserts attendance
+- emits realtime events
+- resyncs sandwich/absence state
+- supports polling intervals
+
+There is a device mutex implementation, but verify every device operation actually uses it consistently.
+
+### Timezone risk
+`getTimezoneOffset()` is a static map.
+This is wrong for DST-aware timezones such as London, New York, Sydney, etc.
+Use IANA timezone conversion instead.
+
+### Security leak
+`getDeviceUsers()` returns biometric-device user password and card number to the HTTP layer.
+The password must never be returned to ordinary clients.
+
+### Employee delete/device consistency bug
+Employee deletion calls:
+`removeEmployeeFromDevice(null, employeeId)`
+
+The service expects a real deviceId and looks up one mapping by `device_id = ?`.
+Passing null does not mean all devices.
+Result: app employee may be deleted while remaining enrolled on biometric hardware.
+
+### Mapping update async defect
+`updateMapping()` assigns `push = syncEmployeeToDevice(...)` without awaiting it.
+The returned response can contain a Promise-like unresolved value or complete before sync result is known.
+
+---
+
+## 13. Frontend architecture
+
+Entry:
+`main.jsx -> BrowserRouter -> DateSystemProvider -> App`
+
+All pages are inside `DashboardLayout`.
+
+Routes:
+- /
+- /departments
+- /employees
+- /attendance
+- /monthly-summary
+- /punctuality
+- /holidays
+- /leaves
+- /devices
+- /settings
+
+There is no login route and no protected-route layer.
+
+### Shared UI
+Reusable primitives exist for:
+- Button
+- Card
+- Badge
+- inputs/selects/textarea
+- Modal
+- ConfirmDialog
+- EmptyState
+- Spinner
+- StatCard
+- PageHeader
+- date range selection
+- BS date picker
+
+This is a good foundation and should be preserved/refined rather than replaced wholesale.
+
+### Large page components
+Several pages contain data fetching, domain transformation, state machines, modals, tables, forms, charts, and export logic in one file.
+High-priority split candidates:
+- Attendance.jsx
+- Dashboard.jsx
+- Devices.jsx
+- Employees.jsx
+- MonthlySummary.jsx
+- Punctuality.jsx
+
+Recommended split:
+`page -> feature hooks -> feature components -> shared UI -> api client`
+
+Do not create dozens of tiny files; extract coherent domain features.
+
+---
+
+## 14. Date architecture
+
+AD/BS conversion is duplicated in:
+- backend/src/utils/bikramSambat.js
+- frontend/src/utils/bikramSambat.js
+
+They are intended to mirror one another.
+
+Risk:
+duplicated calendar algorithms can drift.
+
+Better long-term options:
+- shared package in a workspace
+- one tested library/reference implementation
+- comprehensive boundary tests for known BS/AD conversion dates
+
+Frontend DateSystemContext:
+- fetches `/settings`
+- decides AD vs BS
+- centralizes date display helpers
+- exposes conversion utilities
+
+This is useful architecture and should remain the presentation-level date abstraction.
+
+---
+
+## 15. API layer
+
+Frontend Axios instance:
+- baseURL `/api`
+- JSON content type
+- 60s timeout
+
+No:
+- auth interceptor
+- standardized API error transformation
+- request cancellation conventions
+- CSRF strategy
+- retry policy
+
+Vite proxies:
+- /api -> localhost:5001
+- /socket.io -> localhost:5001
+
+Socket client reconnects forever.
+
+---
+
+## 16. CORS and transport
+
+Backend CORS allows one configured frontend origin, default localhost:5174.
+Credentials are enabled.
+
+Socket.IO uses the same general frontend origin concept but has no authentication.
+
+If cookie-based sessions are introduced:
+- add secure SameSite/HttpOnly cookies
+- add CSRF protection for unsafe methods
+- configure proxy/trust settings for production TLS/reverse proxy
+
+---
+
+## 17. Repository/data hygiene
+
+Critical:
+`backend/data/ams.db` is committed to Git.
+
+The database may contain:
+- employee PII
+- attendance history
+- device enrollment IDs
+- internal device addresses/configuration
+
+Add ignore rules:
+```gitignore
+backend/data/
+*.db
+*.db-wal
+*.db-shm
+```
+
+Because the repository currently has only an initial commit, history cleanup is easiest now, but history rewriting/force-pushing must only be done with explicit approval.
+
+README is stale:
+- says MySQL although runtime is sql.js/SQLite
+- mentions JWT despite no auth dependency/implementation
+- mentions .env.example that is absent
+- mentions seed/test scripts that are absent
+- frontend README is still mostly the Vite template
+
+---
+
+## 18. Dependency risks
+
+Backend currently installs both ExcelJS and `xlsx`.
+Review all export code and remove `xlsx` if unused.
+Keep one spreadsheet/export implementation unless a concrete capability requires both.
+
+Root, backend, and frontend each have their own package manifests/lockfiles.
+Root is mainly an orchestration package.
+
+---
+
+## 19. Maintainability hotspots
+
+### server.js
+Too much schema/migration responsibility in startup.
+
+### reportController.js
+Largest architectural hotspot. Business rules + SQL + exports combined.
+
+### Attendance.jsx / Dashboard.jsx / Devices.jsx
+Large frontend feature files with high coupling.
+
+### duplicated date helpers
+Date arithmetic and formatting are repeated across controllers/services/pages.
+
+### mixed sync/async style
+Many synchronous repositories are unnecessarily awaited; other genuinely async operations are sometimes not awaited.
+
+### direct DB access
+Controllers and services frequently bypass repositories, making database changes difficult and contracts inconsistent.
+
+---
+
+## 20. Recommended target boundaries
+
+### Domain services
+Introduce a small set of authoritative services:
+
+`AttendanceDayService`
+- load raw events
+- normalize events
+- pair sessions
+- calculate regular/OT hours
+- calculate late/early information
+- apply manual day correction
+- return one stable day DTO
+
+`AttendancePeriodService`
+- aggregate AttendanceDayService over a range
+- holidays/weekends
+- working days
+- attendance rate
+- lateness
+- absence totals
+
+`LeaveDerivationService`
+- absence derivation
+- sandwich derivation
+- materialization policy
+
+`DeviceSyncService`
+- device fetch
+- normalized device event -> attendance event
+- duplicate prevention
+- idempotency
+- connection/sync status
+
+Exports and UI should consume these services rather than independently re-deriving rules.
+
+---
+
+## 21. Recommended normalized daily DTO
+
+Future backend responses should converge on one shape such as:
+
+```js
+{
+  employeeId,
+  employeeCode,
+  employeeName,
+  date,
+  department,
+  shift: {
+    start,
+    end,
+    fullDayHours,
+    halfDayHours,
+    lateThresholdMinutes
+  },
+  rawEvents: [],
+  regularSessions: [],
+  overtimeSessions: [],
+  firstCheckIn,
+  lastCheckOut,
+  regularHours,
+  overtimeHours,
+  status,
+  correction,
+  punctuality,
+  isWeekend,
+  isHoliday,
+  repairs: []
+}
+```
+
+Dashboard, Attendance, Punctuality, Monthly Summary, and exports should all derive from this contract.
+
+---
+
+## 22. Security priorities
+
+P0:
+1. authentication
+2. authorization
+3. remove device password exposure
+4. stop committing live database
+5. validate all mutation payloads
+6. add immutable audit log for attendance overrides/deletes/settings/device actions
+7. rate-limit sensitive endpoints
+8. security headers (Helmet or equivalent)
+9. safer error/log strategy
+10. protect Socket.IO
+
+Audit log should record:
+- actor
+- action
+- entity
+- before
+- after
+- reason
+- timestamp
+- source/IP where appropriate
+
+Attendance modifications are especially sensitive and should never rely on a frontend-only reason field.
+
+---
+
+## 23. Data correctness priorities
+
+P0:
+1. repair daily summary contracts
+2. repair settings GET response shape
+3. repair report SQL and DB wrapper usage
+4. repair bulk mark/delete request contracts
+5. repair leave filters
+6. repair employee deletion from all devices
+7. centralize timezone handling
+8. add DB-level uniqueness/idempotency constraints where appropriate
+9. add transaction rollback safety around bulk operations
+10. verify hire-date semantics and current-day absence handling
+
+---
+
+## 24. Test plan
+
+No trustworthy production changes should be made to attendance calculations without tests.
+
+### Pure unit tests
+- BS/AD conversion known dates/boundaries
+- punch dedupe
+- punch normalization
+- session pairing
+- overnight/open session cases
+- overtime-before-shift-end exclusion
+- punctuality matrix
+- sandwich block detection
+- day classification
+- timezone conversion
+
+### DB integration tests
+Use isolated temporary DB:
+- employee CRUD
+- attendance CRUD
+- unique/dedup semantics
+- day status override
+- holiday effects
+- leave materialization
+- device mappings
+- settings load/update
+- employee delete cascade behavior
+
+### API tests
+- authorization matrix
+- payload validation
+- attendance daily summary
+- monthly summary
+- exports
+- device-user response redaction
+
+### Frontend
+At minimum:
+- build
+- lint
+- key component interaction tests
+- manual acceptance flows
+
+---
+
+## 25. P0 stabilization acceptance criteria
+
+Before UX redesign:
+- daily attendance endpoint works for present/absent/weekend/holiday/correction cases
+- no runtime ReferenceErrors in main routes
+- dashboard/daily/monthly/export calculations agree
+- raw device punch remains immutable; repairs are derived/auditable
+- bulk mark/delete contracts match frontend/backend
+- settings load as a correct object
+- device secrets never reach browser
+- employee removal handles every mapped device deterministically
+- no live DB tracked in normal Git state
+- authentication/authorization protect all non-health APIs
+- basic CI runs backend tests + frontend lint/build
+
+---
+
+## 26. Current priority order
+
+### Phase 0A - correctness safety net
+- add test framework
+- create fixtures
+- characterize current business rules
+- fix daily attendance runtime defects
+- fix API contract mismatches
+
+### Phase 0B - reporting
+- extract authoritative day calculation
+- repair monthly report
+- make exports consume same normalized data
+
+### Phase 0C - security/data
+- auth/RBAC
+- audit log
+- secret redaction
+- database hygiene
+- validation
+
+### Phase 0D - device consistency
+- idempotent sync
+- all-device employee removal
+- timezone correctness
+- connection lifecycle hardening
+
+### Phase 1 - frontend architecture/UX
+- split large pages by feature
+- standardized loading/error/empty states
+- simplify settings to implemented features
+- improve responsive tables and device UX
+- improve accessibility/focus management
+
+### Phase 2 - persistence/deployment
+Decide between:
+- better-sqlite3 for a single-server/local deployment, or
+- PostgreSQL for centralized/multi-instance production
+
+Do not migrate databases until business-rule tests exist.
+
+---
+
+## 27. File responsibility map
+
+### Backend config
+- `config/database.js`: sql.js lifecycle + persistence wrapper
+- `config/cors.js`: allowed frontend origin
+
+### Backend controllers
+- attendanceController: daily attendance CRUD/summary/correction
+- departmentController: department CRUD
+- deviceController: device CRUD/connect/sync
+- deviceMappingController: employee<->device user mapping actions
+- employeeController: employee CRUD/device push
+- holidayController: holiday CRUD + sandwich resync
+- leaveController: read-only derived leave views
+- reportController: monthly aggregation and exports
+- settingsController: settings read/update + sandwich resync
+
+### Repositories
+Thin SQL access for attendance, department, device, employee, holiday, leave, settings.
+Current layering is inconsistent because many services/controllers still execute SQL directly.
+
+### Core services
+- dayStatus: status category semantics
+- punchSession: punch cleanup/repair/pairing
+- punctuality: pure punctuality classifier
+- sandwichPolicy: pure + DB-aware sandwich computation
+- sandwichSync: materialized absence/sandwich maintenance
+- settings: defaults/cache/effective shift/policies/timezone helper
+- exportFormatter: export-specific punch formatting
+
+### Device services
+- connectionManager: connection lifecycle
+- connectors/baseConnector: connector contract
+- connectors/registry: model/connector selection
+- connectors/zktecoAdapter: adapter
+- zkteco: low-level zkteco-js wrapper and punch-state mapping
+- deviceMapping: app/device user mapping and push/import/delete
+- syncService: pull attendance, dedupe, insert, realtime events, polling
+
+### Frontend layout
+- DashboardLayout: shell
+- Sidebar: navigation
+- Topbar: device/date header status
+
+### Frontend pages
+- Dashboard: organization/day overview + charts + live feed
+- Attendance: raw/organized attendance management + corrections + exports
+- Employees: CRUD + device enrollment/push
+- Departments: CRUD
+- Devices: device config/connection/mappings/import/sync
+- Holidays: CRUD
+- Leaves: read-only auto-derived absence/sandwich records
+- MonthlySummary: monthly aggregation/export
+- Punctuality: punctuality rankings/filters
+- Settings: dynamic configuration form from backend metadata
+
+---
+
+## 28. Known design decisions to preserve unless explicitly changed
+
+- single-company scope for now
+- employee-specific shift overrides
+- raw punch events should remain separate from derived repairs
+- AD/BS display support
+- connector abstraction for biometric hardware
+- attendance-driven absence model
+- manual day-status corrections
+- sandwich leave is configurable
+- Socket.IO live update capability
+- responsive admin dashboard shell
+- shared frontend UI primitives
+
+---
+
+## 29. Rules for future phases
+
+Before editing:
+1. inspect current Git status/branch/history
+2. compare actual code with this document
+3. inspect all files touched by the planned change
+4. define acceptance criteria and tests
+5. use a safe feature/fix branch
+6. do not force-push, merge, deploy, or delete branches without approval
+7. do not discard unrelated changes
+8. update this file after each completed phase
+9. code and test evidence override documentation
+10. preserve existing behavior unless the phase explicitly changes it
+
+---
+
+## 30. Audit limitations
+
+This audit semantically reviewed the handwritten source/config/documentation tree and dependency manifests. Generated lockfiles were dependency-context reviewed rather than manually interpreted line-by-line. SVG/static assets were classified as presentation assets. The committed SQLite binary was intentionally not inspected for employee content/PII; its presence itself is treated as a repository security/data-hygiene defect.
+
+A fresh audit is required after meaningful code changes because this snapshot corresponds to commit `e040dce494ef83ca91da521a1bd5deb479645aff`.
+
+
+---
+
+## Implementation update — device management, realtime UI, and deployment transport
+
+Implementation branch: `feature/device-management-ui-modernization`
+
+This branch implements the approved device-management/UI plan without merging into `master`.
+
+### Implemented device capabilities
+
+- non-destructive IP/port + ZKTeco handshake testing
+- live device metadata endpoint and Device Overview UI
+- normalized device-user DTO that never exposes device passwords
+- physical user listing with device user ID, internal UID, device name, privilege, card number, AMS employee identity, mapping state, and sync state
+- reconciliation states: mapped, device-only, AMS-only, name-mismatch
+- verified physical device-user create/edit/delete operations
+- physical mutation read-back before reporting success
+- per-device mutation serialization
+- link/unlink an existing AMS employee
+- import one device user as a new AMS employee
+- push AMS-only mappings back to the device
+- Socket.IO device-user change events and targeted frontend refresh
+- deterministic employee edit propagation with per-device results
+- employee deletion blocks local deletion when physical-device removal fails
+- attendance punch identity resolution now prefers the device-specific mapping before the legacy global enroll-ID fallback
+
+### Attendance preservation
+
+The `attendance_records` table definition was not redesigned or altered by this implementation.
+Existing daily attendance, monthly reporting, leave, holiday, punctuality, and AD/BS features were not intentionally redesigned.
+
+The only attendance-ingestion compatibility change is device-specific employee identity resolution in `syncService.js`, which prevents per-device enrollment mappings from being ignored.
+
+### UI modernization
+
+- shared visual design tokens and refined card/form/table/tab/modal styling
+- Motion for React added with a pinned lockfile-compatible version
+- route, modal, sidebar, stats, loading, empty-state, and status animations
+- reduced-motion support
+- locally owned React-Bits-inspired spotlight/status effects
+- accessible modal focus trap/restore behavior
+- labels/hints associated with form controls
+- realtime device-user refresh debounce
+- redesigned Device Control Center with Overview and Users & Mappings sections
+- Test Connection separated from Connect and attendance sync
+
+### Device transports
+
+Default remains:
+
+```env
+DEVICE_TRANSPORT=direct
+```
+
+Direct mode preserves the existing architecture where the backend reaches the device over a reachable office Wi-Fi/network.
+
+Cloud/cPanel mode can use:
+
+```env
+DEVICE_TRANSPORT=bridge
+BRIDGE_TOKEN=<secret>
+```
+
+Bridge mode adds:
+- authenticated raw WebSocket bridge endpoint
+- outbound Windows office bridge agent
+- the same connector interface for device read/write operations
+- no public exposure of ZKTeco port 4370
+
+See `docs/DEPLOYMENT_CPANEL.md`.
+
+### Verification infrastructure
+
+- backend Node built-in test runner and initial pure tests
+- frontend package lock updated for Motion
+- GitHub Actions CI for backend `npm test`, frontend `npm run lint`, and frontend `npm run build`
+- backend and bridge environment templates
+
+### Remaining production blockers
+
+This branch does **not** claim an internet-facing production launch is secure.
+
+Existing blockers still include:
+- normal AMS HTTP API has no real login/authorization layer
+- browser Socket.IO is still unauthenticated
+- runtime SQLite DB is historically tracked in Git and may contain private data
+- attendance/report defects documented earlier remain outside this device/UI implementation unless directly touched
+- real-device verification must be performed against the actual ZKTeco hardware
+- cPanel WebSocket/Passenger behavior must be verified on the actual hosting provider
+
+Before merging or deploying, run the verification commands documented in `docs/DEPLOYMENT_CPANEL.md` and review the branch diff.
+
+
+### Final verification status for this implementation branch
+
+Static verification completed on the changed backend/device paths:
+- changed backend JavaScript parses successfully in static syntax checks
+- frontend and backend package manifests/lockfiles parse and the added Motion/ws dependency versions match their lockfile entries
+- the `attendance_records` CREATE TABLE definition remains unchanged from `master`
+- duplicate bridge implementations were consolidated to one bridge transport
+- employee-to-device name/enrollment synchronization preserves an existing physical device PIN instead of replacing it with an empty value
+
+GitHub Actions workflow runs were created for this branch, but both backend and frontend jobs received no runner (`runner_id: 0`) and executed zero steps. Therefore CI has **not** verified `npm test`, frontend lint, or frontend build.
+
+Before merge/deployment, run the local verification commands and real-device acceptance tests in `docs/DEPLOYMENT_CPANEL.md`. Authentication/authorization and historical database hygiene remain separate production blockers.
+
+
+### Local verification follow-up — 2026-10-07
+
+User-run verification on Windows/PowerShell:
+- backend `npm test`: 7 tests passed, 0 failed
+- frontend `npm run lint`: 0 warnings, 0 errors
+- frontend `npm run build`: initially failed because Tailwind v4 rejected custom component-class composition via `@apply card`
+
+Fix:
+- commit `4b7ae2d01ff9f11ee4455d0c599315e8bc6166d9`
+- `.interactive-card` and `.section-toolbar` now apply the underlying Tailwind utilities directly while preserving the same shared card shadow/backdrop behavior
+- post-fix source check confirms no remaining `@apply card`, `@apply interactive-card`, or `@apply section-toolbar` usage
+
+Production build must be rerun locally after pulling this commit before the branch is considered build-verified.
+
+
+### UI focus regression fix — 2026-10-07
+
+Observed behavior:
+- modal form fields accepted one character and then lost/stole focus on the next parent render.
+
+Root cause:
+- shared `Modal.jsx` focus-management effect depended on `onClose`
+- pages commonly pass inline callbacks such as `onClose={() => setShowForm(false)}`
+- every controlled-input keystroke re-rendered the parent, produced a new callback identity, cleaned up/restarted the modal focus effect, and moved focus again
+
+Fix:
+- commit `1f01bed5737ec54724fec549b51d82cf2bee23d6`
+- latest `onClose` is stored in a ref
+- focus setup/cleanup now depends only on modal `open` state
+- Escape still invokes the latest callback
+- no page business logic, APIs, attendance logic, or form state contracts changed
+
+
+---
+
+## Stabilization execution — core correctness phases 0–4
+
+Baseline source branch: `feature/device-management-ui-modernization`
+Baseline source commit: `ba6423d31cc5f8379f7160af6d0a78e15a773fa5`
+Implementation branch: `stabilization/core-correctness-0-4`
+
+### Phase 0 — baseline freeze
+- created an isolated stabilization branch from the audited feature head
+- no merge, deployment, history rewrite, or database mutation
+- frontend redesign work is intentionally deferred until correctness contracts are stabilized
+
+### Phase 1 — contract test foundation
+Added pure request-contract normalization for attendance bulk actions and regression tests for:
+- strict calendar dates
+- current UI bulk mark payload
+- legacy bulk mark compatibility
+- exact-record bulk delete payload
+- legacy employee/date-range bulk delete compatibility
+- punctuality profiles
+
+### Phase 2 — attendance bulk API repair
+Backend now accepts the current frontend contract:
+- `employee_ids`
+- `date`
+- optional `check_in_time`
+- optional `check_out_time`
+- `notes`
+- `is_overtime`
+
+Legacy `check_type` requests remain supported.
+
+Bulk delete now supports exact attendance record `ids` used by the UI while retaining the legacy employee/date-range mode.
+
+Manual bulk insertion explicitly skips exact duplicate employee/time/type/overtime punches instead of relying on `INSERT OR IGNORE` without a matching uniqueness constraint.
+
+### Phase 4 — punctuality correctness
+Daily summary now calls `classifyPunctuality()` using its actual object contract.
+Late state derives from the configured late threshold and the service result.
+Range aggregation uses `key`, `bucket`, and `diff_minutes` consistently.
+The range endpoint temporarily returns both `employees` and `summary` for compatibility with current and older clients.
+
+### Verification requirement
+Run `cd backend && npm test` locally before merging this stabilization batch.
+
+
+### Phase 3 — immutable attendance correction audit
+- added append-only `attendance_audit_log`
+- no foreign key points back to an attendance record, so deleting the source record cannot remove audit evidence
+- SQLite triggers reject UPDATE and DELETE against audit rows
+- attendance edit, single delete, and bulk delete require a non-empty server-validated override reason
+- attendance edit/delete operations and their audit entries run in the same transaction
+- update auditing stores before/after snapshots
+- deletion auditing stores the deleted record snapshot and whether the operation came from bulk deletion
+- no audit-log read API is exposed yet; access should be added only alongside authorization/RBAC
+
+
+---
+
+## Stabilization execution — correctness phases 5–9
+
+Implementation branch: `stabilization/core-correctness-0-4`
+
+### Phase 5 — shared AttendanceDayService
+- moved daily punch normalization, session pairing, working-hour calculation, status determination, and punctuality calculation out of `attendanceController.js`
+- attendance controller now delegates daily calculations to `attendanceDayService.js`
+- response fields remain compatible
+- daily DTO now also exposes `day_status_correction` and `day_status_note`, which the existing Attendance UI already expects
+- added helper regression tests
+
+### Phase 6 — report emergency repair
+- removed MySQL-only report SQL constructs including `CONCAT`, `HOUR`, `MINUTE`, `SUBSTRING_INDEX`, and `GROUP_CONCAT ... SEPARATOR`
+- removed invalid `db().prepare(sql, params)` usage
+- repaired malformed `WHERE 1=1 ...` fragments
+- general attendance export remains behavior-compatible while using valid SQLite/sql.js calls
+- added a source-level regression test that rejects the known incompatible report patterns
+
+### Phase 7 — shared AttendancePeriodService
+- added `attendancePeriodService.js`
+- monthly summary aggregates the same daily DTO used by Attendance
+- monthly CSV/XLSX export consumes the same normalized period data
+- normalized period output includes employee summary, daily breakdown, and raw punch log with repair flags
+- current-day no-punch rows remain in-progress rather than immediately becoming monthly absence
+- correction > sandwich > holiday/weekend > attendance > absence precedence is preserved
+- added period helper regression tests
+
+### Phase 8 — Settings and Leave correctness
+- Settings GET now returns the same merged key/value object shape as Settings PUT
+- settings repository also normalizes DB rows to an object and has transaction rollback safety
+- leave list filters now match the repository's actual single-object contract
+- controls with no real leave-allocation/approval or notification implementation are hidden from Settings metadata; stored/default keys remain untouched for compatibility
+
+### Phase 9 — timezone and persistence hardening
+- `getTimezoneOffset(timezone, at)` now uses IANA timezone rules via `Intl.DateTimeFormat`
+- DST-sensitive zones such as London, New York, and Sydney use the offset that applied on the punch date
+- device sync calculates timezone offset per attendance punch instead of once for the current date
+- timezone select labels no longer advertise fixed UTC offsets that become wrong during DST
+- sql.js read-only `.all()` and `.get()` calls no longer mark the database dirty, avoiding unnecessary full DB exports every autosave interval
+- added Settings/timezone regression tests
+
+### Verification requirement
+Run `cd backend && npm test` after pulling this batch. Then manually open Daily Records, Monthly Summary, Settings, and Leave/auto-leave API surfaces before the UX redesign phases.
+
+
+---
+
+## UX execution — phases 10–12
+
+Implementation branch: `ux/foundation-shell-v2`
+Base branch: `stabilization/core-correctness-0-4`
+
+### Phase 10 — UX architecture
+- added `docs/UX_SYSTEM.md` as the frontend interaction/visual contract
+- primary navigation is intentionally limited to Dashboard, Employees, Departments, Records, Devices, and Settings
+- hidden Punctuality, Monthly Summary, Holidays, and Leave routes remain registered and were not deleted
+- page hierarchy, density, spacing, responsive rules, motion rules, form behavior, feedback behavior, and accessibility expectations are documented
+- global and Records-specific table styling is explicitly frozen until table-specific phases
+
+### Phase 11 — Design System v2 foundation
+- simplified the visual system from glass/gradient/heavy-shadow styling to calm bordered white surfaces on a neutral background
+- removed the external Google font dependency in favor of the system UI font stack
+- standardized buttons, cards, page headers, fields, badges, tabs, modal, empty/loading states, and stat cards
+- shared Button now defaults to `type="button"`; audit confirmed current shared-form submit buttons already declare their submit type explicitly
+- fields now support accessible inline error state without changing existing call signatures
+- added reusable `Section`, `Toolbar`, and `Alert` primitives
+- modal focus trapping/restoration and the earlier typing-focus fix are preserved
+- decorative motion was reduced; meaningful route/modal/status motion remains
+
+### Phase 12 — Application shell
+- simplified the sidebar to six visible destinations with subtle separators instead of many one-item section headings
+- sidebar remains fixed on desktop and drawer-based on mobile
+- topbar is now lightweight workspace context/status rather than a second large page heading
+- content width is normalized to 1480px with consistent responsive page padding
+- route transitions reduced to a short subtle fade/4px movement
+- hidden routes remain reachable directly and are still handled by the topbar title map
+
+### Phase 10–12 verification notes
+- no backend files changed in this UX branch
+- no page API/data/business logic files changed
+- global `.table/.th/.td` rules match the pre-UX branch
+- `.attendance-records-*` rules match the pre-UX branch
+- visible navigation routes and hidden registered routes were source-verified
+- local frontend `npm run lint` and `npm run build` are required before page redesign phases
+
+
+---
+
+## UX execution — phases 13–15
+
+Implementation branch: `ux/core-pages-v2`
+Base branch: `ux/foundation-shell-v2`
+
+### Phase 13 — Dashboard redesign
+- preserved all existing dashboard API calls, realtime Socket.IO listeners, AD/BS date controls, recent records, device status, and 7-day trend
+- replaced the previous card/chart wall with a clear operational hierarchy:
+  - date + refresh controls
+  - present / absent / late / checked-in-now KPIs
+  - compact shift/device context
+  - one 7-day trend chart
+  - one attention panel
+  - live activity + recent records
+  - present/absent detail tables
+- removed redundant pie and bar charts because they repeated the same KPI counts
+- partial API failures now surface as an in-app warning with retry instead of console-only feedback
+- present-like HR correction statuses are included in the present detail list
+
+### Phase 14 — Employees redesign
+- preserved employee create/edit/delete, active toggle, department filtering, search, AD/BS hire date, per-employee shift overrides, and device push workflow
+- reorganized the form into Personal/Work, Biometric Device, and Shift Override sections
+- employee ID is visually fixed during edit because the current backend does not update that identifier
+- device display name now enforces the existing 24-character device limit in the UI
+- browser `alert()` error feedback was replaced with shared in-app alerts
+- form save errors now appear inside the open modal instead of behind it
+- delete/device-sync feedback is presented consistently
+- employee directory table retains the existing project table CSS
+
+### Phase 15 — Departments redesign
+- preserved department create/edit/delete and employee counts
+- reduced four dashboard-like metrics to two useful summaries
+- simplified directory hierarchy and row actions
+- form errors appear inside the modal; delete failures return to visible page feedback
+- department table retains the existing project table CSS
+
+### Phase 13–15 verification notes
+- no backend files changed
+- no global CSS changed
+- Dashboard/Employees/Departments API routes were compared against the verified UX foundation and remain unchanged
+- Dashboard realtime attendance/device listeners remain registered and cleaned up
+- Employee device push, active toggle, BS hire date, and shift override fields remain present
+- local frontend `npm run lint` and `npm run build` are required before starting Records/Devices redesign
+
+
+---
+
+## UX execution — phases 16–17
+
+Implementation branch: `ux/records-devices-v2`
+Base branch: `ux/core-pages-v2`
+
+### Phase 16 — Records redesign
+- preserved all attendance APIs and business flows: list, day summary, create, edit, single delete, bulk mark, bulk delete, day-status correction, and attendance export
+- preserved the dedicated `attendance-records-table` markup and existing global/table CSS
+- reorganized the page hierarchy into:
+  - Records header and primary manual actions
+  - compact punch/employee/check-in/check-out KPIs
+  - dedicated View + Period surface
+  - department/employee filter toolbar
+  - contextual sticky selection bar only while raw records are selected
+  - explicit Export surface
+  - existing Day Summary / Employee Summary / Punch Records content
+- audit-sensitive bulk delete now clearly states that a reason is required
+- shared confirmation dialog disables confirmation while a required reason input is blank; backend validation remains authoritative
+- create, bulk mark, and day-correction errors are also rendered inside their open modal rather than only behind the overlay
+- Records defaults and existing AD/BS date controls remain intact
+
+### Phase 17 — Devices redesign
+- preserved device create/edit/delete, unsaved and saved connection tests, connect/disconnect, pull/sync logs, realtime status events, and realtime attendance events
+- rebuilt Devices as a master-detail control center:
+  - configured device list
+  - selected-device command bar
+  - Overview
+  - Users & Mappings
+  - Activity
+- changing selected devices clears only temporary pulled-log/filter state so logs from one terminal cannot appear under another terminal
+- Activity live feed is scoped to the selected biometric device
+- pulled logs remain explicit; nothing is read from the physical device until requested
+- Device Overview now uses a calm information grid instead of decorative spotlight cards
+- Users & Mappings keeps full reconciliation fields and actions while using a cleaner header, summary, filter toolbar, and responsive selected-user actions
+- device-user create/edit/delete/link/unlink/import/push APIs and Socket.IO reconciliation refresh remain unchanged
+- no device passwords are introduced into frontend state or rendering
+
+### Phase 16–17 verification notes
+- no backend files changed
+- no `frontend/src/index.css` changes
+- Records and Devices API calls were compared with the verified Phase 13–15 branch and remain unchanged
+- Records still contains exactly the established dedicated raw-record table class
+- device realtime listeners remain registered and cleaned up
+- local `npm run lint` and `npm run build` plus real-device smoke checks are required before starting Settings/feedback phases
+
+
+---
+
+## UX execution — phases 18–20
+
+Implementation branch: `ux/settings-feedback-v2`
+Base branch: `ux/records-devices-v2`
+
+### Phase 18 — Settings redesign
+- preserved the existing `GET /settings` and `PUT /settings` contracts
+- Settings now tracks edits against the last saved snapshot
+- added explicit Save and Discard behavior with a sticky unsaved-changes bar
+- added a browser unload guard while settings are dirty
+- removed the empty Danger Zone
+- continued rendering only settings fields exposed by backend metadata
+- surfaced the existing implemented `company_*` metadata through a frontend-derived Organization section because the backend group list does not currently include a company group
+- Settings remains metadata-driven and no backend setting keys were added or removed
+- contextual links now connect Work Schedule to Holidays, Leave configuration to Leave review, Attendance Rules to analysis tools, and Device Integration to Devices
+
+### Phase 19 — hidden feature placement
+Primary sidebar remains:
+- Dashboard
+- Employees
+- Departments
+- Records
+- Devices
+- Settings
+
+Secondary routes remain registered and discoverable contextually:
+- `/holidays` → Settings / Work Schedule
+- `/punctuality` → Records / Related analysis
+- `/monthly-summary` → Records / Related analysis
+- `/leaves` → Records / Related analysis and Settings / Leave & Sandwich
+
+No hidden route was deleted and none was restored to primary navigation.
+
+### Phase 20 — feedback system
+- added global `ToastProvider` / `useToast`
+- toast region uses an accessible polite live region and respects reduced motion
+- migrated transient success feedback on Settings, Employees, Departments, Attendance, Devices, Holidays, and Monthly Summary
+- actionable errors and partial device-sync failures remain inline
+- connection tests remain inline because they carry device-specific detail
+- removed the last browser `alert()` usage from Monthly Summary
+- source audit confirms zero browser `alert()` calls across all frontend pages
+
+### Phase 18–20 verification notes
+- no backend files changed
+- `frontend/src/index.css` is unchanged, including all table styling
+- existing hidden routes remain registered in `App.jsx`
+- hidden routes remain absent from the primary sidebar
+- local `npm run lint` and `npm run build` are required before accessibility/performance work
+
+
+---
+
+## Device workflow restoration and connection-test fix
+
+Branch: `fix/device-workflow-and-connection-test`
+
+Reason:
+- the Phase 17 master-detail Devices layout made routine operations harder to discover
+- user preference is the earlier direct device-card workflow where operational actions are visible immediately
+- a connected terminal could show `Online / Real-time` while `Test` failed because saved-device testing opened a second independent ZKTeco socket while the Connection Manager already owned the live realtime socket
+
+Changes:
+- restored the familiar pre-Phase-17 Devices page presentation
+- direct device-card controls are visible again: Connect, Pull Logs, Re-sync, Disconnect, Test, Manage Users, Edit, Delete
+- restored the earlier Device Overview and Device Users presentation while retaining all current device-user backend functionality
+- saved-device connection testing now checks the managed Connection Manager session first
+- when the device is already online, Test returns the healthy managed-session result and does not open a competing second ZKTeco connection
+- when the device is offline, Test still performs the real fresh handshake
+- editing an already-online device with unchanged IP/port also uses the saved-device managed test; changed connection details still use the unsaved fresh handshake
+- added regression tests for managed connection reuse
+- no attendance schema or attendance business logic changed
+
+Preferred UX rule:
+- keep core biometric operations directly discoverable on each device card; do not hide Pull Logs or connection controls behind a secondary Manage workspace without explicit approval.
+
+
+### Follow-up — realtime socket command isolation
+- real K40 Pro testing exposed a second device stability bug after startup: realtime streaming was active on the persistent ZKTeco socket while Overview/reconciliation sent ordinary commands through that same socket
+- observed failures included malformed attendance-size replies, `TIMEOUT_IN_RECEIVING_RESPONSE_AFTER_REQUESTING_DATA`, and an upstream `zkteco-js` crash on `reply.subarray(...)` after a null reply
+- root cause is packet/reply contention between realtime event traffic and ordinary command/response traffic on the same TCP session
+- direct ZKTeco adapter now reserves the persistent connector for realtime streaming
+- device info, attendance-size reads, device-user reads/writes/deletes, restart/clear commands, and explicit log pulls use dedicated short-lived command connections
+- all short-lived command connections are serialized per adapter/device so Overview, reconciliation, auto-sync, and user actions cannot overlap command sessions
+- saved-device Test still reuses the already-healthy managed connection; offline Test performs a fresh handshake
+- regression tests verify dedicated device-info command sessions, per-device command serialization, and managed Test reuse
+- this change does not modify attendance schema, employee mapping semantics, or stored biometric data
+
+
+---
+
+## Records and Devices unified workspace refinement
+
+Branch: `ux/records-devices-unified-workspace`
+Base: `fix/device-workflow-and-connection-test`
+
+### Records
+- reduced the fragmented top-of-page layout to one `Records workspace`
+- punch-record / employee / check-in / check-out counts are now one summary strip instead of four separate cards
+- view selection, period/date controls, department/employee filters, refresh, export, and related analysis links now live inside the same workspace
+- contextual bulk-selection actions remain separate only while records are selected
+- existing Day Summary, Punch Records, and Employee Summary behavior remains unchanged
+- existing `attendance-records-table` markup and global table styles were not changed
+- attendance APIs, correction flows, bulk operations, and export API remain unchanged
+
+### Devices
+- fixed the structural layout problem where Overview / Users content had been rendered inside `PageHeader.actions`
+- page header is now independent and aligned normally
+- Devices now uses one two-column management workspace:
+  - left: device selector/status list
+  - right: selected device command bar and content
+- direct selected-device actions remain visible: Connect/Disconnect, Pull/Re-sync Logs, Test, Manage Users, Edit, Delete
+- Overview, Users & Mappings, and Activity are aligned tabs inside the selected-device workspace
+- Pull Logs automatically opens Activity so sync results are immediately visible
+- Activity scopes realtime scans to the selected device and contains pulled-log summaries/details in the same workspace
+- switching devices clears only temporary pulled-log/filter state; stored attendance/device data is untouched
+- DeviceOverviewPanel and DeviceUsersPanel support embedded presentation without duplicating outer cards
+- no backend/device protocol code was changed; the K40 realtime/command-session fixes from the base branch are preserved
+
+### Verification
+- source-level API call comparison passed for Records, Devices, Device Overview, and Device Users
+- realtime Socket.IO listeners/cleanup remain present
+- no backend files changed
+- `frontend/src/index.css` was not changed
+- local frontend lint/build is still required before continuing
+
+
+---
+
+## UX execution — phases 21–22
+
+Implementation branch: `ux/accessibility-performance`
+Base branch: `ux/records-devices-unified-workspace`
+
+### Phase 21 — accessibility hardening
+- added a keyboard-visible Skip to main content link
+- added a stable `#main-content` focus target
+- preserved existing modal focus trap, focus restoration, form-label associations, and reduced-motion support
+- closed mobile sidebar is removed from the accessibility/focus tree using responsive `aria-hidden` + `inert`; desktop sidebar remains fully interactive
+- added accessible names to Records select-all, per-record selection, and editing-state checkboxes
+- wrapping-label checkboxes in Bulk Mark and Holidays were audited and already had accessible names through their labels
+- no table styling or attendance behavior changed
+
+### Phase 22 — responsive/performance code splitting
+- converted all 10 page routes to `React.lazy`
+- application shell remains eager so Sidebar/Topbar appear without waiting for a page bundle
+- lazy page loading is handled inside DashboardLayout with a shared accessible LoadingScreen fallback
+- route count and route paths remain unchanged
+- this isolates heavy page dependencies such as Recharts from the initial application bundle
+- no bundle warning threshold was increased or hidden; local production build will determine whether an additional chart-specific split is required
+
+### Phase 21–22 verification notes
+- all 10 page imports are lazy
+- no eager `./pages/*` imports remain in App.jsx
+- all 10 existing routes remain registered
+- no backend files changed
+- `frontend/src/index.css` is unchanged
+- local `npm run lint` and `npm run build` are required before proceeding to security/dependency hardening
+
+
+---
+
+## Final implementation phase — security baseline + authentication
+
+Implementation branch: `security/auth-baseline`
+Base branch: `ux/accessibility-performance`
+
+### Scope
+This is intentionally the final planned implementation phase for now.
+
+Included:
+- real user login/logout/session handling
+- password hashing
+- authenticated HTTP API
+- authenticated browser Socket.IO
+- baseline HTTP/browser security controls
+- first-user bootstrap and emergency password reset
+- frontend login/session UX
+- regression tests
+
+Explicitly not included:
+- RBAC
+- Admin/HR/Viewer roles
+- permission matrices
+- dependency/audit cleanup beyond this auth implementation
+
+### Backend authentication model
+- `auth_users` and `auth_sessions` are created in the existing sql.js database
+- usernames are normalized to lowercase
+- passwords are hashed with Node.js `crypto.scrypt`
+- minimum bootstrap/reset password length is 12 characters
+- login uses timing-safe hash comparison and performs scrypt work for unknown users to reduce username timing leakage
+- sessions use random 32-byte opaque tokens
+- only SHA-256 token hashes are persisted in `auth_sessions`
+- raw session token exists only in an HttpOnly browser cookie
+- cookie uses `SameSite=Lax`
+- cookie is `Secure` by default when `NODE_ENV=production`
+- default session lifetime is 12 hours and configurable from 1–168 hours
+- expired sessions are rejected by HTTP and Socket.IO
+- authenticated API responses use `Cache-Control: no-store`
+- login failures are throttled per client address
+- mutating browser requests require the configured trusted frontend Origin
+- baseline security headers are applied
+- production HSTS is enabled
+- when the built frontend is served by Node, a restrictive CSP is applied
+
+### Route protection
+Public:
+- `GET /api/health`
+- `POST /api/auth/login`
+- `POST /api/auth/logout` (safe clear/revoke path)
+- `GET /api/auth/me` performs its own session authentication
+
+Protected by the global API auth gate:
+- departments
+- employees
+- attendance
+- holidays
+- leave
+- devices
+- reports
+- settings
+- device mappings
+
+No existing business route/controller contract was rewritten for auth.
+
+### Socket.IO
+- browser Socket.IO handshakes require the same session cookie
+- authenticated user/session metadata is attached to `socket.data`
+- server disconnects the browser socket at session expiry
+- frontend clears local auth state on authenticated socket rejection/server expiry
+- the office device bridge is unchanged and remains separately authenticated with `BRIDGE_TOKEN`
+
+### Frontend auth flow
+- `AuthProvider` checks `GET /api/auth/me` before protected app initialization
+- Settings/date-system loading begins only after a valid user session exists
+- Socket.IO connects only after auth succeeds
+- unauthenticated users see the Login screen
+- 401 responses from protected APIs clear local auth state and return to login
+- local session-expiry timer mirrors the server expiry timestamp
+- Topbar exposes Sign out
+- no session token is stored in localStorage/sessionStorage/JavaScript state
+
+### First user bootstrap
+For a database with no auth user:
+
+```env
+AUTH_ADMIN_USERNAME=admin
+AUTH_ADMIN_PASSWORD=<strong-password-with-at-least-12-characters>
+```
+
+Startup fails closed if the first auth user does not exist and `AUTH_ADMIN_PASSWORD` is missing.
+
+After the first successful authenticated startup, remove `AUTH_ADMIN_PASSWORD` from persistent environment configuration. Existing user password hashes remain in the AMS database and are not overwritten on restart.
+
+### Password reset
+Emergency CLI reset:
+
+```powershell
+cd E:\AMS\backend
+$env:AUTH_RESET_USERNAME="admin"
+$env:AUTH_RESET_PASSWORD="<new-strong-password>"
+npm run auth:reset-password
+Remove-Item Env:AUTH_RESET_PASSWORD
+Remove-Item Env:AUTH_RESET_USERNAME
+```
+
+The backend must be stopped before running the reset command because the current sql.js persistence model writes the full database image. Reset revokes stored sessions.
+
+### Production requirements
+- use HTTPS
+- set `NODE_ENV=production`
+- set `FRONTEND_URL` to the exact AMS frontend origin
+- use `TRUST_PROXY=1` only when running behind the intended trusted single reverse proxy
+- production cookies become Secure automatically
+- keep browser frontend/API on the intended trusted origin
+- do not expose ZKTeco port 4370 publicly
+- bridge mode continues to require a strong `BRIDGE_TOKEN`
+
+### Verification performed in source review
+- all new CommonJS backend files parse successfully
+- health/auth routes are mounted before the global auth gate
+- every existing business route is mounted after the global auth gate
+- Socket.IO authentication middleware is installed
+- auth session expiry is enforced server-side and frontend-side
+- password/session implementation contains no plaintext password/session-token database column
+- no RBAC logic was added
+- existing attendance business controllers/services were not changed
+- K40/ZKTeco connector, Connection Manager, diagnostics, and sync service were not changed
+- runtime `.db` files were not changed
+- dependency lockfiles were not changed
+- frontend global CSS/table styling was not changed
+
+### Local verification still required
+Before running the app for the first time on this branch:
+1. back up `backend/data/ams.db`
+2. add the first-user auth environment values to `backend/.env`
+3. run backend tests
+4. run frontend lint/build
+5. start the app
+6. verify unauthenticated API returns 401
+7. sign in
+8. verify normal pages and Socket.IO
+9. verify Devices/K40 flows
+10. sign out and confirm protected access is removed

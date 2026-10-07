@@ -3,12 +3,15 @@ const router = express.Router();
 const ctrl = require('../controllers/deviceController');
 
 router.get('/devices', ctrl.listDevices);
+router.post('/devices/test-connection', ctrl.testDeviceConnection);
 router.post('/devices', ctrl.createDevice);
 router.put('/devices/:id', ctrl.updateDevice);
 router.delete('/devices/:id', ctrl.deleteDevice);
+router.post('/devices/:id/test-connection', ctrl.testSavedDeviceConnection);
 router.post('/devices/:id/connect', ctrl.connectDevice);
 router.post('/devices/:id/disconnect', ctrl.disconnectDevice);
 router.get('/devices/:id/status', ctrl.deviceStatus);
+router.get('/devices/:id/info', ctrl.deviceInfo);
 router.get('/devices/:id/pull-logs', ctrl.pullLogsFromDevice);
 router.post('/devices/:id/sync-to-db', ctrl.syncLogsToDatabase);
 router.get('/devices/:id/sync-status', ctrl.getAutoSyncStatus);

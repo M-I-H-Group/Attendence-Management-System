@@ -2,6 +2,8 @@ require('dotenv').config();
 process.env.NODE_ENV = process.env.NODE_ENV || 'development';
 
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const { Server } = require('socket.io');
 const configureCors = require('./config/cors');
@@ -15,34 +17,58 @@ const deviceRoutes = require('./routes/devices');
 const reportRoutes = require('./routes/reports');
 const settingsRoutes = require('./routes/settings');
 const deviceMappingRoutes = require('./routes/deviceMappings');
+const authRoutes = require('./routes/auth');
 const { initDatabase, getDb, testConnection } = require('./config/database');
 const { warmUpSettings } = require('./services/settings');
 const { setSocketIO, startAutoSync } = require('./services/device/syncService');
 const connectionManager = require('./services/device/connectionManager');
+const bridgeHub = require('./services/device/bridgeHub');
+const securityHeaders = require('./middlewares/securityHeaders');
+const { authenticate, authenticateSocket, enforceTrustedOrigin } = require('./middlewares/auth');
+const { bootstrapInitialUser } = require('./services/authService');
 
 const app = express();
 const server = http.createServer(app);
 const PORT = process.env.PORT || 5001;
 
-// CORS
+app.disable('x-powered-by');
+if (process.env.TRUST_PROXY) {
+  const trustProxy = Number(process.env.TRUST_PROXY);
+  app.set('trust proxy', Number.isFinite(trustProxy) ? trustProxy : process.env.TRUST_PROXY);
+}
+
+// Baseline HTTP hardening and CORS.
+app.use(securityHeaders);
 const corsMiddleware = configureCors();
 app.use(corsMiddleware);
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
-// Socket.IO (no auth required)
+// Socket.IO uses the same authenticated session cookie as the HTTP API.
+const socketOrigins = configureCors.configuredOrigins();
+
 const io = new Server(server, {
   cors: {
-    origin: process.env.FRONTEND_URL || 'http://localhost:5174',
+    origin: socketOrigins,
     methods: ['GET', 'POST'],
     credentials: true,
   },
 });
 
+io.use(authenticateSocket);
+
 io.on('connection', (socket) => {
-  console.log(`Socket connected: id=${socket.id}`);
+  console.log(`Socket connected: id=${socket.id} user=${socket.data.user?.username || 'unknown'}`);
   socket.join('company');
+
+  const expiresAt = Date.parse(socket.data.auth?.expiresAt || '');
+  const expiryTimer = Number.isFinite(expiresAt)
+    ? setTimeout(() => socket.disconnect(true), Math.max(1, expiresAt - Date.now()))
+    : null;
+  expiryTimer?.unref?.();
+
   socket.on('disconnect', () => {
+    if (expiryTimer) clearTimeout(expiryTimer);
     console.log(`Socket disconnected: id=${socket.id}`);
   });
 });
@@ -50,8 +76,23 @@ io.on('connection', (socket) => {
 setSocketIO(io);
 connectionManager.setSocketIO(io);
 
-// Routes
+if (String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase() === 'bridge') {
+  bridgeHub.attach(server);
+  console.log(`Device transport: bridge (${process.env.BRIDGE_PATH || '/device-bridge'})`);
+} else {
+  console.log('Device transport: direct');
+}
+
+// Public API routes.
 app.use('/api', healthRoutes);
+app.use('/api', authRoutes);
+
+// All normal AMS business APIs require a valid authenticated session. Mutating
+// browser requests must also originate from the configured frontend origin.
+app.use('/api', authenticate, enforceTrustedOrigin, (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 app.use('/api', departmentRoutes);
 app.use('/api', employeeRoutes);
 app.use('/api', attendanceRoutes);
@@ -62,9 +103,51 @@ app.use('/api', reportRoutes);
 app.use('/api', settingsRoutes);
 app.use('/api', deviceMappingRoutes);
 
-app.get('/', (req, res) => {
-  res.json({ message: 'MIH Group Pvt Ltd - Attendance Management System' });
-});
+function mountFrontend() {
+  if (String(process.env.SERVE_FRONTEND || 'false').toLowerCase() !== 'true') {
+    app.get('/', (req, res) => {
+      res.json({ message: 'MIH Group Pvt Ltd - Attendance Management System' });
+    });
+    return;
+  }
+
+  const configuredPath = process.env.FRONTEND_DIST_PATH;
+  const frontendDist = configuredPath
+    ? path.resolve(configuredPath)
+    : path.resolve(__dirname, '../../frontend/dist');
+  const indexFile = path.join(frontendDist, 'index.html');
+
+  if (!fs.existsSync(indexFile)) {
+    console.warn(`Frontend serving enabled but index.html was not found at ${indexFile}`);
+    app.get('/', (req, res) => {
+      res.status(503).json({
+        error: 'Frontend build is missing.',
+        hint: 'Run npm run build before starting with SERVE_FRONTEND=true.',
+      });
+    });
+    return;
+  }
+
+  app.use(express.static(frontendDist, {
+    index: false,
+    setHeaders(res, filePath) {
+      if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+    },
+  }));
+
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/socket.io') || req.path === (process.env.BRIDGE_PATH || '/device-bridge')) {
+      return next();
+    }
+    return res.sendFile(indexFile);
+  });
+
+  console.log(`Serving frontend from ${frontendDist}`);
+}
+
+mountFrontend();
 
 // SQLite schema creation
 function runMigrations() {
@@ -124,6 +207,33 @@ function runMigrations() {
     CREATE INDEX IF NOT EXISTS idx_check_time ON attendance_records(check_time);
     CREATE INDEX IF NOT EXISTS idx_employee_check_time ON attendance_records(employee_id, check_time);
     CREATE INDEX IF NOT EXISTS idx_emp_time_type ON attendance_records(employee_id, check_time, check_type);
+
+    CREATE TABLE IF NOT EXISTS attendance_audit_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      attendance_record_id INTEGER NOT NULL,
+      employee_id INTEGER NOT NULL,
+      action TEXT NOT NULL CHECK(action IN ('update', 'delete')),
+      reason TEXT NOT NULL,
+      before_json TEXT NOT NULL,
+      after_json TEXT,
+      metadata_json TEXT,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_attendance_audit_record ON attendance_audit_log(attendance_record_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_attendance_audit_employee ON attendance_audit_log(employee_id, created_at);
+
+    CREATE TRIGGER IF NOT EXISTS trg_attendance_audit_no_update
+    BEFORE UPDATE ON attendance_audit_log
+    BEGIN
+      SELECT RAISE(ABORT, 'attendance audit log is immutable');
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_attendance_audit_no_delete
+    BEFORE DELETE ON attendance_audit_log
+    BEGIN
+      SELECT RAISE(ABORT, 'attendance audit log is immutable');
+    END;
 
     CREATE TABLE IF NOT EXISTS holidays (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -271,6 +381,9 @@ async function shutdown(signal) {
   console.log(`\nReceived ${signal}, shutting down gracefully...`);
   try {
     await connectionManager.shutdown();
+    if (String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase() === 'bridge') {
+      await bridgeHub.shutdown();
+    }
   } catch (err) {
     console.error('Shutdown error:', err.message);
   }
@@ -289,6 +402,7 @@ async function startServer() {
   const dbConnected = testConnection();
   if (dbConnected) {
     runMigrations();
+    await bootstrapInitialUser();
     warmUpSettings();
     startDailySandwichSync();
   } else {
@@ -325,4 +439,7 @@ function startDailySandwichSync() {
   run();
 }
 
-startServer();
+startServer().catch((error) => {
+  console.error('Server startup failed:', error.message);
+  process.exitCode = 1;
+});

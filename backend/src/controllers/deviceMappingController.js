@@ -1,5 +1,6 @@
 const mappingService = require('../services/device/deviceMapping');
 const deviceRepository = require('../repositories/deviceRepository');
+const deviceUserService = require('../services/device/deviceUserService');
 
 async function assertDeviceAccess(req, res, deviceId) {
   const device = await deviceRepository.findById(deviceId);
@@ -106,11 +107,123 @@ async function getDeviceUsers(req, res) {
     const { deviceId } = req.params;
     const device = await assertDeviceAccess(req, res, deviceId);
     if (!device) return;
-    const users = await mappingService.getDeviceUsers(deviceId);
+    const users = await deviceUserService.getDeviceUsers(deviceId);
     res.json({ users });
   } catch (error) {
     console.error('Get device users error:', error);
     res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+
+
+async function createDeviceUser(req, res) {
+  try {
+    const { deviceId } = req.params;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const user = await deviceUserService.createDeviceUser(deviceId, req.body || {});
+    res.status(201).json({ message: 'Device user created and verified.', user });
+  } catch (error) {
+    console.error('Create device user error:', error);
+    res.status(error.statusCode || 500).json({
+      error: error.message || 'Unable to create device user.',
+      details: error.details || undefined,
+    });
+  }
+}
+
+
+async function updateDeviceUser(req, res) {
+  try {
+    const { deviceId, deviceUserId } = req.params;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const user = await deviceUserService.updateDeviceUser(deviceId, deviceUserId, req.body || {});
+    res.json({ message: 'Device user updated and verified.', user });
+  } catch (error) {
+    console.error('Update device user error:', error);
+    res.status(error.statusCode || 500).json({
+      error: error.message || 'Unable to update device user.',
+      details: error.details || undefined,
+    });
+  }
+}
+
+
+async function deleteDeviceUser(req, res) {
+  try {
+    const { deviceId, deviceUserId } = req.params;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const removeMapping = req.query.remove_mapping === 'true';
+    const result = await deviceUserService.deleteDeviceUser(deviceId, deviceUserId, { removeMapping });
+    res.json({
+      message: removeMapping
+        ? 'Device user deleted and mapping removed.'
+        : 'Device user deleted. AMS employee and mapping were preserved.',
+      result,
+    });
+  } catch (error) {
+    console.error('Delete device user error:', error);
+    res.status(error.statusCode || 500).json({ error: error.message || 'Unable to delete device user.' });
+  }
+}
+
+
+async function linkDeviceUser(req, res) {
+  try {
+    const { deviceId, deviceUserId } = req.params;
+    const employeeId = Number.parseInt(req.body?.employee_id, 10);
+    if (!Number.isInteger(employeeId) || employeeId <= 0) {
+      return res.status(400).json({ error: 'A valid employee_id is required.' });
+    }
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const mapping = await deviceUserService.linkDeviceUserToEmployee(deviceId, deviceUserId, employeeId);
+    res.json({ message: 'Device user linked to AMS employee.', mapping });
+  } catch (error) {
+    console.error('Link device user error:', error);
+    res.status(error.statusCode || 500).json({ error: error.message || 'Unable to link device user.' });
+  }
+}
+
+async function unlinkDeviceUser(req, res) {
+  try {
+    const { deviceId, deviceUserId } = req.params;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const result = await deviceUserService.unlinkDeviceUser(deviceId, deviceUserId);
+    res.json({ message: 'Mapping removed. Device user and AMS employee were preserved.', result });
+  } catch (error) {
+    console.error('Unlink device user error:', error);
+    res.status(error.statusCode || 500).json({ error: error.message || 'Unable to unlink device user.' });
+  }
+}
+
+async function importSingleDeviceUser(req, res) {
+  try {
+    const { deviceId, deviceUserId } = req.params;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const employee = await deviceUserService.importDeviceUserAsEmployee(deviceId, deviceUserId, req.body || {});
+    res.status(201).json({ message: 'Device user imported as AMS employee.', employee });
+  } catch (error) {
+    console.error('Import single device user error:', error);
+    res.status(error.statusCode || 500).json({ error: error.message || 'Unable to import device user.' });
+  }
+}
+
+async function reconcileDeviceUsers(req, res) {
+  try {
+    const { deviceId } = req.params;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const result = await deviceUserService.getDeviceReconciliation(deviceId);
+    res.json(result);
+  } catch (error) {
+    console.error('Reconcile device users error:', error);
+    res.status(503).json({ error: error.message || 'Unable to reconcile device users.' });
   }
 }
 
@@ -143,4 +256,4 @@ async function syncAllEmployees(req, res) {
   }
 }
 
-module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, syncEmployee, getDeviceUsers, importDeviceUsers, syncAllEmployees };
+module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, syncEmployee, getDeviceUsers, createDeviceUser, updateDeviceUser, deleteDeviceUser, linkDeviceUser, unlinkDeviceUser, importSingleDeviceUser, reconcileDeviceUsers, importDeviceUsers, syncAllEmployees };

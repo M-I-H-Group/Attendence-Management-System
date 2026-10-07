@@ -34,7 +34,8 @@ function emitEvent(event, data) {
   io.to('company').emit(event, data);
 }
 
-async function syncSingleRecord(record, deviceConfig, offsetMinutes) {
+async function syncSingleRecord(record, deviceConfig, timezone) {
+  const offsetMinutes = getTimezoneOffset(timezone || 'Asia/Kathmandu', record.checkTime);
   const pad = n => String(n).padStart(2, '0');
   const toSqliteDate = (dt) => {
     try {
@@ -50,7 +51,18 @@ async function syncSingleRecord(record, deviceConfig, offsetMinutes) {
 
   const sqliteDate = toSqliteDate(record.checkTime);
 
-  const emp = db().prepare('SELECT id, first_name, last_name, employee_id, device_enroll_id FROM employees WHERE device_enroll_id = ? OR employee_id = ? LIMIT 1').get(record.enrollId, record.enrollId);
+  const mappedEmp = deviceConfig?.id
+    ? db().prepare(
+        `SELECT e.id, e.first_name, e.last_name, e.employee_id, e.device_enroll_id
+           FROM device_user_mapping dum
+           JOIN employees e ON e.id = dum.employee_id
+          WHERE dum.device_id = ? AND CAST(dum.device_user_id AS TEXT) = ?
+          LIMIT 1`
+      ).get(deviceConfig.id, String(record.enrollId))
+    : null;
+  const emp = mappedEmp || db().prepare(
+    'SELECT id, first_name, last_name, employee_id, device_enroll_id FROM employees WHERE device_enroll_id = ? OR employee_id = ? LIMIT 1'
+  ).get(record.enrollId, record.enrollId);
   if (!emp) return null;
 
   const incomingType = record.checkType;
@@ -85,15 +97,15 @@ async function pullLogsFromDevice(deviceId) {
   if (!deviceConfig) return { success: false, error: 'Device not found' };
 
   const settings = getCachedSettings();
-  const offsetMinutes = getTimezoneOffset(settings.timezone || 'Asia/Kathmandu');
-  const connector = await connectionManager.connect(deviceId);
+  const timezone = settings.timezone || 'Asia/Kathmandu';
+  const connector = await connectionManager.ensureConnected(deviceId, deviceConfig);
 
   const logs = await connector.pullAttendanceLogsFresh();
   let imported = 0;
   const importedRecords = [];
 
   for (const log of logs) {
-    const result = await syncSingleRecord(log, deviceConfig, offsetMinutes);
+    const result = await syncSingleRecord(log, deviceConfig, timezone);
     if (result) { imported++; importedRecords.push(result); emitEvent('attendance:new', { record: result, deviceInfo: { id: deviceId, name: deviceConfig.name, ip: deviceConfig.ip_address } }); }
   }
 
@@ -118,37 +130,115 @@ async function importAttendanceFromDevice(deviceId, { startDate, endDate } = {})
 const autoSyncIntervals = new Map();
 const syncStateMap = new Map();
 
+
+async function processRealtimeRecord(deviceId, deviceConfig, record) {
+  return withDeviceLock(deviceId, async () => {
+    const settings = getCachedSettings();
+    const timezone = settings.timezone || 'Asia/Kathmandu';
+    const result = await syncSingleRecord(record, deviceConfig, timezone);
+    if (!result) return null;
+
+    emitEvent('attendance:new', {
+      record: result,
+      deviceInfo: { id: deviceId, name: deviceConfig.name, ip: deviceConfig.ip_address },
+    });
+
+    try {
+      await resyncPunchedEmployees([result]);
+    } catch (error) {
+      console.error(`[SyncService] Realtime sandwich resync failed device=${deviceId}:`, error.message);
+    }
+
+    const state = syncStateMap.get(deviceId);
+    if (state) {
+      state.lastSyncAt = new Date();
+      state.lastSyncCount = 1;
+    }
+    return result;
+  });
+}
+
+async function ensureRealtimeStream(deviceId, deviceConfig, connector, syncState) {
+  if (syncState.realtimeConnector === connector || syncState.realtimeStarting) return;
+  syncState.realtimeStarting = true;
+
+  try {
+    await connector.startRealTimeLogs((record) => {
+      processRealtimeRecord(deviceId, deviceConfig, record).catch((error) => {
+        console.error(`[SyncService] Realtime record failed device=${deviceId}:`, error.message);
+      });
+    });
+
+    syncState.realtime = true;
+    syncState.realtimeConnector = connector;
+    syncState.status = 'realtime';
+    connectionManager.setStreaming(deviceId, true);
+    emitEvent('device:status', {
+      deviceId,
+      deviceName: deviceConfig.name,
+      status: 'realtime',
+      lastSyncAt: syncState.lastSyncAt,
+    });
+    console.info(`[SyncService] Realtime stream active device=${deviceId}`);
+  } catch (error) {
+    syncState.realtime = false;
+    syncState.realtimeConnector = null;
+    if (syncState.status !== 'syncing') syncState.status = 'idle';
+    connectionManager.setStreaming(deviceId, false);
+    console.warn(`[SyncService] Realtime unavailable device=${deviceId}; polling fallback remains active: ${error.message}`);
+  } finally {
+    syncState.realtimeStarting = false;
+  }
+}
+
+
 async function startAutoSync(deviceId) {
   if (autoSyncIntervals.has(deviceId)) return;
   const settings = getCachedSettings();
   const intervalMs = (parseInt(settings.sync_interval_seconds || '10', 10) || 10) * 1000;
 
-  const syncState = { lastSyncAt: null, lastSyncCount: 0, status: 'idle', lastPollTime: null };
+  const syncState = {
+    lastSyncAt: null,
+    lastSyncCount: 0,
+    status: 'idle',
+    lastPollTime: null,
+    realtime: false,
+    realtimeStarting: false,
+    realtimeConnector: null,
+  };
   syncStateMap.set(deviceId, syncState);
 
   const doSync = async () => {
     if (syncState.status === 'syncing' || connectionManager.shuttingDown) return;
-    syncState.status = 'syncing';
     try {
-      let connector = connectionManager.get(deviceId);
-      if (!connector) {
-        const device = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
-        if (!device) { stopAutoSync(deviceId); return; }
-        try { connector = await connectionManager.connect(deviceId); } catch { return; }
-      }
       const deviceConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
       if (!deviceConfig) { stopAutoSync(deviceId); return; }
 
+      let connector;
+      try {
+        connector = await connectionManager.ensureConnected(deviceId, deviceConfig);
+      } catch {
+        syncState.realtime = false;
+        syncState.realtimeConnector = null;
+        syncState.status = 'error';
+        return;
+      }
+
+      if (syncState.realtimeConnector !== connector) {
+        await ensureRealtimeStream(deviceId, deviceConfig, connector, syncState);
+      }
+
+      syncState.status = 'syncing';
       emitEvent('device:status', { deviceId, deviceName: deviceConfig.name, status: 'syncing', lastSyncAt: syncState.lastSyncAt });
 
       const logs = await connector.pullAttendanceLogsFresh();
       let imported = 0;
       const importedRecords = [];
       const settings2 = getCachedSettings();
-      const offsetMinutes = getTimezoneOffset(settings2.timezone || 'Asia/Kathmandu');
+      const timezone = settings2.timezone || 'Asia/Kathmandu';
 
       for (const log of logs) {
-        const result = await syncSingleRecord(log, deviceConfig, offsetMinutes);
+        const result = await syncSingleRecord(log, deviceConfig, timezone);
         if (result) { imported++; importedRecords.push(result); emitEvent('attendance:new', { record: result, deviceInfo: { id: deviceId, name: deviceConfig.name, ip: deviceConfig.ip_address } }); }
       }
 
@@ -164,20 +254,37 @@ async function startAutoSync(deviceId) {
 
       if (imported > 0) emitEvent('device:synced', { deviceId, deviceName: deviceConfig.name, importedRecords: imported, lastSyncAt: now });
 
-      syncState.status = 'idle';
+      syncState.status = syncState.realtime ? 'realtime' : 'idle';
     } catch (err) {
-      syncState.status = 'error';
+      syncState.status = syncState.realtime ? 'realtime' : 'error';
       console.error(`[SyncService] Auto-sync device=${deviceId} failed:`, err.message);
     }
   };
 
   autoSyncIntervals.set(deviceId, setInterval(doSync, intervalMs));
+
+  const deviceConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
+  if (deviceConfig) {
+    try {
+      const connector = await connectionManager.ensureConnected(deviceId, deviceConfig);
+      await ensureRealtimeStream(deviceId, deviceConfig, connector, syncState);
+    } catch (error) {
+      console.warn(`[SyncService] Initial realtime setup skipped device=${deviceId}: ${error.message}`);
+    }
+  }
+
   doSync();
 }
 
 function stopAutoSync(deviceId) {
   const interval = autoSyncIntervals.get(deviceId);
   if (interval) { clearInterval(interval); autoSyncIntervals.delete(deviceId); }
+
+  const entry = connectionManager.get(deviceId);
+  if (entry?.connector?.stopRealTimeLogs) {
+    try { entry.connector.stopRealTimeLogs(); } catch (_) {}
+  }
+  connectionManager.setStreaming(deviceId, false);
   syncStateMap.delete(deviceId);
 }
 
@@ -186,7 +293,16 @@ function getAutoSyncStatus(deviceId) {
   if (!syncState) return { active: false, deviceId, status: 'inactive', lastSyncAt: null, lastSyncCount: 0, lastPollTime: null };
   const settings = getCachedSettings();
   const intervalMs = (parseInt(settings.sync_interval_seconds || '10', 10) || 10) * 1000;
-  return { active: true, deviceId, intervalMs, status: syncState.status, lastSyncAt: syncState.lastSyncAt, lastSyncCount: syncState.lastSyncCount, lastPollTime: syncState.lastPollTime };
+  return {
+    active: true,
+    deviceId,
+    intervalMs,
+    status: syncState.status,
+    realtime: !!syncState.realtime,
+    lastSyncAt: syncState.lastSyncAt,
+    lastSyncCount: syncState.lastSyncCount,
+    lastPollTime: syncState.lastPollTime,
+  };
 }
 
 async function restartAutoSync(deviceId) { stopAutoSync(deviceId); await startAutoSync(deviceId); }

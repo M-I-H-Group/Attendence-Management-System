@@ -1,4 +1,5 @@
 const ZKTecoAdapter = require('./zktecoAdapter');
+const BridgeZKTecoAdapter = require('./bridgeZktecoAdapter');
 
 const ADAPTER_MAP = {
   'ZKTeco K40 Pro': ZKTecoAdapter,
@@ -18,6 +19,8 @@ function getAdapterClass(modelName) {
 }
 
 function createConnector(deviceConfig) {
+  const transport = String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase();
+  if (transport === 'bridge') return new BridgeZKTecoAdapter(deviceConfig);
   const AdapterClass = getAdapterClass(deviceConfig.model);
   return new AdapterClass(deviceConfig);
 }

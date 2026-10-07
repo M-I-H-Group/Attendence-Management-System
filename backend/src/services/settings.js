@@ -179,31 +179,40 @@ function getPunchSessionPolicy(settings) {
   };
 }
 
-function getTimezoneOffset(timezone) {
-  const offsets = {
-    'Asia/Kathmandu': 5 * 60 + 45,
-    'Asia/Kolkata': 5 * 60 + 30,
-    'Asia/Dhaka': 6 * 60,
-    'Asia/Colombo': 5 * 60 + 30,
-    'Asia/Karachi': 5 * 60,
-    'Asia/Dubai': 4 * 60,
-    'Asia/Bangkok': 7 * 60,
-    'Asia/Singapore': 8 * 60,
-    'Asia/Shanghai': 8 * 60,
-    'Asia/Tokyo': 9 * 60,
-    'Asia/Seoul': 9 * 60,
-    'Australia/Sydney': 11 * 60,
-    'Pacific/Auckland': 13 * 60,
-    'Europe/London': 0,
-    'Europe/Berlin': 1 * 60,
-    'Europe/Paris': 1 * 60,
-    'America/New_York': -5 * 60,
-    'America/Chicago': -6 * 60,
-    'America/Denver': -7 * 60,
-    'America/Los_Angeles': -8 * 60,
-    'UTC': 0,
-  };
-  return offsets[timezone] || 0;
+function getTimezoneOffset(timezone, at = new Date()) {
+  const tz = timezone || 'Asia/Kathmandu';
+  const instant = at instanceof Date ? at : new Date(at);
+  if (Number.isNaN(instant.getTime())) return 0;
+
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(instant);
+
+    const values = {};
+    for (const part of parts) {
+      if (part.type !== 'literal') values[part.type] = Number(part.value);
+    }
+
+    const asUtc = Date.UTC(
+      values.year,
+      values.month - 1,
+      values.day,
+      values.hour,
+      values.minute,
+      values.second
+    );
+    return Math.round((asUtc - instant.getTime()) / 60000);
+  } catch (_) {
+    return 0;
+  }
 }
 
 function todayInTimezone(timezone) {
@@ -229,27 +238,27 @@ const SETTINGS_META = {
   timezone: {
     label: 'Timezone', type: 'select', group: 'regional',
     options: [
-      { value: 'Asia/Kathmandu', label: 'Asia/Kathmandu (UTC+5:45)' },
-      { value: 'Asia/Kolkata', label: 'Asia/Kolkata (UTC+5:30)' },
-      { value: 'Asia/Dhaka', label: 'Asia/Dhaka (UTC+6:00)' },
-      { value: 'Asia/Colombo', label: 'Asia/Colombo (UTC+5:30)' },
-      { value: 'Asia/Karachi', label: 'Asia/Karachi (UTC+5:00)' },
-      { value: 'Asia/Dubai', label: 'Asia/Dubai (UTC+4:00)' },
-      { value: 'Asia/Bangkok', label: 'Asia/Bangkok (UTC+7:00)' },
-      { value: 'Asia/Singapore', label: 'Asia/Singapore (UTC+8:00)' },
-      { value: 'Asia/Shanghai', label: 'Asia/Shanghai (UTC+8:00)' },
-      { value: 'Asia/Tokyo', label: 'Asia/Tokyo (UTC+9:00)' },
-      { value: 'Asia/Seoul', label: 'Asia/Seoul (UTC+9:00)' },
-      { value: 'Australia/Sydney', label: 'Australia/Sydney (UTC+11:00)' },
-      { value: 'Pacific/Auckland', label: 'Pacific/Auckland (UTC+13:00)' },
-      { value: 'Europe/London', label: 'Europe/London (UTC+0)' },
-      { value: 'Europe/Berlin', label: 'Europe/Berlin (UTC+1:00)' },
-      { value: 'Europe/Paris', label: 'Europe/Paris (UTC+1:00)' },
-      { value: 'America/New_York', label: 'America/New_York (UTC-5:00)' },
-      { value: 'America/Chicago', label: 'America/Chicago (UTC-6:00)' },
-      { value: 'America/Denver', label: 'America/Denver (UTC-7:00)' },
-      { value: 'America/Los_Angeles', label: 'America/Los_Angeles (UTC-8:00)' },
-      { value: 'UTC', label: 'UTC (UTC+0)' },
+      { value: 'Asia/Kathmandu', label: 'Asia/Kathmandu' },
+      { value: 'Asia/Kolkata', label: 'Asia/Kolkata' },
+      { value: 'Asia/Dhaka', label: 'Asia/Dhaka' },
+      { value: 'Asia/Colombo', label: 'Asia/Colombo' },
+      { value: 'Asia/Karachi', label: 'Asia/Karachi' },
+      { value: 'Asia/Dubai', label: 'Asia/Dubai' },
+      { value: 'Asia/Bangkok', label: 'Asia/Bangkok' },
+      { value: 'Asia/Singapore', label: 'Asia/Singapore' },
+      { value: 'Asia/Shanghai', label: 'Asia/Shanghai' },
+      { value: 'Asia/Tokyo', label: 'Asia/Tokyo' },
+      { value: 'Asia/Seoul', label: 'Asia/Seoul' },
+      { value: 'Australia/Sydney', label: 'Australia/Sydney' },
+      { value: 'Pacific/Auckland', label: 'Pacific/Auckland' },
+      { value: 'Europe/London', label: 'Europe/London' },
+      { value: 'Europe/Berlin', label: 'Europe/Berlin' },
+      { value: 'Europe/Paris', label: 'Europe/Paris' },
+      { value: 'America/New_York', label: 'America/New_York' },
+      { value: 'America/Chicago', label: 'America/Chicago' },
+      { value: 'America/Denver', label: 'America/Denver' },
+      { value: 'America/Los_Angeles', label: 'America/Los_Angeles' },
+      { value: 'UTC', label: 'UTC' },
     ],
   },
   date_format: { label: 'Date Format', type: 'select', group: 'regional', options: [{ value: 'YYYY-MM-DD', label: 'YYYY-MM-DD' }, { value: 'DD/MM/YYYY', label: 'DD/MM/YYYY' }, { value: 'MM/DD/YYYY', label: 'MM/DD/YYYY' }] },
@@ -306,6 +315,25 @@ const SETTINGS_META = {
   attendance_rate_good: { label: 'Good Attendance Rate (%)', type: 'number', group: 'rating', min: 0, max: 100 },
 };
 
+const HIDDEN_UNIMPLEMENTED_SETTINGS = new Set([
+  'leave_types',
+  'annual_leave_days_per_year',
+  'sick_leave_days_per_year',
+  'casual_leave_days_per_year',
+  'carry_forward_leave',
+  'max_consecutive_leave_days',
+  'require_leave_approval',
+  'email_notifications_enabled',
+  'notify_on_late_arrival',
+  'notify_on_absent',
+  'notify_on_leave_request',
+  'notify_admin_on_device_offline',
+]);
+
+for (const key of HIDDEN_UNIMPLEMENTED_SETTINGS) {
+  delete SETTINGS_META[key];
+}
+
 const SETTINGS_GROUPS = [
   { id: 'work_schedule', label: 'Work Schedule', icon: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z' },
   { id: 'leave', label: 'Leave Configuration', icon: 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z' },
@@ -316,10 +344,14 @@ const SETTINGS_GROUPS = [
   { id: 'rating', label: 'Attendance Rating', icon: 'M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z' },
 ];
 
+const VISIBLE_SETTINGS_GROUPS = SETTINGS_GROUPS.filter(
+  (group) => Object.values(SETTINGS_META).some((field) => field.group === group.id)
+);
+
 module.exports = {
   DEFAULT_SETTINGS,
   SETTINGS_META,
-  SETTINGS_GROUPS,
+  SETTINGS_GROUPS: VISIBLE_SETTINGS_GROUPS,
   loadSettings,
   warmUpSettings,
   getCachedSettings,

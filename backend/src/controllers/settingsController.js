@@ -13,7 +13,7 @@ const SANDWICH_SENSITIVE_KEYS = new Set([
 
 async function getSettings(req, res) {
   try {
-    const settings = await settingsRepository.getSettings();
+    const settings = loadSettings();
     res.json({ settings, meta: SETTINGS_META, groups: SETTINGS_GROUPS });
   } catch (error) {
     console.error('Get settings error:', error);

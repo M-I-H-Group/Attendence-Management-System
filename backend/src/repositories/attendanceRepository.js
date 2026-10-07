@@ -100,17 +100,29 @@ function findNearDuplicate(employee_id, check_type, windowStart, checkTime) {
 function bulkInsertManual(rows, notes) {
   if (!rows || rows.length === 0) return 0;
   let inserted = 0;
+  const exists = db().prepare(
+    `SELECT id FROM attendance_records
+      WHERE employee_id = ? AND check_time = ? AND check_type = ? AND is_overtime = ?
+      LIMIT 1`
+  );
   const insert = db().prepare(
-    `INSERT OR IGNORE INTO attendance_records (employee_id, check_time, check_type, is_overtime, source, notes)
+    `INSERT INTO attendance_records (employee_id, check_time, check_type, is_overtime, source, notes)
      VALUES (?, ?, ?, ?, 'manual', ?)`
   );
+
   db().exec('BEGIN');
-  for (const r of rows) {
-    const result = insert.run(r[0], r[1], r[2], r[3], notes || null);
-    inserted += result.changes;
+  try {
+    for (const r of rows) {
+      if (exists.get(r[0], r[1], r[2], r[3])) continue;
+      const result = insert.run(r[0], r[1], r[2], r[3], notes || null);
+      inserted += result.changes;
+    }
+    db().exec('COMMIT');
+    return inserted;
+  } catch (error) {
+    try { db().exec('ROLLBACK'); } catch (_) {}
+    throw error;
   }
-  db().exec('COMMIT');
-  return inserted;
 }
 
 function bulkInsertDevice(rows) {

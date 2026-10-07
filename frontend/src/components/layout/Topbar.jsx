@@ -1,68 +1,102 @@
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useDateSystem } from '../../context/DateSystemContext';
+import { useAuth } from '../../context/AuthContext';
 import { getSocket } from '../../services/socket';
+import StatusPulse from '../ui/StatusPulse';
 
 const TITLES = {
   '/': 'Dashboard',
   '/employees': 'Employees',
   '/departments': 'Departments',
-  '/attendance': 'Daily Records',
-  '/punctuality': 'Punctuality Leaderboard',
+  '/attendance': 'Records',
+  '/punctuality': 'Punctuality',
   '/monthly-summary': 'Monthly Summary',
   '/holidays': 'Holidays',
-  '/leaves': 'Leave (Auto-Derived)',
+  '/leaves': 'Leave',
   '/devices': 'Devices',
   '/settings': 'Settings',
 };
 
 export default function Topbar({ onToggleSidebar }) {
   const { fmtDate } = useDateSystem();
+  const { user, logout } = useAuth();
   const location = useLocation();
   const [devices, setDevices] = useState({});
 
   useEffect(() => {
     const socket = getSocket();
-    if (!socket) return;
+    if (!socket) return undefined;
+
     const handler = (payload) => {
-      setDevices((prev) => {
-        const next = { ...prev };
-        if (payload && payload.deviceId) {
-          next[payload.deviceId] = payload.status || 'disconnected';
-        }
-        return next;
-      });
+      if (!payload?.deviceId) return;
+      setDevices((previous) => ({
+        ...previous,
+        [payload.deviceId]: payload.status || 'disconnected',
+      }));
     };
+
     socket.on('device:status', handler);
     return () => socket.off('device:status', handler);
   }, []);
 
   const statuses = Object.values(devices);
-  const online = statuses.filter((s) => s === 'realtime' || s === 'connected' || s === 'polling' || s === 'syncing').length;
+  const online = statuses.filter((status) =>
+    ['realtime', 'connected', 'polling', 'syncing'].includes(status)
+  ).length;
   const total = statuses.length;
-  const title = TITLES[location.pathname] || 'Dashboard';
+  const title = TITLES[location.pathname] || 'AMS';
 
   return (
-    <header className="sticky top-0 z-20 flex items-center justify-between h-16 px-4 bg-white border-b border-gray-200 sm:px-6">
-      <div className="flex items-center gap-3">
-        <button onClick={onToggleSidebar} className="p-2 -ml-2 rounded-lg hover:bg-gray-100 lg:hidden" aria-label="Toggle sidebar">
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" /></svg>
+    <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6">
+      <div className="flex min-w-0 items-center gap-3">
+        <button
+          type="button"
+          onClick={onToggleSidebar}
+          className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-950 lg:hidden"
+          aria-label="Open navigation"
+        >
+          <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
         </button>
-        <h1 className="text-lg font-semibold text-gray-900">{title}</h1>
+
+        <div className="flex min-w-0 items-center gap-2 text-sm">
+          <span className="hidden text-slate-400 sm:inline">Workspace</span>
+          <span className="hidden text-slate-300 sm:inline">/</span>
+          <span className="truncate font-medium text-slate-700">{title}</span>
+        </div>
       </div>
-      <div className="flex items-center gap-4">
+
+      <div className="flex items-center gap-2 sm:gap-3">
         {total > 0 && (
-          <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-gray-50 border border-gray-200">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className={`absolute inline-flex h-full w-full rounded-full opacity-75 ${online > 0 ? 'bg-emerald-400 animate-ping' : 'bg-gray-300'}`} />
-              <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${online > 0 ? 'bg-emerald-500' : 'bg-gray-400'}`} />
-            </span>
-            <span className="text-xs font-medium text-gray-600">{online}/{total} device{total !== 1 ? 's' : ''} online</span>
+          <div className="hidden items-center rounded-lg border border-slate-200 bg-white px-3 py-2 sm:flex">
+            <StatusPulse
+              active={online > 0}
+              label={`${online}/${total} device${total !== 1 ? 's' : ''} online`}
+              className="text-xs font-medium text-slate-600"
+            />
           </div>
         )}
-        <div className="flex items-center gap-2 text-sm text-gray-500">
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
+
+        <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-500">
+          <svg className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+          </svg>
           <span className="hidden sm:inline">{fmtDate(new Date())}</span>
+        </div>
+
+        <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2 py-1.5">
+          <span className="hidden max-w-32 truncate px-1 text-xs font-medium text-slate-600 lg:inline">
+            {user?.username}
+          </span>
+          <button
+            type="button"
+            onClick={logout}
+            className="rounded-md px-2 py-1 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            Sign out
+          </button>
         </div>
       </div>
     </header>

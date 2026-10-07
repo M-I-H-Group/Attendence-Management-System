@@ -6,23 +6,24 @@ export default function StatCard({ label, value, sub, icon, accent = 'blue', loa
     amber: 'bg-amber-50 text-amber-600',
     purple: 'bg-purple-50 text-purple-600',
     indigo: 'bg-indigo-50 text-indigo-600',
-    gray: 'bg-gray-100 text-gray-500',
+    gray: 'bg-slate-100 text-slate-500',
   };
+
   return (
-    <div className="card p-5 flex items-start gap-4">
+    <div className="card flex min-w-0 items-start gap-4 p-4">
       {icon && (
-        <div className={`shrink-0 w-11 h-11 rounded-xl flex items-center justify-center ${accents[accent] || accents.blue}`}>
+        <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${accents[accent] || accents.blue}`}>
           {icon}
         </div>
       )}
       <div className="min-w-0">
-        <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">{label}</p>
+        <p className="text-xs font-medium text-slate-500">{label}</p>
         {loading ? (
-          <div className="h-7 w-16 bg-gray-200 animate-pulse rounded-md mt-1" />
+          <div className="mt-2 h-6 w-16 animate-pulse rounded bg-slate-200" />
         ) : (
-          <p className="text-2xl font-bold text-gray-900 mt-0.5 truncate">{value ?? '–'}</p>
+          <p className="mt-1 truncate text-2xl font-semibold tracking-tight text-slate-950">{value ?? '–'}</p>
         )}
-        {sub && <p className="text-xs text-gray-400 mt-0.5">{sub}</p>}
+        {sub && <p className="mt-1 text-xs leading-5 text-slate-500">{sub}</p>}
       </div>
     </div>
   );

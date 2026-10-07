@@ -9,10 +9,7 @@ const { parseId, isValidDate } = require('../utils/validate');
 async function listLeaves(req, res) {
   try {
     const { employee_id, status, leave_type } = req.query;
-    const leaves = await leaveRepository.list(
-      {},
-      { employee_id, status, leave_type }
-    );
+    const leaves = await leaveRepository.list({ employee_id, status, leave_type });
     res.json({ leaves });
   } catch (error) {
     console.error('List leaves error:', error);

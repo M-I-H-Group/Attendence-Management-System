@@ -5,7 +5,10 @@
   "main": "src/server.js",
   "scripts": {
     "dev": "nodemon src/server.js",
-    "start": "node src/server.js"
+    "start": "node src/server.js",
+    "test": "node --test",
+    "bridge": "node src/bridgeAgent.js",
+    "auth:reset-password": "node src/scripts/resetAuthPassword.js"
   },
   "dependencies": {
     "sql.js": "^1.11.0",
@@ -15,7 +18,8 @@
     "express": "^4.21.0",
     "socket.io": "^4.8.3",
     "xlsx": "^0.18.5",
-    "zkteco-js": "^1.7.2"
+    "zkteco-js": "^1.7.2",
+    "ws": "^8.21.3"
   },
   "devDependencies": {
     "nodemon": "^3.1.4"

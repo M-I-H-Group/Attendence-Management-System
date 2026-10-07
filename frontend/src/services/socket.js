@@ -3,10 +3,14 @@ import { io } from 'socket.io-client';
 let socket = null;
 
 export function connectSocket() {
-  if (socket?.connected) return socket;
+  if (socket) {
+    if (!socket.connected) socket.connect();
+    return socket;
+  }
 
   socket = io(window.location.origin, {
     transports: ['websocket', 'polling'],
+    withCredentials: true,
     reconnection: true,
     reconnectionAttempts: Infinity,
     reconnectionDelay: 2000,
@@ -14,8 +18,18 @@ export function connectSocket() {
   });
 
   socket.on('connect', () => console.log('[Socket] Connected'));
-  socket.on('disconnect', (reason) => console.log('[Socket] Disconnected:', reason));
-  socket.on('connect_error', (err) => console.warn('[Socket] Connection error:', err.message));
+  socket.on('disconnect', (reason) => {
+    console.log('[Socket] Disconnected:', reason);
+    if (reason === 'io server disconnect') {
+      window.dispatchEvent(new Event('ams:auth-required'));
+    }
+  });
+  socket.on('connect_error', (err) => {
+    console.warn('[Socket] Connection error:', err.message);
+    if (err?.data?.code === 'AUTH_REQUIRED') {
+      window.dispatchEvent(new Event('ams:auth-required'));
+    }
+  });
 
   return socket;
 }

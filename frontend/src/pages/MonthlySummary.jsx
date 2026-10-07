@@ -10,12 +10,14 @@ import { Select } from '../components/ui/Input';
 import Badge from '../components/ui/Badge';
 import EmptyState from '../components/ui/EmptyState';
 import { LoadingScreen } from '../components/ui/Spinner';
+import { useToast } from '../context/ToastContext';
 
 const monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 const pad = (n) => String(n).padStart(2, '0');
 
 export default function MonthlySummary() {
   const { isBs, yearOptions, bsToday, bsMonthNames } = useDateSystem();
+  const toast = useToast();
   const [summary, setSummary] = useState(null);
   const [departments, setDepartments] = useState([]);
   const [settings, setSettings] = useState(null);
@@ -145,7 +147,11 @@ export default function MonthlySummary() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-    } catch (err) { console.error('Export failed', err); alert('Export failed. Check console for details.'); }
+      toast.success(`${format.toUpperCase()} monthly summary downloaded.`);
+    } catch (err) {
+      console.error('Export failed', err);
+      toast.error('Monthly summary export failed. Please try again.');
+    }
     finally { setExporting(false); }
   }
 

@@ -1,4 +1,8 @@
-const { db } = require('./db');
+const database = require('./db');
+
+function db() {
+  return database.db;
+}
 
 const EMPLOYEE_SELECT = `
   SELECT e.*, d.name AS department_name, d.code AS department_code,
