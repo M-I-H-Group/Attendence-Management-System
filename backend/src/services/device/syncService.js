@@ -97,7 +97,7 @@ async function pullLogsFromDevice(deviceId) {
 
   const settings = getCachedSettings();
   const offsetMinutes = getTimezoneOffset(settings.timezone || 'Asia/Kathmandu');
-  const connector = await connectionManager.connect(deviceId);
+  const connector = await connectionManager.ensureConnected(deviceId, deviceConfig);
 
   const logs = await connector.pullAttendanceLogsFresh();
   let imported = 0;
@@ -141,14 +141,16 @@ async function startAutoSync(deviceId) {
     if (syncState.status === 'syncing' || connectionManager.shuttingDown) return;
     syncState.status = 'syncing';
     try {
-      let connector = connectionManager.get(deviceId);
-      if (!connector) {
-        const device = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
-        if (!device) { stopAutoSync(deviceId); return; }
-        try { connector = await connectionManager.connect(deviceId); } catch { return; }
-      }
       const deviceConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
       if (!deviceConfig) { stopAutoSync(deviceId); return; }
+
+      let connector;
+      try {
+        connector = await connectionManager.ensureConnected(deviceId, deviceConfig);
+      } catch {
+        syncState.status = 'error';
+        return;
+      }
 
       emitEvent('device:status', { deviceId, deviceName: deviceConfig.name, status: 'syncing', lastSyncAt: syncState.lastSyncAt });
 
