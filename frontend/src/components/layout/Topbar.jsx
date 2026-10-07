@@ -9,10 +9,10 @@ const TITLES = {
   '/employees': 'Employees',
   '/departments': 'Departments',
   '/attendance': 'Records',
-  '/punctuality': 'Punctuality Leaderboard',
+  '/punctuality': 'Punctuality',
   '/monthly-summary': 'Monthly Summary',
   '/holidays': 'Holidays',
-  '/leaves': 'Leave (Auto-Derived)',
+  '/leaves': 'Leave',
   '/devices': 'Devices',
   '/settings': 'Settings',
 };
@@ -24,48 +24,63 @@ export default function Topbar({ onToggleSidebar }) {
 
   useEffect(() => {
     const socket = getSocket();
-    if (!socket) return;
+    if (!socket) return undefined;
+
     const handler = (payload) => {
-      setDevices((prev) => {
-        const next = { ...prev };
-        if (payload && payload.deviceId) {
-          next[payload.deviceId] = payload.status || 'disconnected';
-        }
-        return next;
-      });
+      if (!payload?.deviceId) return;
+      setDevices((previous) => ({
+        ...previous,
+        [payload.deviceId]: payload.status || 'disconnected',
+      }));
     };
+
     socket.on('device:status', handler);
     return () => socket.off('device:status', handler);
   }, []);
 
   const statuses = Object.values(devices);
-  const online = statuses.filter((s) => s === 'realtime' || s === 'connected' || s === 'polling' || s === 'syncing').length;
+  const online = statuses.filter((status) =>
+    ['realtime', 'connected', 'polling', 'syncing'].includes(status)
+  ).length;
   const total = statuses.length;
-  const title = TITLES[location.pathname] || 'Dashboard';
+  const title = TITLES[location.pathname] || 'AMS';
 
   return (
-    <header className="sticky top-0 z-20 flex items-center justify-between h-16 px-4 bg-white/80 backdrop-blur-xl border-b border-slate-200/70 sm:px-6 supports-[backdrop-filter]:bg-white/70">
-      <div className="flex items-center gap-3">
-        <button onClick={onToggleSidebar} className="p-2 -ml-2 rounded-lg hover:bg-gray-100 lg:hidden" aria-label="Toggle sidebar">
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" /></svg>
+    <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6">
+      <div className="flex min-w-0 items-center gap-3">
+        <button
+          type="button"
+          onClick={onToggleSidebar}
+          className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-950 lg:hidden"
+          aria-label="Open navigation"
+        >
+          <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
         </button>
-        <div>
-          <p className="text-[10px] uppercase tracking-[0.16em] font-bold text-slate-400">Attendance Management</p>
-          <h1 className="text-base sm:text-lg font-bold tracking-[-0.02em] text-slate-950">{title}</h1>
+
+        <div className="flex min-w-0 items-center gap-2 text-sm">
+          <span className="hidden text-slate-400 sm:inline">Workspace</span>
+          <span className="hidden text-slate-300 sm:inline">/</span>
+          <span className="truncate font-medium text-slate-700">{title}</span>
         </div>
       </div>
-      <div className="flex items-center gap-4">
+
+      <div className="flex items-center gap-2 sm:gap-3">
         {total > 0 && (
-          <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/85 border border-slate-200 shadow-sm">
+          <div className="hidden items-center rounded-lg border border-slate-200 bg-white px-3 py-2 sm:flex">
             <StatusPulse
               active={online > 0}
               label={`${online}/${total} device${total !== 1 ? 's' : ''} online`}
-              className="text-xs font-semibold text-slate-600"
+              className="text-xs font-medium text-slate-600"
             />
           </div>
         )}
-        <div className="flex items-center gap-2 text-sm font-medium text-slate-500 bg-white/70 border border-slate-200 rounded-xl px-3 py-1.5 shadow-sm">
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
+
+        <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-500">
+          <svg className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+          </svg>
           <span className="hidden sm:inline">{fmtDate(new Date())}</span>
         </div>
       </div>
