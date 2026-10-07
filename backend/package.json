@@ -7,7 +7,8 @@
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "test": "node --test",
-    "bridge": "node src/bridgeAgent.js"
+    "bridge": "node src/bridgeAgent.js",
+    "auth:reset-password": "node src/scripts/resetAuthPassword.js"
   },
   "dependencies": {
     "sql.js": "^1.11.0",
