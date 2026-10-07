@@ -1524,3 +1524,29 @@ No hidden route was deleted and none was restored to primary navigation.
 - existing hidden routes remain registered in `App.jsx`
 - hidden routes remain absent from the primary sidebar
 - local `npm run lint` and `npm run build` are required before accessibility/performance work
+
+
+---
+
+## Device workflow restoration and connection-test fix
+
+Branch: `fix/device-workflow-and-connection-test`
+
+Reason:
+- the Phase 17 master-detail Devices layout made routine operations harder to discover
+- user preference is the earlier direct device-card workflow where operational actions are visible immediately
+- a connected terminal could show `Online / Real-time` while `Test` failed because saved-device testing opened a second independent ZKTeco socket while the Connection Manager already owned the live realtime socket
+
+Changes:
+- restored the familiar pre-Phase-17 Devices page presentation
+- direct device-card controls are visible again: Connect, Pull Logs, Re-sync, Disconnect, Test, Manage Users, Edit, Delete
+- restored the earlier Device Overview and Device Users presentation while retaining all current device-user backend functionality
+- saved-device connection testing now checks the managed Connection Manager session first
+- when the device is already online, Test returns the healthy managed-session result and does not open a competing second ZKTeco connection
+- when the device is offline, Test still performs the real fresh handshake
+- editing an already-online device with unchanged IP/port also uses the saved-device managed test; changed connection details still use the unsaved fresh handshake
+- added regression tests for managed connection reuse
+- no attendance schema or attendance business logic changed
+
+Preferred UX rule:
+- keep core biometric operations directly discoverable on each device card; do not hide Pull Logs or connection controls behind a secondary Manage workspace without explicit approval.
