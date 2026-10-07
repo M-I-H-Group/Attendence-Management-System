@@ -118,11 +118,51 @@ npm run build
 
 CI runs these gates on pushes and pull requests.
 
-## Important security status
+## Authentication and security baseline
 
-The office bridge channel is authenticated with `BRIDGE_TOKEN`.
+The normal AMS HTTP API and browser Socket.IO interface require an authenticated server-side session.
 
-However, the existing normal AMS HTTP API and browser Socket.IO interface still do **not** have a complete login/authorization layer. Do not expose this application as an internet-facing production system until authentication and authorization are implemented and verified.
+Authentication uses:
+
+- `scrypt` password hashing through Node.js crypto
+- a random opaque session token in an `HttpOnly`, `SameSite=Lax` cookie
+- only a SHA-256 hash of the session token stored in SQLite
+- `Secure` cookies automatically in production
+- login throttling
+- configured-origin checks for mutating browser requests
+- authenticated Socket.IO handshakes
+- baseline security headers
+- the existing `BRIDGE_TOKEN` for the separate office bridge channel
+
+This project intentionally does not implement RBAC. Every authenticated AMS user has the same application access.
+
+### First authenticated startup
+
+Before starting a database that does not yet contain an authentication user, set a strong password in `backend/.env`:
+
+```env
+AUTH_ADMIN_USERNAME=admin
+AUTH_ADMIN_PASSWORD=<unique-password-with-at-least-12-characters>
+```
+
+The bootstrap values create the first user only. They do not overwrite an existing user's password on later startups.
+
+### Reset the authentication password
+
+From PowerShell:
+
+```powershell
+cd E:\AMS\backend
+$env:AUTH_RESET_USERNAME="admin"
+$env:AUTH_RESET_PASSWORD="<new-strong-password>"
+npm run auth:reset-password
+Remove-Item Env:AUTH_RESET_PASSWORD
+Remove-Item Env:AUTH_RESET_USERNAME
+```
+
+Resetting the password revokes existing browser sessions.
+
+For production, use HTTPS, configure `FRONTEND_URL` to the real AMS origin, and keep the browser frontend and API on the intended trusted origin.
 
 ## Repository safety
 
