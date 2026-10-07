@@ -9,6 +9,7 @@ router.delete('/device-mappings/:id', ctrl.deleteMapping);
 router.get('/devices/:deviceId/unmapped-employees', ctrl.getUnmappedEmployees);
 router.get('/devices/:deviceId/device-users', ctrl.getDeviceUsers);
 router.post('/devices/:deviceId/users', ctrl.createDeviceUser);
+router.put('/devices/:deviceId/users/:deviceUserId', ctrl.updateDeviceUser);
 router.get('/devices/:deviceId/reconciliation', ctrl.reconcileDeviceUsers);
 router.post('/devices/:deviceId/import-users', ctrl.importDeviceUsers);
 router.post('/devices/:deviceId/sync-employee/:employeeId', ctrl.syncEmployee);
