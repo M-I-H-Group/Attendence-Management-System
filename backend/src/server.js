@@ -2,6 +2,8 @@ require('dotenv').config();
 process.env.NODE_ENV = process.env.NODE_ENV || 'development';
 
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const { Server } = require('socket.io');
 const configureCors = require('./config/cors');
@@ -70,9 +72,51 @@ app.use('/api', reportRoutes);
 app.use('/api', settingsRoutes);
 app.use('/api', deviceMappingRoutes);
 
-app.get('/', (req, res) => {
-  res.json({ message: 'MIH Group Pvt Ltd - Attendance Management System' });
-});
+function mountFrontend() {
+  if (String(process.env.SERVE_FRONTEND || 'false').toLowerCase() !== 'true') {
+    app.get('/', (req, res) => {
+      res.json({ message: 'MIH Group Pvt Ltd - Attendance Management System' });
+    });
+    return;
+  }
+
+  const configuredPath = process.env.FRONTEND_DIST_PATH;
+  const frontendDist = configuredPath
+    ? path.resolve(configuredPath)
+    : path.resolve(__dirname, '../../frontend/dist');
+  const indexFile = path.join(frontendDist, 'index.html');
+
+  if (!fs.existsSync(indexFile)) {
+    console.warn(`Frontend serving enabled but index.html was not found at ${indexFile}`);
+    app.get('/', (req, res) => {
+      res.status(503).json({
+        error: 'Frontend build is missing.',
+        hint: 'Run npm run build before starting with SERVE_FRONTEND=true.',
+      });
+    });
+    return;
+  }
+
+  app.use(express.static(frontendDist, {
+    index: false,
+    setHeaders(res, filePath) {
+      if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+    },
+  }));
+
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/socket.io') || req.path === (process.env.BRIDGE_PATH || '/device-bridge')) {
+      return next();
+    }
+    return res.sendFile(indexFile);
+  });
+
+  console.log(`Serving frontend from ${frontendDist}`);
+}
+
+mountFrontend();
 
 // SQLite schema creation
 function runMigrations() {
