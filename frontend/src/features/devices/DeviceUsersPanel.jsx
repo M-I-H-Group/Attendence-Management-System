@@ -36,6 +36,16 @@ export default function DeviceUsersPanel({ device, onError }) {
   const [editForm, setEditForm] = useState({ device_user_id: '', name: '', privilege: '0', card_no: '' });
   const [deleteUserDialog, setDeleteUserDialog] = useState({ open: false, user: null });
   const [deletingUser, setDeletingUser] = useState(false);
+  const [showLink, setShowLink] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const [linkEmployeeId, setLinkEmployeeId] = useState('');
+  const [unmappedEmployees, setUnmappedEmployees] = useState([]);
+  const [showImport, setShowImport] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importForm, setImportForm] = useState({ employee_id: '', first_name: '', last_name: '' });
+  const [reconcileError, setReconcileError] = useState('');
+  const [unlinkDialog, setUnlinkDialog] = useState({ open: false, user: null });
+  const [reconciling, setReconciling] = useState(false);
 
   async function loadUsers() {
     if (!device?.id || !device?.is_online) {
@@ -55,6 +65,97 @@ export default function DeviceUsersPanel({ device, onError }) {
 
 
 
+
+
+  async function openLinkUser(user) {
+    setSelectedId(user.device_user_id);
+    setReconcileError('');
+    setLinkEmployeeId('');
+    setShowLink(true);
+    try {
+      const res = await api.get(`/devices/${device.id}/unmapped-employees`);
+      setUnmappedEmployees(res.data.employees || []);
+    } catch (err) {
+      setReconcileError(err.response?.data?.error || 'Failed to load available AMS employees');
+    }
+  }
+
+  async function linkUser(e) {
+    e.preventDefault();
+    if (!selected || !linkEmployeeId) return;
+    setLinking(true);
+    setReconcileError('');
+    try {
+      await api.post(
+        `/devices/${device.id}/users/${encodeURIComponent(selected.device_user_id)}/link`,
+        { employee_id: Number(linkEmployeeId) }
+      );
+      setShowLink(false);
+      await loadUsers();
+    } catch (err) {
+      setReconcileError(err.response?.data?.error || 'Failed to link device user');
+    } finally {
+      setLinking(false);
+    }
+  }
+
+  function openImportUser(user) {
+    const parts = String(user?.name || '').trim().split(/\s+/).filter(Boolean);
+    const first = parts.shift() || 'Device';
+    setSelectedId(user.device_user_id);
+    setImportForm({ employee_id: '', first_name: first, last_name: parts.join(' ') || 'User' });
+    setReconcileError('');
+    setShowImport(true);
+  }
+
+  async function importUser(e) {
+    e.preventDefault();
+    if (!selected) return;
+    setImporting(true);
+    setReconcileError('');
+    try {
+      await api.post(
+        `/devices/${device.id}/users/${encodeURIComponent(selected.device_user_id)}/import`,
+        importForm
+      );
+      setShowImport(false);
+      await loadUsers();
+    } catch (err) {
+      setReconcileError(err.response?.data?.error || 'Failed to import device user');
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  async function confirmUnlinkUser() {
+    const user = unlinkDialog.user;
+    if (!user) return;
+    setReconciling(true);
+    try {
+      await api.delete(`/devices/${device.id}/users/${encodeURIComponent(user.device_user_id)}/link`);
+      setUnlinkDialog({ open: false, user: null });
+      await loadUsers();
+    } catch (err) {
+      onError?.(err.response?.data?.error || 'Failed to unlink user');
+    } finally {
+      setReconciling(false);
+    }
+  }
+
+  async function pushMappedUser(user) {
+    const employeeId = user?.mapping?.employee_id;
+    if (!employeeId) return;
+    setReconciling(true);
+    try {
+      const res = await api.post(`/devices/${device.id}/sync-employee/${employeeId}`);
+      if (res.data?.success === false) throw new Error(res.data.error || 'Device sync failed');
+      await loadUsers();
+    } catch (err) {
+      onError?.(err.response?.data?.error || err.message || 'Failed to push AMS employee to device');
+    } finally {
+      setReconciling(false);
+    }
+  }
 
   function askDeleteUser(user) {
     if (!user || user.mapping_status === 'ams_only') return;
@@ -295,6 +396,18 @@ export default function DeviceUsersPanel({ device, onError }) {
                   <h4 className="text-lg font-semibold text-gray-900">{selected.name || `User ${selected.device_user_id}`}</h4>
                 </div>
                 <div className="flex items-center gap-2">
+                  {selected.mapping_status === 'device_only' && (
+                    <>
+                      <Button variant="success" size="xs" onClick={() => openLinkUser(selected)}>Link AMS employee</Button>
+                      <Button variant="secondary" size="xs" onClick={() => openImportUser(selected)}>Import to AMS</Button>
+                    </>
+                  )}
+                  {selected.mapping && selected.mapping_status !== 'ams_only' && (
+                    <Button variant="ghost" size="xs" onClick={() => setUnlinkDialog({ open: true, user: selected })}>Unlink mapping</Button>
+                  )}
+                  {selected.mapping_status === 'ams_only' && (
+                    <Button variant="success" size="xs" loading={reconciling} onClick={() => pushMappedUser(selected)}>Push to device</Button>
+                  )}
                   {selected.mapping_status !== 'ams_only' && (
                     <>
                       <Button variant="secondary" size="xs" onClick={() => openEditUser(selected)}>Edit device user</Button>
@@ -318,6 +431,67 @@ export default function DeviceUsersPanel({ device, onError }) {
         </>
       )}
 
+
+
+
+      <ConfirmDialog
+        open={unlinkDialog.open}
+        title="Unlink device user from AMS employee?"
+        message="This removes only the relationship between the two records. It does not delete the physical device user, AMS employee, or attendance history."
+        confirmLabel={reconciling ? 'Unlinking...' : 'Unlink Mapping'}
+        confirmColor="red"
+        onConfirm={confirmUnlinkUser}
+        onCancel={() => !reconciling && setUnlinkDialog({ open: false, user: null })}
+      />
+
+      <Modal
+        open={showLink}
+        title="Link to Existing AMS Employee"
+        subtitle="Connect this physical device user to an existing active employee."
+        onClose={() => !linking && setShowLink(false)}
+        width="max-w-lg"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setShowLink(false)} disabled={linking}>Cancel</Button>
+            <Button type="submit" form="linkDeviceUserForm" loading={linking} disabled={!linkEmployeeId}>Link Employee</Button>
+          </>
+        }
+      >
+        <form id="linkDeviceUserForm" onSubmit={linkUser} className="space-y-4">
+          {reconcileError && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{reconcileError}</div>}
+          <Select label="AMS Employee *" value={linkEmployeeId} onChange={(e) => setLinkEmployeeId(e.target.value)}>
+            <option value="">Select an employee</option>
+            {unmappedEmployees.map((employee) => (
+              <option key={employee.id} value={employee.id}>
+                {employee.employee_id} · {employee.first_name} {employee.last_name}
+              </option>
+            ))}
+          </Select>
+        </form>
+      </Modal>
+
+      <Modal
+        open={showImport}
+        title="Import Device User to AMS"
+        subtitle="Create a new AMS employee from this physical device user. Attendance history is not modified."
+        onClose={() => !importing && setShowImport(false)}
+        width="max-w-lg"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setShowImport(false)} disabled={importing}>Cancel</Button>
+            <Button type="submit" form="importDeviceUserForm" loading={importing}>Create AMS Employee</Button>
+          </>
+        }
+      >
+        <form id="importDeviceUserForm" onSubmit={importUser} className="space-y-4">
+          {reconcileError && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{reconcileError}</div>}
+          <Input label="Employee ID" value={importForm.employee_id} onChange={(e) => setImportForm({ ...importForm, employee_id: e.target.value })} hint="Optional. Leave blank to generate the next EMP code." />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Input label="First Name *" required value={importForm.first_name} onChange={(e) => setImportForm({ ...importForm, first_name: e.target.value })} />
+            <Input label="Last Name *" required value={importForm.last_name} onChange={(e) => setImportForm({ ...importForm, last_name: e.target.value })} />
+          </div>
+        </form>
+      </Modal>
 
 
       <ConfirmDialog
