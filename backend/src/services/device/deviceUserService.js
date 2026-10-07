@@ -237,6 +237,177 @@ async function deleteDeviceUser(deviceId, deviceUserId, { removeMapping = false 
   });
 }
 
+
+function findPhysicalUserOrThrow(users, deviceUserId) {
+  const user = findRawUser(users, deviceUserId);
+  if (!user) {
+    const error = new Error('Device user not found.');
+    error.statusCode = 404;
+    throw error;
+  }
+  return user;
+}
+
+async function linkDeviceUserToEmployee(deviceId, deviceUserId, employeeId) {
+  return withDeviceMutation(deviceId, async () => {
+    const { device, users } = await getConnectorAndRawUsers(deviceId);
+    const physical = findPhysicalUserOrThrow(users, deviceUserId);
+    const employee = db().prepare('SELECT * FROM employees WHERE id = ?').get(employeeId);
+    if (!employee) {
+      const error = new Error('Employee not found.');
+      error.statusCode = 404;
+      throw error;
+    }
+
+    const byUser = db().prepare(
+      'SELECT * FROM device_user_mapping WHERE device_id = ? AND device_user_id = ?'
+    ).get(deviceId, String(deviceUserId));
+    if (byUser && Number(byUser.employee_id) !== Number(employeeId)) {
+      const error = new Error('This device user is already linked to another AMS employee.');
+      error.statusCode = 409;
+      throw error;
+    }
+
+    const byEmployee = db().prepare(
+      'SELECT * FROM device_user_mapping WHERE device_id = ? AND employee_id = ?'
+    ).get(deviceId, employeeId);
+    if (byEmployee && String(byEmployee.device_user_id) !== String(deviceUserId)) {
+      const error = new Error('This AMS employee is already linked to a different user on this device.');
+      error.statusCode = 409;
+      throw error;
+    }
+
+    let mappingId = byUser?.id || byEmployee?.id || null;
+    if (mappingId) {
+      db().prepare(
+        "UPDATE device_user_mapping SET employee_id = ?, device_user_id = ?, device_user_name = ?, sync_status = 'synced', updated_at = datetime('now') WHERE id = ?"
+      ).run(employeeId, String(deviceUserId), String(physical.name || '').trim() || null, mappingId);
+    } else {
+      const result = db().prepare(
+        "INSERT INTO device_user_mapping (device_id, employee_id, device_user_id, device_user_name, direction, sync_status) VALUES (?, ?, ?, ?, 0, 'synced')"
+      ).run(deviceId, employeeId, String(deviceUserId), String(physical.name || '').trim() || null);
+      mappingId = result.lastInsertRowid;
+    }
+
+    if (!employee.device_enroll_id) {
+      db().prepare("UPDATE employees SET device_enroll_id = ?, updated_at = datetime('now') WHERE id = ?")
+        .run(String(deviceUserId), employeeId);
+    }
+    if (!employee.device_display_name && physical.name) {
+      db().prepare("UPDATE employees SET device_display_name = ?, updated_at = datetime('now') WHERE id = ?")
+        .run(String(physical.name).slice(0, 24), employeeId);
+    }
+
+    connectionManager.emitEvent('device:user-mapped', {
+      deviceId: Number(deviceId),
+      deviceName: device.name,
+      deviceUserId: String(deviceUserId),
+      employeeId: Number(employeeId),
+    });
+
+    return db().prepare(
+      `SELECT dum.*, e.employee_id AS emp_code, e.first_name || ' ' || e.last_name AS emp_name
+         FROM device_user_mapping dum
+         JOIN employees e ON e.id = dum.employee_id
+        WHERE dum.id = ?`
+    ).get(mappingId);
+  });
+}
+
+async function unlinkDeviceUser(deviceId, deviceUserId) {
+  const device = deviceRepository.findById(deviceId);
+  if (!device) {
+    const error = new Error('Device not found.');
+    error.statusCode = 404;
+    throw error;
+  }
+  const mapping = db().prepare(
+    'SELECT * FROM device_user_mapping WHERE device_id = ? AND device_user_id = ?'
+  ).get(deviceId, String(deviceUserId));
+  if (!mapping) {
+    const error = new Error('Mapping not found.');
+    error.statusCode = 404;
+    throw error;
+  }
+  db().prepare('DELETE FROM device_user_mapping WHERE id = ?').run(mapping.id);
+  connectionManager.emitEvent('device:user-unmapped', {
+    deviceId: Number(deviceId),
+    deviceName: device.name,
+    deviceUserId: String(deviceUserId),
+    employeeId: Number(mapping.employee_id),
+  });
+  return { device_user_id: String(deviceUserId), employee_id: Number(mapping.employee_id) };
+}
+
+function nextGeneratedEmployeeCode() {
+  const rows = db().prepare("SELECT employee_id FROM employees WHERE employee_id LIKE 'EMP%'").all();
+  let next = 1;
+  for (const row of rows) {
+    const n = Number.parseInt(String(row.employee_id).replace(/^EMP/i, ''), 10);
+    if (Number.isInteger(n) && n >= next) next = n + 1;
+  }
+  return `EMP${String(next).padStart(3, '0')}`;
+}
+
+async function importDeviceUserAsEmployee(deviceId, deviceUserId, payload = {}) {
+  return withDeviceMutation(deviceId, async () => {
+    const { device, users } = await getConnectorAndRawUsers(deviceId);
+    const physical = findPhysicalUserOrThrow(users, deviceUserId);
+    const existingMapping = db().prepare(
+      'SELECT id FROM device_user_mapping WHERE device_id = ? AND device_user_id = ?'
+    ).get(deviceId, String(deviceUserId));
+    if (existingMapping) {
+      const error = new Error('This device user is already linked to an AMS employee.');
+      error.statusCode = 409;
+      throw error;
+    }
+
+    const nameParts = String(physical.name || '').trim().split(/\s+/).filter(Boolean);
+    const firstName = String(payload.first_name || nameParts.shift() || 'Device').trim();
+    const lastName = String(payload.last_name || nameParts.join(' ') || 'User').trim();
+    const employeeCode = String(payload.employee_id || nextGeneratedEmployeeCode()).trim();
+    if (!employeeCode || !firstName || !lastName) {
+      const error = new Error('Employee ID, first name, and last name are required.');
+      error.statusCode = 400;
+      throw error;
+    }
+    if (db().prepare('SELECT id FROM employees WHERE employee_id = ?').get(employeeCode)) {
+      const error = new Error('Employee ID already exists.');
+      error.statusCode = 409;
+      throw error;
+    }
+
+    let employeeDbId = null;
+    try {
+      const result = db().prepare(
+        `INSERT INTO employees
+          (employee_id, first_name, last_name, device_enroll_id, device_display_name, is_active)
+         VALUES (?, ?, ?, ?, ?, 1)`
+      ).run(employeeCode, firstName, lastName, String(deviceUserId), String(physical.name || '').slice(0, 24) || null);
+      employeeDbId = result.lastInsertRowid;
+
+      db().prepare(
+        "INSERT INTO device_user_mapping (device_id, employee_id, device_user_id, device_user_name, direction, sync_status) VALUES (?, ?, ?, ?, 0, 'synced')"
+      ).run(deviceId, employeeDbId, String(deviceUserId), String(physical.name || '').trim() || null);
+    } catch (error) {
+      if (employeeDbId) {
+        try { db().prepare('DELETE FROM employees WHERE id = ?').run(employeeDbId); } catch (_) {}
+      }
+      throw error;
+    }
+
+    connectionManager.emitEvent('device:user-imported', {
+      deviceId: Number(deviceId),
+      deviceName: device.name,
+      deviceUserId: String(deviceUserId),
+      employeeId: Number(employeeDbId),
+      employeeCode,
+    });
+
+    return db().prepare('SELECT * FROM employees WHERE id = ?').get(employeeDbId);
+  });
+}
+
 async function getDeviceUsers(deviceId) {
   const device = deviceRepository.findById(deviceId);
   if (!device) throw new Error('Device not found');
@@ -307,4 +478,7 @@ module.exports = {
   createDeviceUser,
   updateDeviceUser,
   deleteDeviceUser,
+  linkDeviceUserToEmployee,
+  unlinkDeviceUser,
+  importDeviceUserAsEmployee,
 };
