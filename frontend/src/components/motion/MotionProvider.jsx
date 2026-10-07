@@ -4,7 +4,7 @@ export default function MotionProvider({ children }) {
   return (
     <MotionConfig
       reducedMotion="user"
-      transition={{ type: 'spring', stiffness: 360, damping: 30, mass: 0.8 }}
+      transition={{ duration: 0.16, ease: 'easeOut' }}
     >
       {children}
     </MotionConfig>
