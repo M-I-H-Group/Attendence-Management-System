@@ -1562,3 +1562,41 @@ Preferred UX rule:
 - saved-device Test still reuses the already-healthy managed connection; offline Test performs a fresh handshake
 - regression tests verify dedicated device-info command sessions, per-device command serialization, and managed Test reuse
 - this change does not modify attendance schema, employee mapping semantics, or stored biometric data
+
+
+---
+
+## Records and Devices unified workspace refinement
+
+Branch: `ux/records-devices-unified-workspace`
+Base: `fix/device-workflow-and-connection-test`
+
+### Records
+- reduced the fragmented top-of-page layout to one `Records workspace`
+- punch-record / employee / check-in / check-out counts are now one summary strip instead of four separate cards
+- view selection, period/date controls, department/employee filters, refresh, export, and related analysis links now live inside the same workspace
+- contextual bulk-selection actions remain separate only while records are selected
+- existing Day Summary, Punch Records, and Employee Summary behavior remains unchanged
+- existing `attendance-records-table` markup and global table styles were not changed
+- attendance APIs, correction flows, bulk operations, and export API remain unchanged
+
+### Devices
+- fixed the structural layout problem where Overview / Users content had been rendered inside `PageHeader.actions`
+- page header is now independent and aligned normally
+- Devices now uses one two-column management workspace:
+  - left: device selector/status list
+  - right: selected device command bar and content
+- direct selected-device actions remain visible: Connect/Disconnect, Pull/Re-sync Logs, Test, Manage Users, Edit, Delete
+- Overview, Users & Mappings, and Activity are aligned tabs inside the selected-device workspace
+- Pull Logs automatically opens Activity so sync results are immediately visible
+- Activity scopes realtime scans to the selected device and contains pulled-log summaries/details in the same workspace
+- switching devices clears only temporary pulled-log/filter state; stored attendance/device data is untouched
+- DeviceOverviewPanel and DeviceUsersPanel support embedded presentation without duplicating outer cards
+- no backend/device protocol code was changed; the K40 realtime/command-session fixes from the base branch are preserved
+
+### Verification
+- source-level API call comparison passed for Records, Devices, Device Overview, and Device Users
+- realtime Socket.IO listeners/cleanup remain present
+- no backend files changed
+- `frontend/src/index.css` was not changed
+- local frontend lint/build is still required before continuing
