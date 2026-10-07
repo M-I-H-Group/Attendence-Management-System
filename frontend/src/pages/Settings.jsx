@@ -134,7 +134,7 @@ export default function Settings() {
       .filter((id) => groupsWithFields.has(id))
       .map((id) => ({
         ...(GROUP_FALLBACKS[id] || { id, label: id }),
-        ...(serverGroups.get(id) || {}),
+        ...serverGroups.get(id),
       }));
   }, [groups, meta]);
 
