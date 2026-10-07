@@ -11,6 +11,7 @@ import { Input, Textarea } from '../components/ui/Input';
 import Badge from '../components/ui/Badge';
 import EmptyState from '../components/ui/EmptyState';
 import { LoadingScreen } from '../components/ui/Spinner';
+import { useToast } from '../context/ToastContext';
 
 export default function Departments() {
   const [departments, setDepartments] = useState([]);
@@ -21,6 +22,7 @@ export default function Departments() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleteDialog, setDeleteDialog] = useState({ open: false, id: null, name: '' });
+  const toast = useToast();
 
   async function loadDepartments() {
     try {
@@ -56,8 +58,10 @@ export default function Departments() {
     try {
       if (editingId) {
         await api.put(`/departments/${editingId}`, form);
+        toast.success('Department updated.');
       } else {
         await api.post('/departments', form);
+        toast.success('Department created.');
       }
       setShowForm(false);
       loadDepartments();
@@ -76,6 +80,7 @@ export default function Departments() {
     try {
       await api.delete(`/departments/${deleteDialog.id}`);
       setDeleteDialog({ open: false, id: null, name: '' });
+      toast.success('Department deleted.');
       loadDepartments();
     } catch (err) {
       setDeleteDialog({ open: false, id: null, name: '' });
