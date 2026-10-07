@@ -44,6 +44,19 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('ams:auth-required', handler);
   }, [clearSession]);
 
+  useEffect(() => {
+    if (!user || !sessionExpiresAt) return undefined;
+
+    const remaining = Date.parse(sessionExpiresAt) - Date.now();
+    if (!Number.isFinite(remaining) || remaining <= 0) {
+      clearSession();
+      return undefined;
+    }
+
+    const timer = window.setTimeout(clearSession, remaining);
+    return () => window.clearTimeout(timer);
+  }, [user, sessionExpiresAt, clearSession]);
+
   const login = useCallback(async (username, password) => {
     const res = await api.post('/auth/login', { username, password });
     setUser(res.data.user || null);
