@@ -5,7 +5,7 @@ const connectionManager = require('../services/device/connectionManager');
 const { getCachedSettings } = require('../services/settings');
 const { startAutoSync, stopAutoSync, getAutoSyncStatus } = require('../services/device/syncService');
 const { parseId, isValidIp } = require('../utils/validate');
-const { testConnection, normalizePort } = require('../services/device/deviceDiagnostics');
+const { testConnection, normalizePort, getDeviceInformation } = require('../services/device/deviceDiagnostics');
 
 
 async function testDeviceConnection(req, res) {
@@ -134,6 +134,21 @@ async function disconnectDevice(req, res) {
   }
 }
 
+
+async function deviceInfo(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
+    const device = deviceRepository.findById(id);
+    if (!device) return res.status(404).json({ error: 'Device not found.' });
+    const info = await getDeviceInformation(id, device);
+    res.json({ info });
+  } catch (error) {
+    console.error('Device info error:', error);
+    res.status(503).json({ error: error.message || 'Unable to read device information.' });
+  }
+}
+
 async function deviceStatus(req, res) {
   try {
     const id = parseId(req.params.id);
@@ -211,7 +226,7 @@ async function toggleAutoSync(req, res) {
 module.exports = {
   listDevices, createDevice, updateDevice, deleteDevice,
   testDeviceConnection, testSavedDeviceConnection,
-  connectDevice, disconnectDevice, deviceStatus,
+  connectDevice, disconnectDevice, deviceStatus, deviceInfo,
   pullLogsFromDevice, syncLogsToDatabase,
   getAutoSyncStatus: getAutoSyncStatusCtrl, toggleAutoSync,
 };
