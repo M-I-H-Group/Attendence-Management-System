@@ -5,6 +5,43 @@ const connectionManager = require('../services/device/connectionManager');
 const { getCachedSettings } = require('../services/settings');
 const { startAutoSync, stopAutoSync, getAutoSyncStatus } = require('../services/device/syncService');
 const { parseId, isValidIp } = require('../utils/validate');
+const { testConnection, normalizePort } = require('../services/device/deviceDiagnostics');
+
+
+async function testDeviceConnection(req, res) {
+  try {
+    const ip_address = req.body?.ip_address;
+    const port = normalizePort(req.body?.port ?? 4370);
+    if (!ip_address || !isValidIp(ip_address)) {
+      return res.status(400).json({ error: 'A valid IP address is required.' });
+    }
+    const result = await testConnection({ ip_address, port });
+    res.json({ message: 'Device is reachable and responded to the ZKTeco handshake.', result });
+  } catch (error) {
+    console.warn('Test device connection failed:', error.message);
+    res.status(400).json({
+      error: error.message || 'Device connection test failed.',
+      result: { reachable: false, handshake: false },
+    });
+  }
+}
+
+async function testSavedDeviceConnection(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
+    const device = deviceRepository.findById(id);
+    if (!device) return res.status(404).json({ error: 'Device not found.' });
+    const result = await testConnection({ ip_address: device.ip_address, port: device.port });
+    res.json({ message: 'Device is reachable and responded to the ZKTeco handshake.', result });
+  } catch (error) {
+    console.warn('Test saved device connection failed:', error.message);
+    res.status(400).json({
+      error: error.message || 'Device connection test failed.',
+      result: { reachable: false, handshake: false },
+    });
+  }
+}
 
 async function listDevices(req, res) {
   try {
@@ -173,6 +210,7 @@ async function toggleAutoSync(req, res) {
 
 module.exports = {
   listDevices, createDevice, updateDevice, deleteDevice,
+  testDeviceConnection, testSavedDeviceConnection,
   connectDevice, disconnectDevice, deviceStatus,
   pullLogsFromDevice, syncLogsToDatabase,
   getAutoSyncStatus: getAutoSyncStatusCtrl, toggleAutoSync,
