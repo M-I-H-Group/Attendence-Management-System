@@ -1550,3 +1550,15 @@ Changes:
 
 Preferred UX rule:
 - keep core biometric operations directly discoverable on each device card; do not hide Pull Logs or connection controls behind a secondary Manage workspace without explicit approval.
+
+
+### Follow-up — realtime socket command isolation
+- real K40 Pro testing exposed a second device stability bug after startup: realtime streaming was active on the persistent ZKTeco socket while Overview/reconciliation sent ordinary commands through that same socket
+- observed failures included malformed attendance-size replies, `TIMEOUT_IN_RECEIVING_RESPONSE_AFTER_REQUESTING_DATA`, and an upstream `zkteco-js` crash on `reply.subarray(...)` after a null reply
+- root cause is packet/reply contention between realtime event traffic and ordinary command/response traffic on the same TCP session
+- direct ZKTeco adapter now reserves the persistent connector for realtime streaming
+- device info, attendance-size reads, device-user reads/writes/deletes, restart/clear commands, and explicit log pulls use dedicated short-lived command connections
+- all short-lived command connections are serialized per adapter/device so Overview, reconciliation, auto-sync, and user actions cannot overlap command sessions
+- saved-device Test still reuses the already-healthy managed connection; offline Test performs a fresh handshake
+- regression tests verify dedicated device-info command sessions, per-device command serialization, and managed Test reuse
+- this change does not modify attendance schema, employee mapping semantics, or stored biometric data
