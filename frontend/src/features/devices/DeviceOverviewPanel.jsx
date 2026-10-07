@@ -4,6 +4,7 @@ import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import EmptyState from '../../components/ui/EmptyState';
 import { LoadingScreen } from '../../components/ui/Spinner';
+import SpotlightCard from '../../components/effects/SpotlightCard';
 
 function displayValue(value) {
   if (value === null || value === undefined || value === '') return '—';
@@ -21,7 +22,6 @@ export default function DeviceOverviewPanel({ device, onError }) {
       setInfo(null);
       return;
     }
-
     setLoading(true);
     try {
       const res = await api.get(`/devices/${device.id}/info`);
@@ -45,74 +45,61 @@ export default function DeviceOverviewPanel({ device, onError }) {
       <section className="card overflow-hidden">
         <div className="card-header">
           <div>
-            <h3 className="card-title">Device overview</h3>
+            <h3 className="card-title">Device Overview</h3>
             <p className="card-subtitle">{device.name} · {device.ip_address}:{device.port}</p>
           </div>
           <Badge variant="gray">Offline</Badge>
         </div>
-        <EmptyState
-          title="Connect the device to read live information"
-          message="Connection testing is non-destructive and does not import attendance."
-        />
+        <EmptyState title="Connect the device to read live information" message="Connectivity testing is non-destructive and does not import attendance." />
       </section>
     );
   }
-
-  const facts = [
-    ['Transport', info?.transport === 'bridge' ? 'Office Bridge' : 'Direct TCP'],
-    ['Bridge', info?.transport === 'bridge' ? (info?.bridge?.connected ? 'Connected' : 'Offline') : 'Not required'],
-    ['Configured model', device.model],
-    ['Device name', info?.device_name],
-    ['Firmware', info?.version],
-    ['Platform', info?.platform],
-    ['Operating system', info?.os],
-    ['Vendor', info?.vendor],
-    ['MAC address', info?.mac_address],
-    ['Attendance records', info?.attendance_size],
-  ];
 
   return (
     <section className="card overflow-hidden">
       <div className="card-header">
         <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="card-title">Device overview</h3>
-            <Badge variant="green" dot>Live information</Badge>
+          <div className="flex items-center gap-2">
+            <h3 className="card-title">Device Overview</h3>
+            <Badge variant="green" dot>Connected</Badge>
           </div>
           <p className="card-subtitle">{device.name} · {device.ip_address}:{device.port}</p>
         </div>
-        <Button variant="secondary" size="sm" onClick={loadInfo} loading={loading}>
-          Refresh info
-        </Button>
+        <Button variant="secondary" size="sm" onClick={loadInfo} loading={loading}>Refresh device info</Button>
       </div>
 
-      {loading && !info ? (
-        <LoadingScreen message="Reading device information..." />
-      ) : (
+      {loading && !info ? <LoadingScreen message="Reading device information..." /> : (
         <div className="p-5">
-          <dl className="grid gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
-            {facts.map(([label, value]) => (
-              <div key={label} className="min-w-0 border-b border-slate-100 pb-4">
-                <dt className="text-xs font-medium text-slate-500">{label}</dt>
-                <dd className="mt-1 break-words text-sm font-semibold text-slate-900">
-                  {displayValue(value)}
-                </dd>
-              </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {[
+              ['Connection Type', info?.transport === 'bridge' ? 'Office Bridge' : 'Direct TCP'],
+              ['Bridge Status', info?.transport === 'bridge' ? (info?.bridge?.connected ? 'Connected' : 'Offline') : 'Not required'],
+              ['Configured Model', device.model],
+              ['Device Name', info?.device_name],
+              ['Firmware', info?.version],
+              ['Platform', info?.platform],
+              ['Operating System', info?.os],
+              ['Vendor', info?.vendor],
+              ['MAC Address', info?.mac_address],
+              ['Attendance Records', info?.attendance_size],
+            ].map(([label, value]) => (
+              <SpotlightCard key={label} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 min-w-0">
+                <p className="text-[11px] uppercase tracking-wide font-semibold text-slate-400">{label}</p>
+                <p className="mt-1 text-sm font-semibold text-slate-800 break-words">{displayValue(value)}</p>
+              </SpotlightCard>
             ))}
-          </dl>
+          </div>
 
-          <div className="mt-5 grid gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
-            <div>
-              <p className="text-xs font-medium text-slate-500">Device clock</p>
-              <p className="mt-1 text-sm font-medium text-slate-900">
-                {info?.device_time ? new Date(info.device_time).toLocaleString() : '—'}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs font-medium text-slate-500">Last heartbeat</p>
-              <p className="mt-1 text-sm font-medium text-slate-900">
-                {info?.connection?.lastPingAt ? new Date(info.connection.lastPingAt).toLocaleString() : '—'}
-              </p>
+          <div className="mt-4 rounded-2xl border border-gray-200 bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Device clock</p>
+                <p className="text-sm font-medium text-gray-800 mt-1">{info?.device_time ? new Date(info.device_time).toLocaleString() : '—'}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Last heartbeat</p>
+                <p className="text-sm font-medium text-gray-800 mt-1">{info?.connection?.lastPingAt ? new Date(info.connection.lastPingAt).toLocaleString() : '—'}</p>
+              </div>
             </div>
           </div>
         </div>
