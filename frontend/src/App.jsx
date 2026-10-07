@@ -2,7 +2,7 @@ import { lazy } from 'react';
 import { Routes, Route } from 'react-router-dom';
 import DashboardLayout from './components/layout/DashboardLayout';
 import { LoadingScreen } from './components/ui/Spinner';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import { useAuth } from './context/AuthContext';
 import { DateSystemProvider } from './context/DateSystemContext';
 import Login from './pages/Login';
 
