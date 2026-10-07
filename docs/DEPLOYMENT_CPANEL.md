@@ -77,12 +77,21 @@ Production environment example:
 ```env
 NODE_ENV=production
 FRONTEND_URL=https://ams.example.com
+
+# Required on the first startup when the database has no auth user yet.
+AUTH_ADMIN_USERNAME=admin
+AUTH_ADMIN_PASSWORD=<strong-unique-password>
+AUTH_SESSION_HOURS=12
+
+# Typical Passenger / reverse-proxy deployment.
+TRUST_PROXY=1
+
 DEVICE_TRANSPORT=bridge
 BRIDGE_TOKEN=<long-random-secret>
 BRIDGE_PATH=/device-bridge
 ```
 
-Never commit the real bridge token.
+Production authentication cookies are `Secure`, so HTTPS is required. Never commit the real authentication password or bridge token. After the initial auth user has been created, `AUTH_ADMIN_PASSWORD` is not used to overwrite that user on later restarts.
 
 ## Office bridge installation
 
@@ -129,8 +138,11 @@ Backend:
 cd E:\AMS\backend
 npm ci
 Copy-Item .env.example .env
+notepad .env
 npm run dev
 ```
+
+For the first authenticated startup, set `AUTH_ADMIN_PASSWORD` in `.env` to a unique password of at least 12 characters. The default username is `admin` unless `AUTH_ADMIN_USERNAME` is changed.
 
 Frontend:
 
@@ -166,21 +178,21 @@ Then use **Test Connection** on the Devices page. The command should travel from
 
 ## Deployment verification checklist
 
-1. `GET /api/health` responds.
-2. Frontend can call `/api`.
-3. Socket.IO browser connection works over HTTPS.
-4. Office bridge reports connected.
-5. Device **Test Connection** succeeds without importing attendance.
-6. Device Overview reads live metadata.
-7. Users & Mappings reads physical user ID, UID, name, privilege, card and mapping state.
-8. Create a non-production test device user and verify it appears on the terminal.
-9. Edit the test user's name and verify physical read-back.
-10. Delete the test user from the device and confirm the AMS employee/history remain unchanged.
+1. `GET /api/health` responds without authentication.
+2. A protected endpoint such as `GET /api/employees` returns HTTP 401 before login.
+3. Sign in through the AMS login screen.
+4. The protected API works after login using the HttpOnly session cookie.
+5. Socket.IO connects only after login and works over HTTPS.
+6. Sign out and confirm protected API requests return HTTP 401 again.
+7. Office bridge reports connected.
+8. Device **Test Connection** succeeds without importing attendance.
+9. Device Overview reads live metadata.
+10. Users & Mappings reads physical user ID, UID, name, privilege, card and mapping state.
 11. Pull attendance and verify existing attendance behavior remains unchanged.
 12. Run backend tests and frontend lint/build.
 
-## Important production blocker
+## Authentication scope
 
-The existing application still has no real user authentication/authorization layer. The bridge channel itself is protected by `BRIDGE_TOKEN`, but the normal AMS HTTP and browser Socket.IO interfaces must be protected before an internet-facing production launch.
+The AMS now has a login/session security baseline for the normal HTTP API and browser Socket.IO interface. The office bridge remains independently protected by `BRIDGE_TOKEN`.
 
-Do not treat a successful cPanel deployment as security approval.
+This project intentionally has no RBAC layer: every authenticated AMS user has the same application access. Deploy only where that access model is appropriate for the organization.
