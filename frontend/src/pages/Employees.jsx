@@ -15,6 +15,7 @@ import { Input, Select } from '../components/ui/Input';
 import Badge from '../components/ui/Badge';
 import EmptyState from '../components/ui/EmptyState';
 import { LoadingScreen } from '../components/ui/Spinner';
+import { useToast } from '../context/ToastContext';
 
 export default function Employees() {
   const [employees, setEmployees] = useState([]);
@@ -38,6 +39,7 @@ export default function Employees() {
   const [devicePush, setDevicePush] = useState({});
   const [notice, setNotice] = useState(null);
   const { isBs } = useDateSystem();
+  const toast = useToast();
 
   async function loadEmployees() {
     try {
@@ -120,16 +122,19 @@ export default function Employees() {
           const ok = results.filter(r => r.success).length;
           const failed = results.filter(r => !r.success);
           if (failed.length === 0) {
-            setNotice({ type: 'success', text: `Employee updated and synced to ${ok} device(s): ${results.map(r => r.device_name || r.device_id).join(', ')}.` });
+            setNotice(null);
+            toast.success(`Employee updated and synced to ${ok} device(s).`);
           } else {
             setNotice({ type: 'warning', text: `Employee updated. ${ok} device(s) synced, ${failed.length} failed: ${failed.map(f => `${f.device_name || 'device'} (${f.error})`).join('; ')}.` });
           }
         } else {
-          setNotice({ type: 'success', text: 'Employee updated.' });
+          setNotice(null);
+          toast.success('Employee updated.');
         }
       } else {
         await api.post('/employees', payload);
-        setNotice({ type: 'success', text: 'Employee created.' });
+        setNotice(null);
+        toast.success('Employee created.');
       }
       setShowForm(false);
       loadEmployees();
@@ -143,6 +148,7 @@ export default function Employees() {
   async function toggleActive(emp) {
     try {
       await api.put(`/employees/${emp.id}`, { is_active: !emp.is_active });
+      toast.success(`${emp.first_name} ${emp.last_name} ${emp.is_active ? 'deactivated' : 'activated'}.`);
       loadEmployees();
     } catch (err) {
       setNotice({ type: 'error', text: err.response?.data?.error || 'Unable to update employee status.' });
@@ -157,6 +163,7 @@ export default function Employees() {
     try {
       await api.delete(`/employees/${deleteDialog.id}`);
       setDeleteDialog({ open: false, id: null, name: '' });
+      toast.success('Employee deleted.');
       loadEmployees();
     } catch (err) {
       setDeleteDialog({ open: false, id: null, name: '' });
@@ -171,12 +178,14 @@ export default function Employees() {
       const results = res.data?.results || [];
       setDevicePush(prev => ({ ...prev, [emp.id]: { syncing: false } }));
       if (results.length === 0) {
-        setNotice({ type: 'info', text: `${emp.first_name} ${emp.last_name} is not mapped to any device. Set a Device Enroll ID on the employee first.` });
+        setNotice(null);
+        toast.info(`${emp.first_name} ${emp.last_name} is not mapped to any device. Set a Device Enroll ID first.`);
       } else {
         const ok = results.filter(r => r.success).length;
         const failed = results.filter(r => !r.success);
         if (failed.length === 0) {
-          setNotice({ type: 'success', text: `Synced ${emp.first_name} ${emp.last_name} to ${ok} device(s): ${results.map(r => r.device_name || r.device_id).join(', ')}.` });
+          setNotice(null);
+          toast.success(`Synced ${emp.first_name} ${emp.last_name} to ${ok} device(s).`);
         } else {
           setNotice({ type: 'warning', text: `Synced ${ok}/${results.length} device(s). Failed: ${failed.map(f => `${f.device_name || 'device'} (${f.error})`).join('; ')}.` });
         }
