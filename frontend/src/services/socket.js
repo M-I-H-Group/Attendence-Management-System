@@ -18,7 +18,12 @@ export function connectSocket() {
   });
 
   socket.on('connect', () => console.log('[Socket] Connected'));
-  socket.on('disconnect', (reason) => console.log('[Socket] Disconnected:', reason));
+  socket.on('disconnect', (reason) => {
+    console.log('[Socket] Disconnected:', reason);
+    if (reason === 'io server disconnect') {
+      window.dispatchEvent(new Event('ams:auth-required'));
+    }
+  });
   socket.on('connect_error', (err) => {
     console.warn('[Socket] Connection error:', err.message);
     if (err?.data?.code === 'AUTH_REQUIRED') {
