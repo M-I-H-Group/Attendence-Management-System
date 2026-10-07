@@ -1,0 +1,15 @@
+const express = require('express');
+const router = express.Router();
+const ctrl = require('../controllers/deviceMappingController');
+
+router.get('/devices/:deviceId/mappings', ctrl.listMappings);
+router.post('/devices/:deviceId/mappings', ctrl.createMapping);
+router.put('/devices/:deviceId/mappings/:mappingId', ctrl.updateMapping);
+router.delete('/device-mappings/:id', ctrl.deleteMapping);
+router.get('/devices/:deviceId/unmapped-employees', ctrl.getUnmappedEmployees);
+router.get('/devices/:deviceId/device-users', ctrl.getDeviceUsers);
+router.post('/devices/:deviceId/import-users', ctrl.importDeviceUsers);
+router.post('/devices/:deviceId/sync-employee/:employeeId', ctrl.syncEmployee);
+router.post('/devices/:deviceId/sync-all-employees', ctrl.syncAllEmployees);
+
+module.exports = router;

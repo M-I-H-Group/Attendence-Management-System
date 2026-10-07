@@ -1,0 +1,143 @@
+const { getDb } = require('../config/database');
+function db() { return getDb(); }
+const employeeRepository = require('../repositories/employeeRepository');
+const deviceRepository = require('../repositories/deviceRepository');
+const departmentRepository = require('../repositories/departmentRepository');
+const { parseId, isValidEmail } = require('../utils/validate');
+
+function nullIfEmpty(v) {
+  return v === '' || v === null || v === undefined ? null : v;
+}
+
+async function listEmployees(req, res) {
+  try {
+    const { department_id, is_active, search } = req.query;
+    const employees = employeeRepository.list({ department_id, is_active, search });
+    res.json({ employees });
+  } catch (error) {
+    console.error('List employees error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function getEmployee(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid employee ID.' });
+    const employee = employeeRepository.findById(id);
+    if (!employee) return res.status(404).json({ error: 'Employee not found.' });
+    res.json({ employee });
+  } catch (error) {
+    console.error('Get employee error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function createEmployee(req, res) {
+  try {
+    const { employee_id, first_name, last_name, email, phone, department_id, designation, device_id, device_enroll_id, device_display_name, hire_date, shift_start, shift_end, grace_period_minutes, late_threshold_minutes, working_hours_full_day, working_hours_half_day } = req.body;
+
+    if (!employee_id || !first_name || !last_name) return res.status(400).json({ error: 'employee_id, first_name, and last_name are required.' });
+    if (email && !isValidEmail(email)) return res.status(400).json({ error: 'Invalid email.' });
+    if (department_id) { const dept = departmentRepository.findById(department_id); if (!dept) return res.status(400).json({ error: 'Invalid department.' }); }
+
+    const duplicate = employeeRepository.existsByCode(employee_id);
+    if (duplicate) return res.status(409).json({ error: 'Employee ID already exists.' });
+
+    const employee = employeeRepository.create({
+      employee_id, first_name, last_name, email: email || null, phone: phone || null,
+      department_id: department_id || null, designation: designation || null,
+      device_id: nullIfEmpty(device_id), device_enroll_id: nullIfEmpty(device_enroll_id),
+      device_display_name: nullIfEmpty(device_display_name), hire_date: hire_date || null,
+      shift_start: nullIfEmpty(shift_start), shift_end: nullIfEmpty(shift_end),
+      grace_period_minutes: grace_period_minutes != null ? parseInt(grace_period_minutes, 10) : null,
+      late_threshold_minutes: late_threshold_minutes != null ? parseInt(late_threshold_minutes, 10) : null,
+      working_hours_full_day: working_hours_full_day != null ? parseFloat(working_hours_full_day) : null,
+      working_hours_half_day: working_hours_half_day != null ? parseFloat(working_hours_half_day) : null,
+    });
+    res.status(201).json({ message: 'Employee created', employee });
+  } catch (error) {
+    console.error('Create employee error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function updateEmployee(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid employee ID.' });
+    const existing = employeeRepository.findById(id);
+    if (!existing) return res.status(404).json({ error: 'Employee not found.' });
+
+    const { first_name, last_name, email, phone, department_id, designation, device_id, device_enroll_id, device_display_name, hire_date, is_active, shift_start, shift_end, grace_period_minutes, late_threshold_minutes, working_hours_full_day, working_hours_half_day } = req.body;
+
+    if (email && !isValidEmail(email)) return res.status(400).json({ error: 'Invalid email.' });
+    if (department_id) { const dept = departmentRepository.findById(department_id); if (!dept) return res.status(400).json({ error: 'Invalid department.' }); }
+
+    const employee = employeeRepository.update(id, {
+      first_name: first_name || existing.first_name, last_name: last_name || existing.last_name,
+      email: email !== undefined ? (email || null) : existing.email,
+      phone: phone !== undefined ? (phone || null) : existing.phone,
+      department_id: department_id !== undefined ? (department_id || null) : existing.department_id,
+      designation: designation !== undefined ? (designation || null) : existing.designation,
+      device_id: device_id !== undefined ? nullIfEmpty(device_id) : existing.device_id,
+      device_enroll_id: device_enroll_id !== undefined ? nullIfEmpty(device_enroll_id) : existing.device_enroll_id,
+      device_display_name: device_display_name !== undefined ? nullIfEmpty(device_display_name) : existing.device_display_name,
+      hire_date: hire_date !== undefined ? (hire_date || null) : existing.hire_date,
+      is_active: is_active !== undefined ? is_active : existing.is_active,
+      shift_start: shift_start !== undefined ? nullIfEmpty(shift_start) : existing.shift_start,
+      shift_end: shift_end !== undefined ? nullIfEmpty(shift_end) : existing.shift_end,
+      grace_period_minutes: grace_period_minutes != null ? parseInt(grace_period_minutes, 10) : existing.grace_period_minutes,
+      late_threshold_minutes: late_threshold_minutes != null ? parseInt(late_threshold_minutes, 10) : existing.late_threshold_minutes,
+      working_hours_full_day: working_hours_full_day != null ? parseFloat(working_hours_full_day) : existing.working_hours_full_day,
+      working_hours_half_day: working_hours_half_day != null ? parseFloat(working_hours_half_day) : existing.working_hours_half_day,
+    });
+
+    if (device_enroll_id !== undefined && device_enroll_id !== existing.device_enroll_id) {
+      const { syncEmployeeToAllDevices } = require('../services/device/deviceMapping');
+      syncEmployeeToAllDevices(id, existing.device_id ? Number(existing.device_id) : null, { prevUserId: existing.device_enroll_id }).catch(() => {});
+    }
+
+    res.json({ message: 'Employee updated', employee });
+  } catch (error) {
+    console.error('Update employee error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function pushEmployeeToDevices(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid employee ID.' });
+    const { syncEmployeeToAllDevices } = require('../services/device/deviceMapping');
+    const results = await syncEmployeeToAllDevices(id);
+    res.json({ message: 'Push to devices completed', results });
+  } catch (error) {
+    console.error('Push employee to devices error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function deleteEmployee(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid employee ID.' });
+    const existing = employeeRepository.findById(id);
+    if (!existing) return res.status(404).json({ error: 'Employee not found.' });
+
+    // Clear from all devices before deletion
+    try {
+      const { removeEmployeeFromDevice } = require('../services/device/deviceMapping');
+      await removeEmployeeFromDevice(null, id);
+    } catch (err) { /* non-fatal */ }
+
+    db().prepare('DELETE FROM device_user_mapping WHERE employee_id = ?').run(id);
+    employeeRepository.remove(id);
+    res.json({ message: 'Employee deleted' });
+  } catch (error) {
+    console.error('Delete employee error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+module.exports = { listEmployees, getEmployee, createEmployee, updateEmployee, pushEmployeeToDevices, deleteEmployee };

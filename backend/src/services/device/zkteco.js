@@ -1,0 +1,160 @@
+const ZktecoJs = require('zkteco-js');
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// ZKTeco punch state -> application record mapping.
+// 0 = Check In, 1 = Check Out, 2 = Break Out, 3 = Break In,
+// 4 = Overtime In, 5 = Overtime Out.
+const ZK_STATE_MAP = {
+  0: { checkType: 'check_in', isOvertime: 0, label: 'Check In' },
+  1: { checkType: 'check_out', isOvertime: 0, label: 'Check Out' },
+  2: { checkType: 'check_out', isOvertime: 0, label: 'Break Out' },
+  3: { checkType: 'check_in', isOvertime: 0, label: 'Break In' },
+  4: { checkType: 'check_in', isOvertime: 1, label: 'Overtime In' },
+  5: { checkType: 'check_out', isOvertime: 1, label: 'Overtime Out' },
+};
+
+function mapZkState(state) {
+  const st = parseInt(state, 10);
+  return ZK_STATE_MAP[st] || { checkType: 'check_in', isOvertime: 0, label: 'Check In' };
+}
+
+class ZKTecoDevice {
+  constructor(ip, port = 4370) {
+    this.ip = ip;
+    this.port = port;
+    this.zk = null;
+    this.connected = false;
+    this.sessionId = 0;
+    this.realTimeCallback = null;
+    this.realTimeActive = false;
+  }
+
+  async connect(timeout = 8000, attempts = 3) {
+    let lastError = null;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        const t = timeout + (attempt - 1) * 2000; // increase timeout per attempt
+        this.zk = new ZktecoJs(this.ip, this.port, t);
+        await this.zk.createSocket();
+        this.connected = true;
+        this.sessionId = this.zk?.ztcp?.sessionId || 0;
+        console.info(`ZKTeco: connected to ${this.ip}:${this.port} (attempt ${attempt})`);
+        return { sessionId: this.sessionId, ip: this.ip, port: this.port };
+      } catch (err) {
+        lastError = err;
+        console.warn(`ZKTeco: connect attempt ${attempt} failed for ${this.ip}:${this.port}: ${err.message}`);
+        if (attempt < attempts) await delay(1000 * attempt);
+      }
+    }
+    console.error(`ZKTeco: failed to connect to ${this.ip}:${this.port} after ${attempts} attempts`, lastError);
+    throw lastError;
+  }
+
+  async disconnect() {
+    try {
+      this.realTimeActive = false;
+      this.realTimeCallback = null;
+      if (this.zk) await this.zk.disconnect();
+    } catch (err) {
+      console.warn('ZKTeco: disconnect error', err.message);
+    }
+    this.connected = false;
+  }
+
+  async getStatus() {
+    return { connected: this.connected, sessionId: this.sessionId, ip: this.ip, port: this.port };
+  }
+
+  getSocket() {
+    return this.zk?.ztcp?.socket || null;
+  }
+
+  async ping() {
+    if (!this.connected || !this.zk) throw new Error('Not connected');
+    await this.zk.getTime();
+    return true;
+  }
+
+  async getAttendanceSize() {
+    if (!this.connected) throw new Error('Not connected');
+    try {
+      return await this.zk.getAttendanceSize();
+    } catch (err) {
+      console.warn('ZKTeco: getAttendanceSize failed', err.message);
+      throw err;
+    }
+  }
+
+  async pullAttendanceLogs(onProgress, attempts = 2) {
+    if (!this.connected) throw new Error('Not connected');
+    let lastError = null;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        const result = await this.zk.getAttendances((received, total) => {
+          if (onProgress) onProgress({ fetched: received, total });
+        });
+        const records = (result.data || []).map((r) => {
+          const m = mapZkState(r.state);
+          return {
+            enrollId: r.user_id,
+            verifyMode: r.type,
+            inOutMode: r.state,
+            checkTime: r.record_time,
+            checkTimeFormatted: new Date(r.record_time).toLocaleString('en-US', {
+              year: 'numeric', month: 'short', day: 'numeric',
+              hour: '2-digit', minute: '2-digit', second: '2-digit',
+            }),
+            checkType: m.checkType,
+            isOvertime: m.isOvertime,
+            typeLabel: m.label,
+          };
+        });
+        return records;
+      } catch (err) {
+        lastError = err;
+        console.warn(`ZKTeco: pullAttendanceLogs attempt ${attempt} failed for ${this.ip}: ${err.message}`);
+        if (attempt < attempts) await delay(1000 * attempt);
+      }
+    }
+    console.error(`ZKTeco: Failed to pull attendance logs after ${attempts} attempts for ${this.ip}`, lastError);
+    throw lastError;
+  }
+
+  async startRealTimeLogs(onEvent) {
+    if (!this.connected) throw new Error('Not connected');
+    this.realTimeCallback = onEvent;
+    this.realTimeActive = true;
+    try {
+      await this.zk.getRealTimeLogs((data) => {
+        if (!this.realTimeActive) return;
+        if (data && data.record_time && data.user_id) {
+          const m = mapZkState(data.state);
+          const event = {
+            enrollId: String(data.user_id),
+            verifyMode: data.type,
+            inOutMode: data.state,
+            checkTime: data.record_time,
+            checkType: m.checkType,
+            isOvertime: m.isOvertime,
+            typeLabel: m.label,
+          };
+          if (this.realTimeCallback) this.realTimeCallback(event);
+        }
+      });
+    } catch (err) {
+      console.error('ZKTeco: startRealTimeLogs failed', err.message);
+      this.realTimeActive = false;
+      throw err;
+    }
+  }
+
+  stopRealTimeLogs() {
+    this.realTimeActive = false;
+    this.realTimeCallback = null;
+  }
+}
+
+module.exports = ZKTecoDevice;

@@ -1,0 +1,328 @@
+require('dotenv').config();
+process.env.NODE_ENV = process.env.NODE_ENV || 'development';
+
+const http = require('http');
+const express = require('express');
+const { Server } = require('socket.io');
+const configureCors = require('./config/cors');
+const healthRoutes = require('./routes/health');
+const departmentRoutes = require('./routes/departments');
+const employeeRoutes = require('./routes/employees');
+const attendanceRoutes = require('./routes/attendance');
+const holidayRoutes = require('./routes/holidays');
+const leaveRoutes = require('./routes/leaves');
+const deviceRoutes = require('./routes/devices');
+const reportRoutes = require('./routes/reports');
+const settingsRoutes = require('./routes/settings');
+const deviceMappingRoutes = require('./routes/deviceMappings');
+const { initDatabase, getDb, testConnection } = require('./config/database');
+const { warmUpSettings } = require('./services/settings');
+const { setSocketIO, startAutoSync } = require('./services/device/syncService');
+const connectionManager = require('./services/device/connectionManager');
+
+const app = express();
+const server = http.createServer(app);
+const PORT = process.env.PORT || 5001;
+
+// CORS
+const corsMiddleware = configureCors();
+app.use(corsMiddleware);
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+// Socket.IO (no auth required)
+const io = new Server(server, {
+  cors: {
+    origin: process.env.FRONTEND_URL || 'http://localhost:5174',
+    methods: ['GET', 'POST'],
+    credentials: true,
+  },
+});
+
+io.on('connection', (socket) => {
+  console.log(`Socket connected: id=${socket.id}`);
+  socket.join('company');
+  socket.on('disconnect', () => {
+    console.log(`Socket disconnected: id=${socket.id}`);
+  });
+});
+
+setSocketIO(io);
+connectionManager.setSocketIO(io);
+
+// Routes
+app.use('/api', healthRoutes);
+app.use('/api', departmentRoutes);
+app.use('/api', employeeRoutes);
+app.use('/api', attendanceRoutes);
+app.use('/api', holidayRoutes);
+app.use('/api', leaveRoutes);
+app.use('/api', deviceRoutes);
+app.use('/api', reportRoutes);
+app.use('/api', settingsRoutes);
+app.use('/api', deviceMappingRoutes);
+
+app.get('/', (req, res) => {
+  res.json({ message: 'MIH Group Pvt Ltd - Attendance Management System' });
+});
+
+// SQLite schema creation
+function runMigrations() {
+  getDb().pragma('journal_mode = WAL');
+  getDb().pragma('foreign_keys = ON');
+
+  getDb().exec(`
+    CREATE TABLE IF NOT EXISTS departments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      code TEXT NOT NULL UNIQUE,
+      description TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS employees (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id TEXT NOT NULL UNIQUE,
+      first_name TEXT NOT NULL,
+      last_name TEXT NOT NULL,
+      email TEXT,
+      phone TEXT,
+      department_id INTEGER,
+      designation TEXT,
+      device_id TEXT,
+      device_enroll_id TEXT,
+      device_display_name TEXT,
+      hire_date TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      shift_start TEXT,
+      shift_end TEXT,
+      grace_period_minutes INTEGER,
+      late_threshold_minutes INTEGER,
+      working_hours_full_day REAL,
+      working_hours_half_day REAL,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS attendance_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id INTEGER NOT NULL,
+      check_time TEXT NOT NULL,
+      check_type TEXT NOT NULL DEFAULT 'check_in' CHECK(check_type IN ('check_in', 'check_out')),
+      is_overtime INTEGER NOT NULL DEFAULT 0,
+      device_ip TEXT,
+      device_sn TEXT,
+      source TEXT NOT NULL DEFAULT 'device' CHECK(source IN ('device', 'manual', 'import', 'override')),
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_check_time ON attendance_records(check_time);
+    CREATE INDEX IF NOT EXISTS idx_employee_check_time ON attendance_records(employee_id, check_time);
+    CREATE INDEX IF NOT EXISTS idx_emp_time_type ON attendance_records(employee_id, check_time, check_type);
+
+    CREATE TABLE IF NOT EXISTS holidays (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      date TEXT NOT NULL,
+      description TEXT,
+      is_recurring INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS leave_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id INTEGER NOT NULL,
+      leave_type TEXT NOT NULL DEFAULT 'casual',
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      reason TEXT,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected')),
+      is_sandwich INTEGER NOT NULL DEFAULT 0,
+      sandwich_block_start TEXT,
+      sandwich_block_end TEXT,
+      auto_generated INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_status_dates ON leave_requests(status, start_date, end_date);
+    CREATE INDEX IF NOT EXISTS idx_auto_generated ON leave_requests(auto_generated);
+
+    CREATE TABLE IF NOT EXISTS attendance_day_status (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id INTEGER NOT NULL,
+      date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'absent' CHECK(status IN ('present', 'absent', 'half_day', 'official_duty', 'work_from_home', 'training', 'business_trip', 'leave')),
+      note TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+      UNIQUE(employee_id, date)
+    );
+
+    CREATE TABLE IF NOT EXISTS device_configs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      ip_address TEXT NOT NULL,
+      port INTEGER NOT NULL DEFAULT 4370,
+      model TEXT DEFAULT 'ZKTeco K40 Pro',
+      location TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      last_sync_at TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS device_user_mapping (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id INTEGER NOT NULL,
+      employee_id INTEGER NOT NULL,
+      device_user_id INTEGER NOT NULL,
+      device_user_name TEXT,
+      direction INTEGER DEFAULT 0,
+      sync_status TEXT DEFAULT 'pending' CHECK(sync_status IN ('pending', 'synced', 'failed')),
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (device_id) REFERENCES device_configs(id) ON DELETE CASCADE,
+      FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+      UNIQUE(device_id, employee_id),
+      UNIQUE(device_id, device_user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS system_settings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      setting_key TEXT NOT NULL UNIQUE,
+      setting_value TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS sync_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id INTEGER NOT NULL,
+      log_type TEXT NOT NULL DEFAULT 'info' CHECK(log_type IN ('connection', 'sync', 'error', 'info')),
+      message TEXT NOT NULL,
+      details TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (device_id) REFERENCES device_configs(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_device_created ON sync_logs(device_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS sync_queue (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id INTEGER NOT NULL,
+      action TEXT NOT NULL CHECK(action IN ('sync_attendance', 'sync_employees', 'restart', 'clear_data')),
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'running', 'completed', 'failed')),
+      priority INTEGER NOT NULL DEFAULT 0,
+      retry_count INTEGER NOT NULL DEFAULT 0,
+      max_retries INTEGER NOT NULL DEFAULT 3,
+      error_message TEXT,
+      started_at TEXT,
+      completed_at TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (device_id) REFERENCES device_configs(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_status_priority ON sync_queue(status, priority, created_at);
+  `);
+
+  // Seed default settings if empty
+  const count = getDb().prepare('SELECT COUNT(*) as cnt FROM system_settings').get();
+  if (count.cnt === 0) {
+    const { DEFAULT_SETTINGS } = require('./services/settings');
+    const insert = getDb().prepare('INSERT OR IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, ?)');
+    for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
+      insert.run(key, String(value));
+    }
+    console.log('Default settings seeded');
+  }
+
+  console.log('Database tables ready');
+}
+
+function autoConnectDevices() {
+  try {
+    const rows = getDb().prepare('SELECT id FROM device_configs WHERE is_active = 1').all();
+    if (rows.length === 0) {
+      console.log('No active devices to auto-connect');
+      return;
+    }
+    console.log(`Auto-connecting ${rows.length} active device(s)...`);
+    for (const d of rows) {
+      connectionManager
+        .connect(d.id)
+        .then(() => startAutoSync(d.id))
+        .catch(err => console.warn(`Auto-connect device=${d.id} failed:`, err.message));
+    }
+  } catch (err) {
+    console.error('Auto-connect devices error:', err.message);
+  }
+}
+
+async function shutdown(signal) {
+  console.log(`\nReceived ${signal}, shutting down gracefully...`);
+  try {
+    await connectionManager.shutdown();
+  } catch (err) {
+    console.error('Shutdown error:', err.message);
+  }
+  server.close(() => {
+    console.log('HTTP server closed');
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(1), 10000).unref();
+}
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+
+async function startServer() {
+  await initDatabase();
+  const dbConnected = testConnection();
+  if (dbConnected) {
+    runMigrations();
+    warmUpSettings();
+    startDailySandwichSync();
+  } else {
+    console.warn('Starting server without database connection');
+  }
+
+  server.listen(PORT, () => {
+    console.log(`Server running on http://localhost:${PORT}`);
+    console.log(`Health check: http://localhost:${PORT}/api/health`);
+    console.log('Company: MIH Group Pvt Ltd');
+    autoConnectDevices();
+  });
+}
+
+let sandwichSyncRunning = false;
+function startDailySandwichSync() {
+  const { syncOrg } = require('./services/sandwichSync');
+  let firstRun = true;
+  const run = async () => {
+    if (sandwichSyncRunning) return;
+    sandwichSyncRunning = true;
+    try {
+      await syncOrg();
+      if (firstRun) console.log('Sandwich leave data backfilled');
+    } catch (err) {
+      console.warn('Periodic sandwich sync failed:', err.message);
+    } finally {
+      sandwichSyncRunning = false;
+      firstRun = false;
+    }
+  };
+  const intervalMs = 6 * 60 * 60 * 1000;
+  setInterval(run, intervalMs).unref();
+  run();
+}
+
+startServer();

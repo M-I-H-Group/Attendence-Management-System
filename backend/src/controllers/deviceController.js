@@ -1,0 +1,179 @@
+const { getDb } = require('../config/database');
+function db() { return getDb(); }
+const deviceRepository = require('../repositories/deviceRepository');
+const connectionManager = require('../services/device/connectionManager');
+const { getCachedSettings } = require('../services/settings');
+const { startAutoSync, stopAutoSync, getAutoSyncStatus } = require('../services/device/syncService');
+const { parseId, isValidIp } = require('../utils/validate');
+
+async function listDevices(req, res) {
+  try {
+    const rows = deviceRepository.list();
+    const status = rows.map((d) => ({
+      ...d,
+      is_online: connectionManager.getStatus(d.id).online,
+      sync_status: getAutoSyncStatus(d.id),
+      connection_status: connectionManager.getStatus(d.id).status,
+    }));
+    res.json({ devices: status });
+  } catch (error) {
+    console.error('List devices error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function createDevice(req, res) {
+  try {
+    const { name, ip_address, port, model, location } = req.body;
+    if (!name || !ip_address) return res.status(400).json({ error: 'Name and IP address are required.' });
+    if (!isValidIp(ip_address)) return res.status(400).json({ error: 'Invalid IP address format.' });
+    const device = deviceRepository.create({ name, ip_address, port, model, location });
+    res.status(201).json({ message: 'Device created', device });
+  } catch (error) {
+    console.error('Create device error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function updateDevice(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
+    const existing = deviceRepository.findById(id);
+    if (!existing) return res.status(404).json({ error: 'Device not found.' });
+    const { name, ip_address, port, model, location, is_active } = req.body;
+    if (ip_address && !isValidIp(ip_address)) return res.status(400).json({ error: 'Invalid IP address format.' });
+    const device = deviceRepository.update(id, { name, ip_address, port, model, location, is_active });
+    res.json({ message: 'Device updated', device });
+  } catch (error) {
+    console.error('Update device error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function deleteDevice(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
+    const existing = deviceRepository.findById(id);
+    if (!existing) return res.status(404).json({ error: 'Device not found.' });
+    await connectionManager.disconnect(id).catch(() => {});
+    stopAutoSync(id);
+    db().prepare('DELETE FROM device_user_mapping WHERE device_id = ?').run(id);
+    db().prepare('DELETE FROM device_configs WHERE id = ?').run(id);
+    res.json({ message: 'Device deleted' });
+  } catch (error) {
+    console.error('Delete device error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function connectDevice(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
+    const existing = deviceRepository.findById(id);
+    if (!existing) return res.status(404).json({ error: 'Device not found.' });
+    const result = await connectionManager.connect(id);
+    const status = connectionManager.getStatus(id);
+    res.json({ message: 'Device connected', status, result });
+  } catch (error) {
+    console.error('Connect device error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function disconnectDevice(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
+    const existing = deviceRepository.findById(id);
+    if (!existing) return res.status(404).json({ error: 'Device not found.' });
+    await connectionManager.disconnect(id);
+    res.json({ message: 'Device disconnected' });
+  } catch (error) {
+    console.error('Disconnect device error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function deviceStatus(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
+    const status = connectionManager.getStatus(id);
+    res.json({ status });
+  } catch (error) {
+    console.error('Device status error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function pullLogsFromDevice(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
+    const existing = deviceRepository.findById(id);
+    if (!existing) return res.status(404).json({ error: 'Device not found.' });
+    const { pullLogsFromDevice } = require('../services/device/syncService');
+    const result = await pullLogsFromDevice(id);
+    res.json({ message: 'Logs pulled from device', result });
+  } catch (error) {
+    console.error('Pull logs error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function syncLogsToDatabase(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
+    const existing = deviceRepository.findById(id);
+    if (!existing) return res.status(404).json({ error: 'Device not found.' });
+    const { syncLogsToDatabase } = require('../services/device/syncService');
+    const result = await syncLogsToDatabase(id);
+    res.json({ message: 'Logs synced to database', result });
+  } catch (error) {
+    console.error('Sync logs error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function getAutoSyncStatusCtrl(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
+    const status = getAutoSyncStatus(id);
+    res.json({ status });
+  } catch (error) {
+    console.error('Get auto sync status error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function toggleAutoSync(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
+    const existing = deviceRepository.findById(id);
+    if (!existing) return res.status(404).json({ error: 'Device not found.' });
+    const { enable } = req.body;
+    if (enable) {
+      await startAutoSync(id);
+      res.json({ message: 'Auto-sync enabled' });
+    } else {
+      stopAutoSync(id);
+      res.json({ message: 'Auto-sync disabled' });
+    }
+  } catch (error) {
+    console.error('Toggle auto sync error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+module.exports = {
+  listDevices, createDevice, updateDevice, deleteDevice,
+  connectDevice, disconnectDevice, deviceStatus,
+  pullLogsFromDevice, syncLogsToDatabase,
+  getAutoSyncStatus: getAutoSyncStatusCtrl, toggleAutoSync,
+};

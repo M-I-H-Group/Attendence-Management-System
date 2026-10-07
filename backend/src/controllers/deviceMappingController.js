@@ -1,0 +1,146 @@
+const mappingService = require('../services/device/deviceMapping');
+const deviceRepository = require('../repositories/deviceRepository');
+
+async function assertDeviceAccess(req, res, deviceId) {
+  const device = await deviceRepository.findById(deviceId);
+  if (!device) {
+    res.status(404).json({ error: 'Device not found.' });
+    return null;
+  }
+  return device;
+}
+
+async function listMappings(req, res) {
+  try {
+    const { deviceId } = req.params;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const mappings = await mappingService.getMappings(deviceId, null);
+    res.json({ mappings });
+  } catch (error) {
+    console.error('List mappings error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function createMapping(req, res) {
+  try {
+    const { deviceId } = req.params;
+    const { employee_id, device_user_id, device_user_name, direction } = req.body;
+
+    if (!employee_id || device_user_id === undefined) {
+      return res.status(400).json({ error: 'employee_id and device_user_id are required.' });
+    }
+
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+
+    const result = await mappingService.upsertMapping(deviceId, employee_id, device_user_id, device_user_name, direction, null);
+    res.status(result.action === 'created' ? 201 : 200).json(result);
+  } catch (error) {
+    console.error('Create mapping error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function updateMapping(req, res) {
+  try {
+    const { deviceId, mappingId } = req.params;
+    const { device_user_id, device_user_name } = req.body;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const result = await mappingService.updateMapping(deviceId, parseInt(mappingId, 10), { device_user_id, device_user_name }, null);
+    if (!result.success) return res.status(400).json({ error: result.error });
+    res.json(result);
+  } catch (error) {
+    console.error('Update mapping error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function deleteMapping(req, res) {
+  try {
+    const { id } = req.params;
+    const deleted = await mappingService.removeMapping(id, null);
+    if (!deleted) return res.status(404).json({ error: 'Mapping not found.' });
+    res.json({ message: 'Mapping deleted successfully' });
+  } catch (error) {
+    console.error('Delete mapping error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function getUnmappedEmployees(req, res) {
+  try {
+    const { deviceId } = req.params;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const employees = await mappingService.getUnmappedEmployees(deviceId, null);
+    res.json({ employees });
+  } catch (error) {
+    console.error('Unmapped employees error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function syncEmployee(req, res) {
+  try {
+    const { deviceId, employeeId } = req.params;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const employeeRepository = require('../repositories/employeeRepository');
+    const empId = parseInt(employeeId, 10);
+    if (!empId || !(await employeeRepository.findById(empId))) {
+      return res.status(404).json({ error: 'Employee not found.' });
+    }
+    const result = await mappingService.syncEmployeeToDevice(deviceId, empId);
+    res.json(result);
+  } catch (error) {
+    console.error('Sync employee error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function getDeviceUsers(req, res) {
+  try {
+    const { deviceId } = req.params;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const users = await mappingService.getDeviceUsers(deviceId);
+    res.json({ users });
+  } catch (error) {
+    console.error('Get device users error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function importDeviceUsers(req, res) {
+  try {
+    const { deviceId } = req.params;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const result = await mappingService.importDeviceUsersAsEmployees(deviceId, null);
+    if (!result.success) {
+      return res.status(400).json({ error: result.error });
+    }
+    res.json(result);
+  } catch (error) {
+    console.error('Import device users error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function syncAllEmployees(req, res) {
+  try {
+    const { deviceId } = req.params;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const results = await mappingService.syncAllEmployeesToDevice(deviceId, null);
+    res.json({ results });
+  } catch (error) {
+    console.error('Sync all employees error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, syncEmployee, getDeviceUsers, importDeviceUsers, syncAllEmployees };

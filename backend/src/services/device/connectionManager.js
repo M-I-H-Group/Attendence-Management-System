@@ -1,0 +1,295 @@
+const { getDb } = require('../../config/database');
+function db() { return getDb(); }
+const { getOrCreateConnector, removeConnector } = require('./connectors/registry');
+
+const HEARTBEAT_INTERVAL_MS = 30000;
+const RECONNECT_BASE_DELAY_MS = 2000;
+const RECONNECT_MAX_DELAY_MS = 60000;
+const MAX_FAILED_PINGS = 2;
+const STATUS_EVENT = 'device:status';
+
+class ConnectionManager {
+  constructor() {
+    this.io = null;
+    this.connections = new Map();
+    this.connectPromises = new Map();
+    this.reconnectHandlers = new Map();
+    this.shuttingDown = false;
+  }
+
+  setSocketIO(io) {
+    this.io = io;
+  }
+
+  _emit(event, data) {
+    if (!this.io) return;
+    this.io.to('company').emit(event, data);
+  }
+
+  get(deviceId) {
+    return this.connections.get(deviceId);
+  }
+
+  getStatus(deviceId) {
+    const c = this.connections.get(deviceId);
+    if (!c) {
+      return { online: false, status: 'disconnected', reconnectAttempts: 0, lastPingAt: null, lastError: null };
+    }
+    return {
+      online: c.status === 'connected',
+      status: c.status,
+      reconnectAttempts: c.reconnectAttempts,
+      lastPingAt: c.lastPingAt,
+      lastError: c.lastError || null,
+      deviceName: c.config?.name || null,
+    };
+  }
+
+  getAllStatuses() {
+    const result = {};
+    for (const [deviceId] of this.connections) {
+      result[deviceId] = this.getStatus(deviceId);
+    }
+    return result;
+  }
+
+  async connect(deviceId) {
+    if (this.shuttingDown) throw new Error('Server is shutting down');
+    if (this.connectPromises.has(deviceId)) {
+      return this.connectPromises.get(deviceId);
+    }
+    const promise = this._doConnect(deviceId).finally(() => {
+      this.connectPromises.delete(deviceId);
+    });
+    this.connectPromises.set(deviceId, promise);
+    return promise;
+  }
+
+  async _doConnect(deviceId) {
+    const existing = this.connections.get(deviceId);
+    if (existing && existing.status === 'connected' && existing.connector) {
+      return this.getStatus(deviceId);
+    }
+    if (existing) {
+      this._clearTimers(deviceId);
+    }
+
+    const config = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
+    if (!config) throw new Error('Device not found');
+
+    const entry = {
+      connector: null,
+      config,
+      status: 'connecting',
+      heartbeatTimer: null,
+      reconnectTimer: null,
+      reconnectAttempts: existing?.reconnectAttempts || 0,
+      lastPingAt: null,
+      lastError: null,
+      failedPings: 0,
+      streaming: false,
+    };
+    this.connections.set(deviceId, entry);
+
+    this._emit(STATUS_EVENT, { deviceId, deviceName: config.name, status: 'connecting' });
+
+    try {
+      const connector = getOrCreateConnector(config);
+      const timeout = parseInt(config.connection_timeout_seconds || '8', 10) * 1000;
+      await connector.connect(timeout);
+      entry.connector = connector;
+      entry.status = 'connected';
+      entry.reconnectAttempts = 0;
+      entry.lastPingAt = new Date();
+      entry.lastError = null;
+      entry.failedPings = 0;
+      this._attachSocketWatchers(deviceId);
+      this._startHeartbeat(deviceId);
+      console.info(`[ConnectionManager] Connected device=${deviceId} ${config.name} (${config.ip_address}:${config.port})`);
+      this._emit(STATUS_EVENT, { deviceId, deviceName: config.name, status: 'connected' });
+      return this.getStatus(deviceId);
+    } catch (err) {
+      entry.status = 'offline';
+      entry.lastError = err.message;
+      console.warn(`[ConnectionManager] Connect failed device=${deviceId}: ${err.message}`);
+      this._emit(STATUS_EVENT, { deviceId, deviceName: config.name, status: 'offline', error: err.message });
+      this._scheduleReconnect(deviceId);
+      throw new Error(`Connection failed: ${err.message}`);
+    }
+  }
+
+  async ensureConnected(deviceId, config) {
+    const entry = this.connections.get(deviceId);
+    if (entry && entry.connector && entry.status === 'connected') {
+      return entry.connector;
+    }
+    await this.connect(deviceId);
+    const connected = this.connections.get(deviceId);
+    if (!connected || connected.status !== 'connected' || !connected.connector) {
+      throw new Error('Device is offline');
+    }
+    return connected.connector;
+  }
+
+  async disconnect(deviceId) {
+    const entry = this.connections.get(deviceId);
+    const name = entry?.config?.name || null;
+    this._clearTimers(deviceId);
+    this.connections.delete(deviceId);
+    if (entry?.connector) {
+      try { await entry.connector.disconnect(); } catch (_) {}
+    }
+    removeConnector(deviceId);
+    this._emit(STATUS_EVENT, { deviceId, deviceName: name, status: 'disconnected' });
+    console.info(`[ConnectionManager] Disconnected device=${deviceId}`);
+  }
+
+  setStreaming(deviceId, streaming) {
+    const entry = this.connections.get(deviceId);
+    if (entry) entry.streaming = !!streaming;
+  }
+
+  onReconnected(deviceId, handler) {
+    if (!this.reconnectHandlers.has(deviceId)) {
+      this.reconnectHandlers.set(deviceId, []);
+    }
+    this.reconnectHandlers.get(deviceId).push(handler);
+  }
+
+  async shutdown() {
+    this.shuttingDown = true;
+    const ids = Array.from(this.connections.keys());
+    for (const id of ids) {
+      try { await this.disconnect(id); } catch (err) { console.warn(`[ConnectionManager] Shutdown disconnect failed device=${id}:`, err.message); }
+    }
+    this.connections.clear();
+    console.info('[ConnectionManager] All connections closed');
+  }
+
+  _attachSocketWatchers(deviceId) {
+    const entry = this.connections.get(deviceId);
+    const socket = entry?.connector?.getSocket?.();
+    if (!socket || socket.listenerCount('close') > 0) return;
+    const onClose = () => {
+      if (this.shuttingDown) return;
+      const e = this.connections.get(deviceId);
+      if (!e || e.status === 'offline' || e.status === 'reconnecting') return;
+      console.warn(`[ConnectionManager] Socket closed device=${deviceId}, reconnecting...`);
+      this._handleDisconnect(deviceId, 'Socket closed');
+    };
+    const onError = (err) => {
+      const e = this.connections.get(deviceId);
+      if (!e || e.status === 'offline' || e.status === 'reconnecting') return;
+      this._handleDisconnect(deviceId, err?.message || 'Socket error');
+    };
+    socket.on('close', onClose);
+    socket.on('error', onError);
+    if (!entry._watchers) entry._watchers = [];
+    entry._watchers.push(onClose, onError);
+  }
+
+  _startHeartbeat(deviceId) {
+    const entry = this.connections.get(deviceId);
+    if (!entry || entry.heartbeatTimer) return;
+    entry.heartbeatTimer = setInterval(() => this._heartbeat(deviceId), HEARTBEAT_INTERVAL_MS);
+    entry.heartbeatTimer.unref?.();
+  }
+
+  async _heartbeat(deviceId) {
+    const entry = this.connections.get(deviceId);
+    if (!entry || entry.status !== 'connected' || !entry.connector) return;
+
+    if (entry.streaming) {
+      const socket = entry.connector.getSocket?.();
+      if (socket && socket.readyState !== 'open') {
+        await this._handleDisconnect(deviceId, 'Socket not open during real-time streaming');
+      }
+      return;
+    }
+
+    try {
+      await entry.connector.ping();
+      entry.failedPings = 0;
+      entry.lastPingAt = new Date();
+    } catch (err) {
+      entry.failedPings = (entry.failedPings || 0) + 1;
+      console.warn(`[ConnectionManager] Heartbeat ping failed device=${deviceId} (${entry.failedPings}/${MAX_FAILED_PINGS}): ${err.message}`);
+      if (entry.failedPings >= MAX_FAILED_PINGS) {
+        await this._handleDisconnect(deviceId, `Heartbeat failed: ${err.message}`);
+      }
+    }
+  }
+
+  async _handleDisconnect(deviceId, reason) {
+    const entry = this.connections.get(deviceId);
+    if (!entry || this.shuttingDown) return;
+    this._clearTimers(deviceId);
+    const connector = entry.connector;
+    entry.connector = null;
+    entry.status = 'offline';
+    entry.lastError = reason || 'Connection lost';
+    if (connector) {
+      try { await connector.disconnect(); } catch (_) {}
+    }
+    removeConnector(deviceId);
+    this._emit(STATUS_EVENT, { deviceId, deviceName: entry.config?.name || null, status: 'offline', error: entry.lastError });
+    this._scheduleReconnect(deviceId);
+  }
+
+  _scheduleReconnect(deviceId) {
+    const entry = this.connections.get(deviceId);
+    if (!entry || entry.reconnectTimer || this.shuttingDown) return;
+    entry.reconnectAttempts += 1;
+    const delay = Math.min(RECONNECT_BASE_DELAY_MS * Math.pow(2, entry.reconnectAttempts - 1), RECONNECT_MAX_DELAY_MS);
+    entry.status = 'reconnecting';
+    console.warn(`[ConnectionManager] Reconnect scheduled device=${deviceId} attempt=${entry.reconnectAttempts} in ${delay}ms`);
+    this._emit(STATUS_EVENT, { deviceId, deviceName: entry.config?.name || null, status: 'reconnecting', attempt: entry.reconnectAttempts, delay });
+    entry.reconnectTimer = setTimeout(async () => {
+      entry.reconnectTimer = null;
+      const e = this.connections.get(deviceId);
+      if (!e || this.shuttingDown) return;
+      try {
+        const connector = getOrCreateConnector(e.config);
+        const timeout = parseInt(e.config.connection_timeout_seconds || '8', 10) * 1000;
+        await connector.connect(timeout);
+        e.connector = connector;
+        e.status = 'connected';
+        e.reconnectAttempts = 0;
+        e.lastPingAt = new Date();
+        e.lastError = null;
+        e.failedPings = 0;
+        this._attachSocketWatchers(deviceId);
+        this._startHeartbeat(deviceId);
+        console.info(`[ConnectionManager] Reconnected device=${deviceId} ${e.config?.name || ''}`);
+        this._emit(STATUS_EVENT, { deviceId, deviceName: e.config?.name || null, status: 'connected' });
+        this._notifyReconnected(deviceId);
+      } catch (err) {
+        e.status = 'offline';
+        e.lastError = err.message;
+        console.warn(`[ConnectionManager] Reconnect attempt failed device=${deviceId}: ${err.message}`);
+        this._emit(STATUS_EVENT, { deviceId, deviceName: e.config?.name || null, status: 'offline', error: err.message });
+        this._scheduleReconnect(deviceId);
+      }
+    }, delay);
+    entry.reconnectTimer.unref?.();
+  }
+
+  _notifyReconnected(deviceId) {
+    const handlers = this.reconnectHandlers.get(deviceId) || [];
+    for (const handler of handlers) {
+      try { handler(deviceId); } catch (err) { console.error('[ConnectionManager] Reconnect handler error:', err.message); }
+    }
+  }
+
+  _clearTimers(deviceId) {
+    const entry = this.connections.get(deviceId);
+    if (entry) {
+      if (entry.heartbeatTimer) clearInterval(entry.heartbeatTimer);
+      if (entry.reconnectTimer) clearTimeout(entry.reconnectTimer);
+      entry.heartbeatTimer = null;
+      entry.reconnectTimer = null;
+    }
+  }
+}
+
+module.exports = new ConnectionManager();

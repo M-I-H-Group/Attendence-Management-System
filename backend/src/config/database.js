@@ -1,0 +1,139 @@
+const initSqlJs = require('sql.js');
+const path = require('path');
+const fs = require('fs');
+
+const dataDir = path.join(__dirname, '../../data');
+if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+
+const dbPath = path.join(dataDir, 'ams.db');
+
+// Wrapper around sql.js that provides a better-sqlite3 compatible API
+class DatabaseWrapper {
+  constructor(sqlDb) {
+    this._db = sqlDb;
+    this._dirty = false;
+  }
+
+  prepare(sql) {
+    return {
+      all: (...params) => {
+        try {
+          const stmt = this._db.prepare(sql);
+          if (params.length > 0) stmt.bind(params);
+          const rows = [];
+          while (stmt.step()) {
+            rows.push(stmt.getAsObject());
+          }
+          stmt.free();
+          this._dirty = true;
+          return rows;
+        } catch (err) {
+          throw err;
+        }
+      },
+      get: (...params) => {
+        try {
+          const stmt = this._db.prepare(sql);
+          if (params.length > 0) stmt.bind(params);
+          let row = null;
+          if (stmt.step()) row = stmt.getAsObject();
+          stmt.free();
+          this._dirty = true;
+          return row || undefined;
+        } catch (err) {
+          throw err;
+        }
+      },
+      run: (...params) => {
+        try {
+          this._db.run(sql, params);
+          const changes = this._db.getRowsModified();
+          // Get last insert rowid
+          let lastInsertRowid = 0;
+          try {
+            const result = this._db.exec('SELECT last_insert_rowid() as id');
+            if (result.length > 0 && result[0].values.length > 0) {
+              lastInsertRowid = result[0].values[0][0];
+            }
+          } catch (_) {}
+          this._dirty = true;
+          return { changes, lastInsertRowid };
+        } catch (err) {
+          throw err;
+        }
+      },
+    };
+  }
+
+  exec(sql) {
+    this._db.run(sql);
+    this._dirty = true;
+  }
+
+  pragma(str) {
+    try {
+      this._db.run(`PRAGMA ${str}`);
+    } catch (_) {}
+  }
+
+  save() {
+    if (!this._dirty) return;
+    const data = this._db.export();
+    const buffer = Buffer.from(data);
+    fs.writeFileSync(dbPath, buffer);
+    this._dirty = false;
+  }
+
+  getRowsModified() {
+    return this._db.getRowsModified();
+  }
+}
+
+let wrapper = null;
+
+async function initDatabase() {
+  const SQL = await initSqlJs();
+  let sqlDb;
+  if (fs.existsSync(dbPath)) {
+    const fileBuffer = fs.readFileSync(dbPath);
+    sqlDb = new SQL.Database(fileBuffer);
+  } else {
+    sqlDb = new SQL.Database();
+  }
+  wrapper = new DatabaseWrapper(sqlDb);
+  wrapper.pragma('journal_mode = WAL');
+  wrapper.pragma('foreign_keys = ON');
+  wrapper.save();
+  console.log(`SQLite connected to ${dbPath}`);
+  return wrapper;
+}
+
+function getDb() {
+  return wrapper;
+}
+
+function saveDatabase() {
+  if (wrapper) wrapper.save();
+}
+
+function testConnection() {
+  if (!wrapper) return false;
+  try {
+    wrapper.prepare('SELECT 1').get();
+    return true;
+  } catch (err) {
+    console.error('SQLite connection failed:', err.message);
+    return false;
+  }
+}
+
+// Auto-save every 3 seconds if there are changes
+setInterval(() => {
+  if (wrapper) wrapper.save();
+}, 3000);
+
+process.on('exit', () => { if (wrapper) wrapper.save(); });
+process.on('SIGINT', () => { if (wrapper) wrapper.save(); process.exit(0); });
+process.on('SIGTERM', () => { if (wrapper) wrapper.save(); process.exit(0); });
+
+module.exports = { initDatabase, getDb, saveDatabase, testConnection };

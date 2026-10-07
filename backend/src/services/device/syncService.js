@@ -1,0 +1,202 @@
+const { getDb } = require('../../config/database');
+function db() { return getDb(); }
+const connectionManager = require('./connectionManager');
+const { getCachedSettings, getTimezoneOffset } = require('../settings');
+const { resyncPunchedEmployees } = require('../sandwichSync');
+
+const deviceLocks = new Map();
+let io = null;
+
+function createMutex() {
+  let locked = false;
+  const queue = [];
+  return {
+    acquire() { return new Promise(resolve => { if (!locked) { locked = true; resolve(); return; } queue.push(resolve); }); },
+    release() { if (queue.length > 0) { queue.shift()(); return; } locked = false; },
+  };
+}
+
+function getDeviceLock(deviceId) {
+  if (!deviceLocks.has(deviceId)) deviceLocks.set(deviceId, createMutex());
+  return deviceLocks.get(deviceId);
+}
+
+async function withDeviceLock(deviceId, fn) {
+  const lock = getDeviceLock(deviceId);
+  await lock.acquire();
+  try { return await fn(); } finally { lock.release(); }
+}
+
+function setSocketIO(socketIO) { io = socketIO; }
+
+function emitEvent(event, data) {
+  if (!io) return;
+  io.to('company').emit(event, data);
+}
+
+async function syncSingleRecord(record, deviceConfig, offsetMinutes) {
+  const pad = n => String(n).padStart(2, '0');
+  const toSqliteDate = (dt) => {
+    try {
+      const d = new Date(dt);
+      if (!isNaN(d.getTime())) {
+        const localMs = d.getTime() + offsetMinutes * 60 * 1000;
+        const nd = new Date(localMs);
+        return nd.getUTCFullYear() + '-' + pad(nd.getUTCMonth() + 1) + '-' + pad(nd.getUTCDate()) + ' ' + pad(nd.getUTCHours()) + ':' + pad(nd.getUTCMinutes()) + ':' + pad(nd.getUTCSeconds());
+      }
+    } catch (_) {}
+    return dt;
+  };
+
+  const sqliteDate = toSqliteDate(record.checkTime);
+
+  const emp = db().prepare('SELECT id, first_name, last_name, employee_id, device_enroll_id FROM employees WHERE device_enroll_id = ? OR employee_id = ? LIMIT 1').get(record.enrollId, record.enrollId);
+  if (!emp) return null;
+
+  const incomingType = record.checkType;
+  const incomingOvertime = record.isOvertime ? 1 : 0;
+
+  const dup = db().prepare('SELECT id FROM attendance_records WHERE employee_id = ? AND check_time = ? AND check_type = ? AND is_overtime = ? LIMIT 1').get(emp.id, sqliteDate, incomingType, incomingOvertime);
+  if (dup) return null;
+
+  const cooldownMin = 1;
+  const windowStart = new Date(new Date(sqliteDate).getTime() - cooldownMin * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+  const nearDup = db().prepare('SELECT id FROM attendance_records WHERE employee_id = ? AND check_time >= ? AND check_time <= ? AND check_type = ? LIMIT 1').get(emp.id, windowStart, sqliteDate, incomingType);
+  if (nearDup) return null;
+
+  const empName = `${emp.first_name} ${emp.last_name}`;
+  const otLabel = incomingOvertime ? ' (overtime)' : '';
+
+  try {
+    const checkType = incomingType === 'check_in' ? 'check_in' : 'check_out';
+    db().prepare('INSERT INTO attendance_records (employee_id, check_time, check_type, is_overtime, device_ip, device_sn, source) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      emp.id, sqliteDate, checkType, incomingOvertime,
+      deviceConfig.ip_address || null, deviceConfig.id ? String(deviceConfig.id) : null, 'device'
+    );
+    return { employee_name: empName, employee_code: emp.employee_id, employee_id: emp.id, check_time: sqliteDate, check_type: checkType, is_overtime: incomingOvertime, device_name: deviceConfig.name, device_ip: deviceConfig.ip_address, id: emp.id, message: `Recorded ${checkType}${otLabel} for ${empName}` };
+  } catch (err) {
+    console.error(`[SyncService] Failed to insert attendance for ${empName}:`, err.message);
+    return null;
+  }
+}
+
+async function pullLogsFromDevice(deviceId) {
+  const deviceConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
+  if (!deviceConfig) return { success: false, error: 'Device not found' };
+
+  const settings = getCachedSettings();
+  const offsetMinutes = getTimezoneOffset(settings.timezone || 'Asia/Kathmandu');
+  const connector = await connectionManager.connect(deviceId);
+
+  const logs = await connector.pullAttendanceLogsFresh();
+  let imported = 0;
+  const importedRecords = [];
+
+  for (const log of logs) {
+    const result = await syncSingleRecord(log, deviceConfig, offsetMinutes);
+    if (result) { imported++; importedRecords.push(result); emitEvent('attendance:new', { record: result, deviceInfo: { id: deviceId, name: deviceConfig.name, ip: deviceConfig.ip_address } }); }
+  }
+
+  if (importedRecords.length > 0) {
+    try { await resyncPunchedEmployees(importedRecords); } catch (err) { console.error(`[SyncService] Sandwich resync failed:`, err.message); }
+  }
+
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?').run(now, deviceId);
+
+  return { success: true, totalRecords: logs.length, importedRecords: imported, records: importedRecords };
+}
+
+async function syncLogsToDatabase(deviceId) {
+  return pullLogsFromDevice(deviceId);
+}
+
+async function importAttendanceFromDevice(deviceId, { startDate, endDate } = {}) {
+  return pullLogsFromDevice(deviceId);
+}
+
+const autoSyncIntervals = new Map();
+const syncStateMap = new Map();
+
+async function startAutoSync(deviceId) {
+  if (autoSyncIntervals.has(deviceId)) return;
+  const settings = getCachedSettings();
+  const intervalMs = (parseInt(settings.sync_interval_seconds || '10', 10) || 10) * 1000;
+
+  const syncState = { lastSyncAt: null, lastSyncCount: 0, status: 'idle', lastPollTime: null };
+  syncStateMap.set(deviceId, syncState);
+
+  const doSync = async () => {
+    if (syncState.status === 'syncing' || connectionManager.shuttingDown) return;
+    syncState.status = 'syncing';
+    try {
+      let connector = connectionManager.get(deviceId);
+      if (!connector) {
+        const device = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
+        if (!device) { stopAutoSync(deviceId); return; }
+        try { connector = await connectionManager.connect(deviceId); } catch { return; }
+      }
+      const deviceConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
+      if (!deviceConfig) { stopAutoSync(deviceId); return; }
+
+      emitEvent('device:status', { deviceId, deviceName: deviceConfig.name, status: 'syncing', lastSyncAt: syncState.lastSyncAt });
+
+      const logs = await connector.pullAttendanceLogsFresh();
+      let imported = 0;
+      const importedRecords = [];
+      const settings2 = getCachedSettings();
+      const offsetMinutes = getTimezoneOffset(settings2.timezone || 'Asia/Kathmandu');
+
+      for (const log of logs) {
+        const result = await syncSingleRecord(log, deviceConfig, offsetMinutes);
+        if (result) { imported++; importedRecords.push(result); emitEvent('attendance:new', { record: result, deviceInfo: { id: deviceId, name: deviceConfig.name, ip: deviceConfig.ip_address } }); }
+      }
+
+      if (importedRecords.length > 0) {
+        try { await resyncPunchedEmployees(importedRecords); } catch (err) { console.error(`[SyncService] Sandwich resync failed device=${deviceId}:`, err.message); }
+      }
+
+      const now = new Date();
+      syncState.lastSyncAt = now;
+      syncState.lastSyncCount = imported;
+      syncState.lastPollTime = now;
+      db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?').run(now.toISOString().slice(0, 19).replace('T', ' '), deviceId).catch?.(() => {});
+
+      if (imported > 0) emitEvent('device:synced', { deviceId, deviceName: deviceConfig.name, importedRecords: imported, lastSyncAt: now });
+
+      syncState.status = 'idle';
+    } catch (err) {
+      syncState.status = 'error';
+      console.error(`[SyncService] Auto-sync device=${deviceId} failed:`, err.message);
+    }
+  };
+
+  autoSyncIntervals.set(deviceId, setInterval(doSync, intervalMs));
+  doSync();
+}
+
+function stopAutoSync(deviceId) {
+  const interval = autoSyncIntervals.get(deviceId);
+  if (interval) { clearInterval(interval); autoSyncIntervals.delete(deviceId); }
+  syncStateMap.delete(deviceId);
+}
+
+function getAutoSyncStatus(deviceId) {
+  const syncState = syncStateMap.get(deviceId);
+  if (!syncState) return { active: false, deviceId, status: 'inactive', lastSyncAt: null, lastSyncCount: 0, lastPollTime: null };
+  const settings = getCachedSettings();
+  const intervalMs = (parseInt(settings.sync_interval_seconds || '10', 10) || 10) * 1000;
+  return { active: true, deviceId, intervalMs, status: syncState.status, lastSyncAt: syncState.lastSyncAt, lastSyncCount: syncState.lastSyncCount, lastPollTime: syncState.lastPollTime };
+}
+
+async function restartAutoSync(deviceId) { stopAutoSync(deviceId); await startAutoSync(deviceId); }
+
+async function shutdown() {
+  for (const [deviceId] of autoSyncIntervals) stopAutoSync(deviceId);
+}
+
+module.exports = {
+  setSocketIO, emitEvent, pullLogsFromDevice, syncLogsToDatabase,
+  importAttendanceFromDevice, startAutoSync, stopAutoSync,
+  getAutoSyncStatus, restartAutoSync, shutdown,
+};
