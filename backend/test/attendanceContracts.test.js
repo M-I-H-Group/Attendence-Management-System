@@ -4,6 +4,7 @@ const {
   isStrictDate,
   normalizeBulkMarkPayload,
   normalizeBulkDeletePayload,
+  normalizeOverrideReason,
 } = require('../src/services/attendanceContracts');
 
 test('strict attendance dates reject impossible calendar dates', () => {
@@ -67,4 +68,12 @@ test('bulk delete retains legacy employee/date-range behavior', () => {
   assert.equal(result.valid, true);
   assert.equal(result.value.mode, 'range');
   assert.deepEqual(result.value.employee_ids, [4, 5]);
+});
+
+test('attendance override reason is required and bounded', () => {
+  assert.equal(normalizeOverrideReason('   ').valid, false);
+  assert.equal(normalizeOverrideReason('x'.repeat(501)).valid, false);
+  const result = normalizeOverrideReason('  Correcting an HR entry  ');
+  assert.equal(result.valid, true);
+  assert.equal(result.value, 'Correcting an HR entry');
 });
