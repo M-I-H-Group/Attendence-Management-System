@@ -1,3 +1,4 @@
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { NavLink } from 'react-router-dom';
 
 const navSections = [
@@ -39,12 +40,25 @@ const navSections = [
 ];
 
 export default function Sidebar({ isOpen, onClose }) {
+  const reduceMotion = useReducedMotion();
   return (
     <>
-      {isOpen && (
-        <div className="fixed inset-0 bg-black/50 z-30 lg:hidden" onClick={onClose} />
-      )}
-      <aside className={`fixed top-0 left-0 z-40 h-screen w-64 bg-white border-r border-gray-200 transform transition-transform duration-200 ease-in-out ${isOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 lg:static lg:z-auto`}>
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div
+            className="fixed inset-0 bg-slate-950/45 backdrop-blur-[2px] z-30 lg:hidden"
+            onClick={onClose}
+            initial={reduceMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+          />
+        )}
+      </AnimatePresence>
+      <motion.aside
+        className={`fixed top-0 left-0 z-40 h-screen w-64 bg-white/95 backdrop-blur-xl border-r border-slate-200/80 transform transition-transform duration-200 ease-in-out ${isOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 lg:static lg:z-auto`}
+        initial={false}
+        animate={reduceMotion ? undefined : { opacity: 1 }}
+      >
         <div className="flex items-center justify-between h-16 px-4 border-b border-gray-200">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white font-bold text-sm">M</div>
@@ -78,7 +92,7 @@ export default function Sidebar({ isOpen, onClose }) {
             </div>
           ))}
         </nav>
-      </aside>
+      </motion.aside>
     </>
   );
 }
