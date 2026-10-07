@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import api from '../services/api';
 import { useDateSystem } from '../context/DateSystemContext';
 import { adToBs, bsToAd } from '../utils/bikramSambat';
@@ -252,15 +252,6 @@ export default function Devices() {
     if (sortField !== field) return '\u2195';
     return sortDir === 'asc' ? '\u2191' : '\u2193';
   }
-
-  const dateRange = useMemo(() => {
-    if (!deviceLogs.length) return '';
-    const times = deviceLogs.map(l => new Date(l.checkTime).getTime()).filter(t => !isNaN(t));
-    if (!times.length) return '';
-    const min = new Date(Math.min(...times));
-    const max = new Date(Math.max(...times));
-    return `${isBs ? fmtDateShortDisp(min) : min.toLocaleDateString()} \u2013 ${isBs ? fmtDateShortDisp(max) : max.toLocaleDateString()}`;
-  }, [deviceLogs, isBs, fmtDateShortDisp]);
 
   const filteredLogs = deviceLogs
     .filter((l) => {
