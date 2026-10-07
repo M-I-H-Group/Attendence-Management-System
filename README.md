@@ -145,7 +145,7 @@ AUTH_ADMIN_USERNAME=admin
 AUTH_ADMIN_PASSWORD=<unique-password-with-at-least-12-characters>
 ```
 
-The bootstrap values create the first user only. They do not overwrite an existing user's password on later startups.
+The bootstrap values create the first user only. They do not overwrite an existing user's password on later startups.\n\nAfter the first successful authenticated startup, remove `AUTH_ADMIN_PASSWORD` from the persistent environment/configuration; the password hash is already stored in the AMS database.
 
 ### Reset the authentication password
 
