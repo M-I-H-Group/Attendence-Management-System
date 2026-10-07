@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const ZKTecoAdapter = require('../src/services/device/connectors/zktecoAdapter');
+const { managedConnectionTestResult } = require('../src/services/device/deviceDiagnostics');
 
 test('ZKTeco device information commands run sequentially on the shared socket', async () => {
   const adapter = new ZKTecoAdapter({
@@ -41,4 +42,34 @@ test('ZKTeco device information commands run sequentially on the shared socket',
   assert.equal(info.version, 'getDeviceVersion');
   assert.equal(info.device_name, 'getDeviceName');
   assert.equal(info.mac_address, 'getMacAddress');
+});
+
+
+test('saved device test reuses an already healthy managed connection', () => {
+  const lastPingAt = new Date('2026-10-07T10:00:00Z');
+  const result = managedConnectionTestResult({
+    online: true,
+    status: 'connected',
+    lastPingAt,
+  });
+
+  assert.deepEqual(result, {
+    reachable: true,
+    handshake: true,
+    reused_connection: true,
+    connection_status: 'connected',
+    last_ping_at: lastPingAt,
+    latency_ms: null,
+  });
+});
+
+test('saved device test falls back to a fresh handshake when not connected', () => {
+  assert.equal(
+    managedConnectionTestResult({
+      online: false,
+      status: 'disconnected',
+      lastPingAt: null,
+    }),
+    null
+  );
 });
