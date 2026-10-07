@@ -1,6 +1,7 @@
 const { getDb } = require('../config/database');
 function db() { return getDb(); }
 const attendanceRepository = require('../repositories/attendanceRepository');
+const attendanceAuditRepository = require('../repositories/attendanceAuditRepository');
 const employeeRepository = require('../repositories/employeeRepository');
 const deviceRepository = require('../repositories/deviceRepository');
 const { getCachedSettings, getEmployeeShift, getPunchSessionPolicy, getDuplicatePunchGapMs, isWeekend, todayInTimezone } = require('../services/settings');
@@ -10,7 +11,7 @@ const { emitEvent } = require('../services/device/syncService');
 const { syncEmployee } = require('../services/sandwichSync');
 const { parseId, isValidDate } = require('../utils/validate');
 const { pairPunchSessions, normalizePunchSequence } = require('../services/punchSession');
-const { normalizeBulkMarkPayload, normalizeBulkDeletePayload } = require('../services/attendanceContracts');
+const { normalizeBulkMarkPayload, normalizeBulkDeletePayload, normalizeOverrideReason } = require('../services/attendanceContracts');
 
 async function resyncEmployee(employeeId, anchorStart, anchorEnd) {
   try { await syncEmployee(employeeId, { anchorStart, anchorEnd }); } catch (err) { console.error('Sandwich resync failed:', err.message); }
@@ -318,21 +319,50 @@ async function updateAttendance(req, res) {
   try {
     const { id } = req.params;
     const { check_time, check_type, notes, is_overtime } = req.body;
+    const reason = normalizeOverrideReason(req.body.override_reason);
+    if (!reason.valid) return res.status(400).json({ error: reason.error });
+
     const existing = attendanceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Record not found.' });
 
-    const oldCheckTime = check_time || existing.check_time;
-    const newCheckType = check_type || existing.check_type;
+    const nextCheckTime = check_time || existing.check_time;
+    const nextCheckType = check_type || existing.check_type;
 
-    if (attendanceRepository.findExactDuplicate(existing.employee_id, oldCheckTime, newCheckType, id)) {
+    if (attendanceRepository.findExactDuplicate(existing.employee_id, nextCheckTime, nextCheckType, id)) {
       return res.status(409).json({ error: 'Duplicate record.' });
     }
 
-    attendanceRepository.update(id, { check_time: oldCheckTime, check_type: newCheckType, notes: notes !== undefined ? notes : existing.notes, is_overtime: is_overtime !== undefined ? (is_overtime ? 1 : 0) : existing.is_overtime });
+    let updated;
+    db().exec('BEGIN');
+    try {
+      attendanceRepository.update(id, {
+        check_time: nextCheckTime,
+        check_type: nextCheckType,
+        notes: notes !== undefined ? notes : existing.notes,
+        is_overtime: is_overtime !== undefined ? (is_overtime ? 1 : 0) : existing.is_overtime,
+      });
+      updated = attendanceRepository.findById(id);
+      attendanceAuditRepository.recordMutation({
+        attendance_record_id: Number(id),
+        employee_id: existing.employee_id,
+        action: 'update',
+        reason: reason.value,
+        before: existing,
+        after: updated,
+        metadata: { source: 'attendance-api' },
+      });
+      db().exec('COMMIT');
+    } catch (error) {
+      try { db().exec('ROLLBACK'); } catch (_) {}
+      throw error;
+    }
 
-    const d = String(oldCheckTime).split(' ')[0].split('T')[0];
-    resyncEmployee(existing.employee_id, d, d);
-    const updated = attendanceRepository.findById(id);
+    const oldDay = String(existing.check_time).split(' ')[0].split('T')[0];
+    const newDay = String(nextCheckTime).split(' ')[0].split('T')[0];
+    await Promise.all([
+      resyncEmployee(existing.employee_id, oldDay, oldDay),
+      newDay === oldDay ? Promise.resolve() : resyncEmployee(existing.employee_id, newDay, newDay),
+    ]);
     res.json({ message: 'Attendance updated', record: updated });
   } catch (error) {
     console.error('Update attendance error:', error);
@@ -343,11 +373,32 @@ async function updateAttendance(req, res) {
 async function deleteAttendance(req, res) {
   try {
     const { id } = req.params;
+    const reason = normalizeOverrideReason(req.body?.override_reason);
+    if (!reason.valid) return res.status(400).json({ error: reason.error });
+
     const existing = attendanceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Record not found.' });
-    attendanceRepository.remove(id);
-    const d = String(existing.check_time).split(' ')[0].split('T')[0];
-    resyncEmployee(existing.employee_id, d, d);
+
+    db().exec('BEGIN');
+    try {
+      attendanceAuditRepository.recordMutation({
+        attendance_record_id: Number(id),
+        employee_id: existing.employee_id,
+        action: 'delete',
+        reason: reason.value,
+        before: existing,
+        after: null,
+        metadata: { source: 'attendance-api', bulk: false },
+      });
+      attendanceRepository.remove(id);
+      db().exec('COMMIT');
+    } catch (error) {
+      try { db().exec('ROLLBACK'); } catch (_) {}
+      throw error;
+    }
+
+    const day = String(existing.check_time).split(' ')[0].split('T')[0];
+    await resyncEmployee(existing.employee_id, day, day);
     res.json({ message: 'Record deleted' });
   } catch (error) {
     console.error('Delete attendance error:', error);
@@ -386,30 +437,46 @@ async function bulkDeleteAttendance(req, res) {
   try {
     const parsed = normalizeBulkDeletePayload(req.body);
     if (!parsed.valid) return res.status(400).json({ error: parsed.error });
+    const reason = normalizeOverrideReason(parsed.value.override_reason);
+    if (!reason.valid) return res.status(400).json({ error: reason.error });
 
     const affected = new Set();
-    let deleted = 0;
+    const recordsToDelete = [];
 
     if (parsed.value.mode === 'ids') {
       for (const id of parsed.value.ids) {
         const record = attendanceRepository.findById(id);
-        if (!record) continue;
-        attendanceRepository.remove(id);
-        deleted++;
-        const day = String(record.check_time).split(' ')[0].split('T')[0];
-        affected.add(`${record.employee_id}|${day}`);
+        if (record) recordsToDelete.push(record);
       }
     } else {
       const { employee_ids, from, to } = parsed.value;
       for (const employeeId of employee_ids) {
-        const records = attendanceRepository.list({ employee_id: employeeId, from, to });
-        for (const record of records) {
-          attendanceRepository.remove(record.id);
-          deleted++;
-          const day = String(record.check_time).split(' ')[0].split('T')[0];
-          affected.add(`${record.employee_id}|${day}`);
-        }
+        recordsToDelete.push(...attendanceRepository.list({ employee_id: employeeId, from, to }));
       }
+    }
+
+    const uniqueRecords = Array.from(new Map(recordsToDelete.map((record) => [Number(record.id), record])).values());
+
+    db().exec('BEGIN');
+    try {
+      for (const record of uniqueRecords) {
+        attendanceAuditRepository.recordMutation({
+          attendance_record_id: Number(record.id),
+          employee_id: record.employee_id,
+          action: 'delete',
+          reason: reason.value,
+          before: record,
+          after: null,
+          metadata: { source: 'attendance-api', bulk: true },
+        });
+        attendanceRepository.remove(record.id);
+        const day = String(record.check_time).split(' ')[0].split('T')[0];
+        affected.add(`${record.employee_id}|${day}`);
+      }
+      db().exec('COMMIT');
+    } catch (error) {
+      try { db().exec('ROLLBACK'); } catch (_) {}
+      throw error;
     }
 
     await Promise.all(Array.from(affected, async (key) => {
@@ -418,8 +485,8 @@ async function bulkDeleteAttendance(req, res) {
     }));
 
     res.json({
-      message: `${deleted} records deleted`,
-      records_deleted: deleted,
+      message: `${uniqueRecords.length} records deleted`,
+      records_deleted: uniqueRecords.length,
       affected_days: affected.size,
     });
   } catch (error) {
