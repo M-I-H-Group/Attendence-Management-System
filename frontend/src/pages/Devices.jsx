@@ -18,6 +18,7 @@ import DeviceOverviewPanel from '../features/devices/DeviceOverviewPanel';
 import Alert from '../components/ui/Alert';
 import Card from '../components/ui/Card';
 import Toolbar from '../components/ui/Toolbar';
+import { useToast } from '../context/ToastContext';
 
 const SYNC_BADGE = {
   realtime: { variant: 'green', dot: true, label: 'Real-time' },
@@ -55,6 +56,7 @@ export default function Devices() {
   const [deleteDialog, setDeleteDialog] = useState({ open: false, id: null, name: '' });
   const feedRef = useRef(null);
   const { isBs, fmtDateTime, fmtDateShortDisp } = useDateSystem();
+  const toast = useToast();
 
   async function loadDevices() {
     try {
@@ -129,8 +131,13 @@ export default function Devices() {
     e.preventDefault(); setError(''); setSaving(true);
     try {
       const payload = { ...form, port: parseInt(form.port, 10) };
-      if (editingId) await api.put(`/devices/${editingId}`, payload);
-      else await api.post('/devices', payload);
+      if (editingId) {
+        await api.put(`/devices/${editingId}`, payload);
+        toast.success('Device updated.');
+      } else {
+        await api.post('/devices', payload);
+        toast.success('Device added.');
+      }
       setShowForm(false); loadDevices();
     } catch (err) { setError(err.response?.data?.error || 'Operation failed'); }
     finally { setSaving(false); }
@@ -192,6 +199,7 @@ export default function Devices() {
     try {
       await api.delete(`/devices/${deleteDialog.id}`);
       setDeleteDialog({ open: false, id: null, name: '' });
+      toast.success('Device removed from AMS.');
       loadDevices();
     } catch (err) { setError(err.response?.data?.error || 'Delete failed'); }
   }
@@ -202,6 +210,7 @@ export default function Devices() {
       const res = await api.post(`/devices/${device.id}/connect`);
       const updated = { ...device, is_online: true, ...res.data };
       selectDevice(updated, 'overview');
+      toast.success(`${device.name} connected.`);
       loadDevices();
     } catch (err) {
       setError(err.response?.data?.error || 'Connection failed');
@@ -212,6 +221,7 @@ export default function Devices() {
     try {
       await api.post(`/devices/${device.id}/disconnect`);
       if (activeDevice?.id === device.id) { setActiveDevice(null); setDeviceLogs([]); setSyncResult(null); setLogSummary(null); setEmpSummary([]); }
+      toast.info(`${device.name} disconnected.`);
       loadDevices();
     } catch (err) { setError(err.response?.data?.error || 'Disconnect failed'); }
   }
@@ -224,6 +234,8 @@ export default function Devices() {
       setLogSummary(res.data.summary || null);
       setEmpSummary(res.data.employeeSummary || []);
       if (res.data.sync) setSyncResult(res.data.sync);
+      const imported = res.data.sync?.imported || 0;
+      toast.success(`Pulled ${(res.data.records || []).length} device log${(res.data.records || []).length === 1 ? '' : 's'}${imported ? ` · ${imported} new attendance record${imported === 1 ? '' : 's'} saved` : ''}.`);
     } catch (err) { setError(err.response?.data?.error || 'Failed to pull logs'); }
     finally { setPulling(false); }
   }
