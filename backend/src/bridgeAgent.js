@@ -1,7 +1,7 @@
 require('dotenv').config({ path: process.env.BRIDGE_ENV_FILE || '.env' });
 
 const WebSocket = require('ws');
-const ZKTecoDevice = require('./device/zkteco');
+const ZKTecoDevice = require('./services/device/zkteco');
 
 const BRIDGE_URL = process.env.AMS_BRIDGE_URL || 'ws://localhost:5001/device-bridge';
 const BRIDGE_TOKEN = process.env.BRIDGE_TOKEN || '';
@@ -55,6 +55,16 @@ async function safeCall(zk, methodName) {
   } catch (_) {
     return null;
   }
+}
+
+
+function sendAttendanceEvent(config, event) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({
+    type: 'attendance',
+    deviceId: config?.id ?? deviceKey(config),
+    event,
+  }));
 }
 
 async function executeCommand(message) {
@@ -131,6 +141,17 @@ async function executeCommand(message) {
       case 'deleteDeviceUser': {
         const device = await ensureConnected(config);
         return device.zk.deleteUser(Number(payload.uid));
+      }
+      case 'startRealTimeLogs': {
+        const device = await ensureConnected(config);
+        device.stopRealTimeLogs();
+        await device.startRealTimeLogs((event) => sendAttendanceEvent(config, event));
+        return { streaming: true };
+      }
+      case 'stopRealTimeLogs': {
+        const device = devices.get(deviceKey(config));
+        if (device) device.stopRealTimeLogs();
+        return { streaming: false };
       }
       case 'getDeviceInfo': {
         const device = await ensureConnected(config);
