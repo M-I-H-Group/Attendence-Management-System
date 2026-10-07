@@ -1424,3 +1424,51 @@ Base branch: `ux/foundation-shell-v2`
 - Dashboard realtime attendance/device listeners remain registered and cleaned up
 - Employee device push, active toggle, BS hire date, and shift override fields remain present
 - local frontend `npm run lint` and `npm run build` are required before starting Records/Devices redesign
+
+
+---
+
+## UX execution — phases 16–17
+
+Implementation branch: `ux/records-devices-v2`
+Base branch: `ux/core-pages-v2`
+
+### Phase 16 — Records redesign
+- preserved all attendance APIs and business flows: list, day summary, create, edit, single delete, bulk mark, bulk delete, day-status correction, and attendance export
+- preserved the dedicated `attendance-records-table` markup and existing global/table CSS
+- reorganized the page hierarchy into:
+  - Records header and primary manual actions
+  - compact punch/employee/check-in/check-out KPIs
+  - dedicated View + Period surface
+  - department/employee filter toolbar
+  - contextual sticky selection bar only while raw records are selected
+  - explicit Export surface
+  - existing Day Summary / Employee Summary / Punch Records content
+- audit-sensitive bulk delete now clearly states that a reason is required
+- shared confirmation dialog disables confirmation while a required reason input is blank; backend validation remains authoritative
+- create, bulk mark, and day-correction errors are also rendered inside their open modal rather than only behind the overlay
+- Records defaults and existing AD/BS date controls remain intact
+
+### Phase 17 — Devices redesign
+- preserved device create/edit/delete, unsaved and saved connection tests, connect/disconnect, pull/sync logs, realtime status events, and realtime attendance events
+- rebuilt Devices as a master-detail control center:
+  - configured device list
+  - selected-device command bar
+  - Overview
+  - Users & Mappings
+  - Activity
+- changing selected devices clears only temporary pulled-log/filter state so logs from one terminal cannot appear under another terminal
+- Activity live feed is scoped to the selected biometric device
+- pulled logs remain explicit; nothing is read from the physical device until requested
+- Device Overview now uses a calm information grid instead of decorative spotlight cards
+- Users & Mappings keeps full reconciliation fields and actions while using a cleaner header, summary, filter toolbar, and responsive selected-user actions
+- device-user create/edit/delete/link/unlink/import/push APIs and Socket.IO reconciliation refresh remain unchanged
+- no device passwords are introduced into frontend state or rendering
+
+### Phase 16–17 verification notes
+- no backend files changed
+- no `frontend/src/index.css` changes
+- Records and Devices API calls were compared with the verified Phase 13–15 branch and remain unchanged
+- Records still contains exactly the established dedicated raw-record table class
+- device realtime listeners remain registered and cleaned up
+- local `npm run lint` and `npm run build` plus real-device smoke checks are required before starting Settings/feedback phases
