@@ -20,7 +20,7 @@ function statusMeta(status) {
   return STATUS_META[status] || { label: status || 'Unknown', variant: 'gray' };
 }
 
-export default function DeviceUsersPanel({ device, onError }) {
+export default function DeviceUsersPanel({ device, onError, embedded = false }) {
   const [result, setResult] = useState({ users: [], summary: null });
   const realtimeRefreshTimer = useRef(null);
   const [loading, setLoading] = useState(false);
@@ -317,10 +317,10 @@ export default function DeviceUsersPanel({ device, onError }) {
   if (!device) return null;
 
   return (
-    <section className="card overflow-hidden">
+    <section className={embedded ? 'overflow-hidden' : 'card overflow-hidden'}>
       <div className="card-header">
         <div>
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h3 className="card-title">Device Users</h3>
             {device.is_online ? <Badge variant="green" dot>Live device data</Badge> : <Badge variant="gray">Offline</Badge>}
           </div>
