@@ -1,15 +1,17 @@
+import { lazy } from 'react';
 import { Routes, Route } from 'react-router-dom';
 import DashboardLayout from './components/layout/DashboardLayout';
-import Dashboard from './pages/Dashboard';
-import Departments from './pages/Departments';
-import Employees from './pages/Employees';
-import Attendance from './pages/Attendance';
-import Holidays from './pages/Holidays';
-import Leaves from './pages/Leaves';
-import Devices from './pages/Devices';
-import MonthlySummary from './pages/MonthlySummary';
-import Punctuality from './pages/Punctuality';
-import Settings from './pages/Settings';
+
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Departments = lazy(() => import('./pages/Departments'));
+const Employees = lazy(() => import('./pages/Employees'));
+const Attendance = lazy(() => import('./pages/Attendance'));
+const Holidays = lazy(() => import('./pages/Holidays'));
+const Leaves = lazy(() => import('./pages/Leaves'));
+const Devices = lazy(() => import('./pages/Devices'));
+const MonthlySummary = lazy(() => import('./pages/MonthlySummary'));
+const Punctuality = lazy(() => import('./pages/Punctuality'));
+const Settings = lazy(() => import('./pages/Settings'));
 
 export default function App() {
   return (
