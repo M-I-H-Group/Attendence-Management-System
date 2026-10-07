@@ -12,10 +12,11 @@ function withDeviceMutation(deviceId, operation) {
   const key = String(deviceId);
   const previous = mutationQueues.get(key) || Promise.resolve();
   const next = previous.catch(() => {}).then(operation);
-  mutationQueues.set(key, next.finally(() => {
-    if (mutationQueues.get(key) === next) mutationQueues.delete(key);
-  }));
-  return next;
+  const tracked = next.finally(() => {
+    if (mutationQueues.get(key) === tracked) mutationQueues.delete(key);
+  });
+  mutationQueues.set(key, tracked);
+  return tracked;
 }
 
 async function getConnectorAndRawUsers(deviceId) {
