@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useDateSystem } from '../../context/DateSystemContext';
+import { useAuth } from '../../context/AuthContext';
 import { getSocket } from '../../services/socket';
 import StatusPulse from '../ui/StatusPulse';
 
@@ -19,6 +20,7 @@ const TITLES = {
 
 export default function Topbar({ onToggleSidebar }) {
   const { fmtDate } = useDateSystem();
+  const { user, logout } = useAuth();
   const location = useLocation();
   const [devices, setDevices] = useState({});
 
@@ -82,6 +84,19 @@ export default function Topbar({ onToggleSidebar }) {
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
           </svg>
           <span className="hidden sm:inline">{fmtDate(new Date())}</span>
+        </div>
+
+        <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2 py-1.5">
+          <span className="hidden max-w-32 truncate px-1 text-xs font-medium text-slate-600 lg:inline">
+            {user?.username}
+          </span>
+          <button
+            type="button"
+            onClick={logout}
+            className="rounded-md px-2 py-1 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            Sign out
+          </button>
         </div>
       </div>
     </header>
