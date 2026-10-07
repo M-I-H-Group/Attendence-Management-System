@@ -1,5 +1,6 @@
 const ZKTecoDevice = require('./zkteco');
 const { isValidIp } = require('../../utils/validate');
+const connectionManager = require('./connectionManager');
 
 function normalizePort(value) {
   const port = Number.parseInt(value ?? 4370, 10);
@@ -34,4 +35,13 @@ async function testConnection({ ip_address, port = 4370, timeoutMs = 5000 }) {
   }
 }
 
-module.exports = { testConnection, normalizePort };
+async function getDeviceInformation(deviceId, config) {
+  const connector = await connectionManager.ensureConnected(deviceId, config);
+  const info = await connector.getDeviceInfo();
+  return {
+    ...info,
+    connection: connectionManager.getStatus(deviceId),
+  };
+}
+
+module.exports = { testConnection, normalizePort, getDeviceInformation };
