@@ -1600,3 +1600,36 @@ Base: `fix/device-workflow-and-connection-test`
 - no backend files changed
 - `frontend/src/index.css` was not changed
 - local frontend lint/build is still required before continuing
+
+
+---
+
+## UX execution — phases 21–22
+
+Implementation branch: `ux/accessibility-performance`
+Base branch: `ux/records-devices-unified-workspace`
+
+### Phase 21 — accessibility hardening
+- added a keyboard-visible Skip to main content link
+- added a stable `#main-content` focus target
+- preserved existing modal focus trap, focus restoration, form-label associations, and reduced-motion support
+- closed mobile sidebar is removed from the accessibility/focus tree using responsive `aria-hidden` + `inert`; desktop sidebar remains fully interactive
+- added accessible names to Records select-all, per-record selection, and editing-state checkboxes
+- wrapping-label checkboxes in Bulk Mark and Holidays were audited and already had accessible names through their labels
+- no table styling or attendance behavior changed
+
+### Phase 22 — responsive/performance code splitting
+- converted all 10 page routes to `React.lazy`
+- application shell remains eager so Sidebar/Topbar appear without waiting for a page bundle
+- lazy page loading is handled inside DashboardLayout with a shared accessible LoadingScreen fallback
+- route count and route paths remain unchanged
+- this isolates heavy page dependencies such as Recharts from the initial application bundle
+- no bundle warning threshold was increased or hidden; local production build will determine whether an additional chart-specific split is required
+
+### Phase 21–22 verification notes
+- all 10 page imports are lazy
+- no eager `./pages/*` imports remain in App.jsx
+- all 10 existing routes remain registered
+- no backend files changed
+- `frontend/src/index.css` is unchanged
+- local `npm run lint` and `npm run build` are required before proceeding to security/dependency hardening
