@@ -1472,3 +1472,55 @@ Base branch: `ux/core-pages-v2`
 - Records still contains exactly the established dedicated raw-record table class
 - device realtime listeners remain registered and cleaned up
 - local `npm run lint` and `npm run build` plus real-device smoke checks are required before starting Settings/feedback phases
+
+
+---
+
+## UX execution — phases 18–20
+
+Implementation branch: `ux/settings-feedback-v2`
+Base branch: `ux/records-devices-v2`
+
+### Phase 18 — Settings redesign
+- preserved the existing `GET /settings` and `PUT /settings` contracts
+- Settings now tracks edits against the last saved snapshot
+- added explicit Save and Discard behavior with a sticky unsaved-changes bar
+- added a browser unload guard while settings are dirty
+- removed the empty Danger Zone
+- continued rendering only settings fields exposed by backend metadata
+- surfaced the existing implemented `company_*` metadata through a frontend-derived Organization section because the backend group list does not currently include a company group
+- Settings remains metadata-driven and no backend setting keys were added or removed
+- contextual links now connect Work Schedule to Holidays, Leave configuration to Leave review, Attendance Rules to analysis tools, and Device Integration to Devices
+
+### Phase 19 — hidden feature placement
+Primary sidebar remains:
+- Dashboard
+- Employees
+- Departments
+- Records
+- Devices
+- Settings
+
+Secondary routes remain registered and discoverable contextually:
+- `/holidays` → Settings / Work Schedule
+- `/punctuality` → Records / Related analysis
+- `/monthly-summary` → Records / Related analysis
+- `/leaves` → Records / Related analysis and Settings / Leave & Sandwich
+
+No hidden route was deleted and none was restored to primary navigation.
+
+### Phase 20 — feedback system
+- added global `ToastProvider` / `useToast`
+- toast region uses an accessible polite live region and respects reduced motion
+- migrated transient success feedback on Settings, Employees, Departments, Attendance, Devices, Holidays, and Monthly Summary
+- actionable errors and partial device-sync failures remain inline
+- connection tests remain inline because they carry device-specific detail
+- removed the last browser `alert()` usage from Monthly Summary
+- source audit confirms zero browser `alert()` calls across all frontend pages
+
+### Phase 18–20 verification notes
+- no backend files changed
+- `frontend/src/index.css` is unchanged, including all table styling
+- existing hidden routes remain registered in `App.jsx`
+- hidden routes remain absent from the primary sidebar
+- local `npm run lint` and `npm run build` are required before accessibility/performance work
