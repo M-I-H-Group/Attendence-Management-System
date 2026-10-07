@@ -167,17 +167,15 @@ async function executeCommand(message) {
       case 'getDeviceInfo': {
         const device = await ensureConnected(config);
         const zk = device.zk;
-        const [capacity, version, deviceName, platform, os, deviceTime, attendanceSize, vendor, macAddress] = await Promise.all([
-          safeCall(zk, 'getInfo'),
-          safeCall(zk, 'getDeviceVersion'),
-          safeCall(zk, 'getDeviceName'),
-          safeCall(zk, 'getPlatform'),
-          safeCall(zk, 'getOS'),
-          safeCall(zk, 'getTime'),
-          safeCall(zk, 'getAttendanceSize'),
-          safeCall(zk, 'getVendor'),
-          safeCall(zk, 'getMacAddress'),
-        ]);
+        const capacity = await safeCall(zk, 'getInfo');
+        const version = await safeCall(zk, 'getDeviceVersion');
+        const deviceName = await safeCall(zk, 'getDeviceName');
+        const platform = await safeCall(zk, 'getPlatform');
+        const os = await safeCall(zk, 'getOS');
+        const deviceTime = await safeCall(zk, 'getTime');
+        const attendanceSize = await safeCall(zk, 'getAttendanceSize');
+        const vendor = await safeCall(zk, 'getVendor');
+        const macAddress = await safeCall(zk, 'getMacAddress');
         return {
           capacity,
           version,

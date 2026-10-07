@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
 import api from '../services/api';
 import { useDateSystem } from '../context/DateSystemContext';
-import { todayLocal } from '../utils/date';
-import { adToBs, bsToAd } from '../utils/bikramSambat';
+import { todayLocal, toDateStrLocal } from '../utils/date';
+import { adToBs, bsToAd, daysInBsMonth } from '../utils/bikramSambat';
 import BsDatePicker from '../components/ui/BsDatePicker';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
-import DateRangeSelector from '../components/ui/DateRangeSelector';
 import Modal from '../components/ui/Modal';
 import Button from '../components/ui/Button';
 import PageHeader from '../components/ui/PageHeader';
@@ -28,8 +27,14 @@ export default function Attendance() {
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [date, setDate] = useState(todayLocal());
+  const [period, setPeriod] = useState('day');
+  const [customFrom, setCustomFrom] = useState(todayLocal());
+  const [customTo, setCustomTo] = useState(todayLocal());
   const [filterDept, setFilterDept] = useState('');
   const [filterEmp, setFilterEmp] = useState('');
+  const [recordSort, setRecordSort] = useState({ field: 'check_time', direction: 'desc' });
+  const [employeeSort, setEmployeeSort] = useState({ field: 'name', direction: 'asc' });
+  const [matrixSort, setMatrixSort] = useState({ field: 'name', direction: 'asc' });
   const [selected, setSelected] = useState(new Set());
   const [editingId, setEditingId] = useState(null);
   const [editForm, setEditForm] = useState({ check_time: '', check_type: '', notes: '', override_reason: '' });
@@ -40,9 +45,7 @@ export default function Attendance() {
   const [bulkDeleteDialog, setBulkDeleteDialog] = useState({ open: false });
   const [deleteReason, setDeleteReason] = useState('');
   const [exporting, setExporting] = useState(false);
-  const [exportDateFrom, setExportDateFrom] = useState(todayLocal());
-  const [exportDateTo, setExportDateTo] = useState(todayLocal());
-  const [showSummary, setShowSummary] = useState(true);
+  const [recordView, setRecordView] = useState('day');
   const [dailySummary, setDailySummary] = useState([]);
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [expandedEmp, setExpandedEmp] = useState(null);
@@ -59,7 +62,7 @@ export default function Attendance() {
   const [correctionTarget, setCorrectionTarget] = useState(null);
   const [correctionForm, setCorrectionForm] = useState({ status: '', note: '' });
   const [savingCorrection, setSavingCorrection] = useState(false);
-  const { isBs, fmtDate, fmtShortDateTime } = useDateSystem();
+  const { isBs, fmtDate, bsMonthName } = useDateSystem();
   const canCorrect = true;
 
   // Day-status corrections HR can apply to an employee-day. Present-like
@@ -98,11 +101,94 @@ export default function Attendance() {
     return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
   }
 
+  function formatEnglishDate(dateStr) {
+    if (!dateStr) return '—';
+    const day = String(dateStr).slice(0, 10);
+    return new Date(`${day}T00:00:00`).toLocaleDateString('en-US', {
+      month: 'short', day: 'numeric', year: 'numeric',
+    });
+  }
+
+  function formatBsDate(dateStr, includeYear = false) {
+    if (!dateStr) return '—';
+    const [year, month, day] = adToBs(String(dateStr).slice(0, 10)).split('-').map(Number);
+    return `${bsMonthName(month)} ${day}${includeYear ? `, ${year}` : ''}`;
+  }
+
+  function formatClock(dt) {
+    if (!dt) return '—';
+    const parsed = new Date(String(dt).replace(' ', 'T'));
+    if (Number.isNaN(parsed.getTime())) return '—';
+    return parsed.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+  }
+
+  function shiftPeriod(delta) {
+    if (period === 'week') {
+      setDate(addDays(date, delta * 7));
+      return;
+    }
+    if (period === 'month') {
+      if (isBs) {
+        const [year, month] = adToBs(date).split('-').map(Number);
+        const nextMonth = new Date(year, month - 1 + delta, 1);
+        const nextYear = nextMonth.getFullYear();
+        const nextMonthNumber = nextMonth.getMonth() + 1;
+        setDate(bsToAd(`${nextYear}-${String(nextMonthNumber).padStart(2, '0')}-01`));
+        return;
+      }
+      const [year, month] = date.split('-').map(Number);
+      setDate(toDateStrLocal(new Date(year, month - 1 + delta, 1)));
+      return;
+    }
+    setDate(addDays(date, delta));
+  }
+
+  function getSelectedRange() {
+    if (period === 'all') return { from: null, to: null };
+    if (period === 'custom') return { from: customFrom, to: customTo };
+    if (!date) return { from: null, to: null };
+    if (period === 'day') return { from: date, to: date };
+
+    const selectedDate = new Date(`${date}T00:00:00`);
+    if (period === 'week') {
+      const monday = new Date(selectedDate);
+      monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+      const sunday = new Date(monday);
+      sunday.setDate(sunday.getDate() + 6);
+      return { from: toDateStrLocal(monday), to: toDateStrLocal(sunday) };
+    }
+
+    if (isBs) {
+      const [year, month] = adToBs(date).split('-').map(Number);
+      return {
+        from: bsToAd(`${year}-${String(month).padStart(2, '0')}-01`),
+        to: bsToAd(`${year}-${String(month).padStart(2, '0')}-${String(daysInBsMonth(year, month)).padStart(2, '0')}`),
+      };
+    }
+
+    const year = selectedDate.getFullYear();
+    const month = selectedDate.getMonth();
+    return {
+      from: `${year}-${String(month + 1).padStart(2, '0')}-01`,
+      to: toDateStrLocal(new Date(year, month + 1, 0)),
+    };
+  }
+
   async function loadRecords() {
+    const range = getSelectedRange();
+    if (period !== 'all' && (!range.from || !range.to || range.from > range.to)) {
+      setRecords([]);
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
       const params = {};
-      if (date) params.date = date;
+      if (period === 'day' && range.from) params.date = range.from;
+      else {
+        if (range.from) params.from = range.from;
+        if (range.to) params.to = range.to;
+      }
       if (filterEmp) params.employee_id = filterEmp;
       if (filterDept) params.department_id = filterDept;
       const res = await api.get('/attendance', { params });
@@ -145,8 +231,9 @@ export default function Attendance() {
   }
 
   useEffect(() => { loadMeta(); }, []);
-  useEffect(() => { loadRecords(); }, [date, filterDept, filterEmp]);
+  useEffect(() => { loadRecords(); }, [date, period, customFrom, customTo, filterDept, filterEmp, isBs]);
   useEffect(() => { loadDailySummary(); }, [date, filterDept]);
+  useEffect(() => { setSelected(new Set()); }, [date, period, customFrom, customTo, filterDept, filterEmp]);
   useEffect(() => {
     if (settings) {
       setBulkForm(prev => ({
@@ -156,12 +243,6 @@ export default function Attendance() {
       }));
     }
   }, [settings]);
-
-  function formatTime(dt) {
-    if (!dt) return '---';
-    if (isBs) return fmtShortDateTime(dt);
-    return new Date(dt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  }
 
   function formatDateTimeLocal(dt) {
     if (!dt) return '';
@@ -271,7 +352,7 @@ export default function Attendance() {
 
   async function reloadData() {
     loadRecords();
-    if (showSummary) loadDailySummary();
+    if (recordView === 'day') loadDailySummary();
   }
 
   async function handleAdd(e) {
@@ -318,13 +399,12 @@ export default function Attendance() {
   }
 
   async function handleExportAttendance(format) {
+    if (!selectedRange.from || !selectedRange.to || rangeValidationError) return;
     setExporting(true);
     try {
       const params = { format, data: exportData };
-      if (exportDateFrom && exportDateTo) {
-        params.startDate = exportDateFrom + ' 00:00:00';
-        params.endDate = exportDateTo + ' 23:59:59';
-      }
+      params.startDate = selectedRange.from + ' 00:00:00';
+      params.endDate = selectedRange.to + ' 23:59:59';
       if (filterDept) params.department_id = filterDept;
       if (filterEmp) params.employee_id = filterEmp;
       const res = await api.get('/reports/export-attendance', { params, responseType: 'blob' });
@@ -332,7 +412,7 @@ export default function Attendance() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `attendance_${exportDateFrom}_to_${exportDateTo}.${format === 'csv' ? 'csv' : 'xlsx'}`;
+      a.download = `attendance_${selectedRange.from}_to_${selectedRange.to}.${format === 'csv' ? 'csv' : 'xlsx'}`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -341,9 +421,141 @@ export default function Attendance() {
     finally { setExporting(false); }
   }
 
+  const selectedRange = getSelectedRange();
+  const rangeLabel = period === 'all'
+    ? 'All dates'
+    : !selectedRange.from || !selectedRange.to
+      ? 'Select date range'
+      : selectedRange.from === selectedRange.to
+      ? fmtDate(selectedRange.from)
+      : `${fmtDate(selectedRange.from)} – ${fmtDate(selectedRange.to)}`;
+  const rangeValidationError = period !== 'all' && (!selectedRange.from || !selectedRange.to)
+    ? 'Select both dates to view attendance records.'
+    : period === 'custom' && selectedRange.from > selectedRange.to
+      ? 'The start date must be on or before the end date.'
+      : '';
   const totalCheckIns = records.filter(r => r.check_type === 'check_in').length;
   const totalCheckOuts = records.filter(r => r.check_type === 'check_out').length;
   const uniqueEmployees = new Set(records.map(r => r.employee_id)).size;
+  const filteredDailySummary = dailySummary.filter(emp => !filterEmp || String(emp.employee_id) === filterEmp);
+  const employeeSummary = Array.from(records.reduce((groups, record) => {
+    const current = groups.get(record.employee_id) || {
+      employee_id: record.employee_id,
+      emp_code: record.emp_code,
+      emp_name: record.emp_name,
+      department_name: record.department_name,
+      records: 0,
+      check_ins: 0,
+      check_outs: 0,
+      dates: new Set(),
+      first_record: record.check_time,
+      last_record: record.check_time,
+    };
+    current.records++;
+    if (record.check_type === 'check_in') current.check_ins++;
+    else current.check_outs++;
+    current.dates.add(String(record.check_time).slice(0, 10));
+    if (record.check_time < current.first_record) current.first_record = record.check_time;
+    if (record.check_time > current.last_record) current.last_record = record.check_time;
+    groups.set(record.employee_id, current);
+    return groups;
+  }, new Map()).values()).map(employee => ({ ...employee, days: employee.dates.size }));
+  const matrixDates = [];
+  if (selectedRange.from && selectedRange.to && selectedRange.from <= selectedRange.to && period !== 'all') {
+    const first = new Date(`${selectedRange.from}T00:00:00`);
+    const last = new Date(`${selectedRange.to}T00:00:00`);
+    const span = Math.round((last - first) / 86400000) + 1;
+    if (span <= 31) {
+      for (let offset = 0; offset < span; offset++) matrixDates.push(addDays(selectedRange.from, offset));
+    }
+  }
+  const matrixByEmployee = new Map();
+  const endDate = selectedRange.to || todayLocal();
+  const employeesWithRecords = new Set(employeeSummary.map((row) => row.employee_id));
+  for (const employee of employees) {
+    const joinDate = String(employee.hire_date || employee.created_at || '').slice(0, 10);
+    if ((!filterEmp || String(employee.id) === filterEmp) &&
+      (!filterDept || String(employee.department_id) === filterDept) &&
+      (employee.is_active || employeesWithRecords.has(employee.id)) &&
+      (!joinDate || joinDate <= endDate)) {
+      matrixByEmployee.set(employee.id, {
+        employee_id: employee.id,
+        emp_code: employee.employee_id,
+        emp_name: `${employee.first_name} ${employee.last_name}`.trim(),
+        department_name: employee.department_name,
+        records: 0,
+        check_ins: 0,
+        check_outs: 0,
+        dayRecords: new Map(),
+      });
+    }
+  }
+  for (const record of records) {
+    let employee = matrixByEmployee.get(record.employee_id);
+    if (!employee) {
+      employee = {
+        employee_id: record.employee_id,
+        emp_code: record.emp_code,
+        emp_name: record.emp_name,
+        department_name: record.department_name,
+        records: 0,
+        check_ins: 0,
+        check_outs: 0,
+        dayRecords: new Map(),
+      };
+      matrixByEmployee.set(record.employee_id, employee);
+    }
+    const day = String(record.check_time).slice(0, 10);
+    const dayRecords = employee.dayRecords.get(day) || [];
+    dayRecords.push(record);
+    employee.dayRecords.set(day, dayRecords);
+    employee.records++;
+    if (record.check_type === 'check_in') employee.check_ins++;
+    else employee.check_outs++;
+  }
+  const sortedMatrixEmployees = Array.from(matrixByEmployee.values()).sort((left, right) => {
+    let result;
+    if (matrixSort.field === 'name') {
+      result = String(left.emp_name || '').localeCompare(String(right.emp_name || ''), undefined, { sensitivity: 'base', numeric: true });
+    } else {
+      const leftPunch = (left.dayRecords.get(matrixSort.field) || []).map((record) => record.check_time).sort()[0] || '';
+      const rightPunch = (right.dayRecords.get(matrixSort.field) || []).map((record) => record.check_time).sort()[0] || '';
+      result = leftPunch.localeCompare(rightPunch);
+      if (result === 0) result = String(left.emp_name || '').localeCompare(String(right.emp_name || ''), undefined, { sensitivity: 'base', numeric: true });
+    }
+    return matrixSort.direction === 'asc' ? result : -result;
+  });
+
+  function toggleSort(sort, setSort, field) {
+    setSort(current => ({
+      field,
+      direction: current.field === field && current.direction === 'asc' ? 'desc' : 'asc',
+    }));
+  }
+
+  function sortIndicator(sort, field) {
+    if (sort.field !== field) return '\u2195';
+    return sort.direction === 'asc' ? '\u2191' : '\u2193';
+  }
+
+  const sortedRecords = records.slice().sort((a, b) => {
+    const left = recordSort.field === 'employee'
+      ? String(a.emp_name || '').toLocaleLowerCase()
+      : String(a.check_time || '');
+    const right = recordSort.field === 'employee'
+      ? String(b.emp_name || '').toLocaleLowerCase()
+      : String(b.check_time || '');
+    const result = left.localeCompare(right, undefined, { numeric: true });
+    return recordSort.direction === 'asc' ? result : -result;
+  });
+
+  const sortedEmployeeSummary = employeeSummary.slice().sort((a, b) => {
+    let result;
+    if (employeeSort.field === 'name') result = String(a.emp_name || '').localeCompare(String(b.emp_name || ''));
+    else if (employeeSort.field === 'days' || employeeSort.field === 'records') result = a[employeeSort.field] - b[employeeSort.field];
+    else result = String(a.last_record || '').localeCompare(String(b.last_record || ''));
+    return employeeSort.direction === 'asc' ? result : -result;
+  });
 
   const repairLookup = {};
   let totalRepairs = 0;
@@ -360,23 +572,15 @@ export default function Attendance() {
     <div className="space-y-6">
       <PageHeader
         title="Attendance Records"
-        subtitle={fmtDate(date)}
+        subtitle={`${rangeLabel} · ${records.length} records`}
         actions={
           <>
-            {selected.size > 0 && (
+            {recordView === 'records' && selected.size > 0 && (
               <Button variant="danger" size="sm" onClick={handleBulkDelete}>{ICONS.trash} Delete ({selected.size})</Button>
             )}
             <Button variant="secondary" size="sm" onClick={() => { setBulkSearch(''); setShowBulkMark(true); }} className="!text-purple-700 !border-purple-300 !bg-purple-50 hover:!bg-purple-100">{ICONS.bulk} Bulk Mark</Button>
             <Button variant="primary" size="sm" onClick={() => setShowAdd(true)}>{ICONS.add} Add Record</Button>
-            <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-lg p-1">
-              <DateRangeSelector
-                startDate={exportDateFrom}
-                endDate={exportDateTo}
-                onStartChange={setExportDateFrom}
-                onEndChange={setExportDateTo}
-                dayNav={false}
-              />
-              <div className="w-px h-6 bg-gray-200" />
+            <div className="flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-1.5">
                 <span className="text-[10px] font-medium text-gray-400 uppercase">Data</span>
                 <select value={exportData} onChange={(e) => setExportData(e.target.value)}
@@ -386,12 +590,14 @@ export default function Attendance() {
                   <option value="raw">Raw</option>
                 </select>
               </label>
-              <button onClick={() => handleExportAttendance('xlsx')} disabled={exporting}
+              <button onClick={() => handleExportAttendance('xlsx')} disabled={exporting || period === 'all' || !!rangeValidationError}
+                title={period === 'all' ? 'Choose a date period to export' : 'Export the selected date period'}
                 className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 rounded disabled:opacity-50">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
                 {exporting ? '...' : 'Excel'}
               </button>
-              <button onClick={() => handleExportAttendance('csv')} disabled={exporting}
+              <button onClick={() => handleExportAttendance('csv')} disabled={exporting || period === 'all' || !!rangeValidationError}
+                title={period === 'all' ? 'Choose a date period to export' : 'Export the selected date period'}
                 className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded disabled:opacity-50">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
                 CSV
@@ -422,32 +628,76 @@ export default function Attendance() {
 
       <div className="card p-4">
         <div className="flex flex-wrap items-center gap-4">
-          <div className="flex bg-gray-100 rounded-lg p-0.5">
-            <button onClick={() => setShowSummary(false)} className={tabBtn(!showSummary)}>Raw Records</button>
-            <button onClick={() => setShowSummary(true)} className={tabBtn(showSummary)}>Daily Summary</button>
+          <div className="flex flex-wrap bg-gray-100 rounded-lg p-0.5" role="group" aria-label="Record views">
+            {period === 'day' && (
+              <button type="button" aria-pressed={recordView === 'day'} onClick={() => setRecordView('day')} className={tabBtn(recordView === 'day')}>Day Summary</button>
+            )}
+            <button type="button" aria-pressed={recordView === 'records'} onClick={() => setRecordView('records')} className={tabBtn(recordView === 'records')}>Punch Records</button>
+            <button type="button" aria-pressed={recordView === 'employees'} onClick={() => setRecordView('employees')} className={tabBtn(recordView === 'employees')}>Employee Summary</button>
           </div>
           <p className="text-[11px] text-gray-400 leading-snug max-w-xs">
-            {showSummary
-              ? 'Organized view — device mistakes like a second check-in where a check-out was intended are auto-fixed, and overtime counts only after office hours.'
-              : 'Raw view — every punch exactly as recorded by the device, with auto-fixed and excluded entries flagged.'}
+            {recordView === 'day'
+              ? 'Organized day view — see attendance status, working hours, and punch sessions.'
+              : recordView === 'employees'
+                ? 'Period totals grouped by employee. Sort by employee, active days, record count, or latest punch.'
+                : 'Every punch in the selected period. Sort by employee or date and time.'}
           </p>
           <div className="flex-1" />
-          <div className="w-48">
-            <label className="label">Date</label>
-            <div className="flex items-center rounded-lg border border-gray-200 bg-white overflow-hidden">
-              <button type="button" onClick={() => setDate(addDays(date, -1))} title="Previous day" aria-label="Previous day" className="px-2 py-1.5 text-gray-500 hover:bg-gray-100 transition-colors">
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
-              </button>
-              {isBs ? (
-                <BsDatePicker value={date ? adToBs(date) : ''} onChange={(bs) => setDate(bsToAd(bs))} className="flex-1" />
-              ) : (
-                <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="flex-1 px-1.5 py-1.5 text-xs focus:outline-none" />
-              )}
-              <button type="button" onClick={() => setDate(addDays(date, 1))} title="Next day" aria-label="Next day" className="px-2 py-1.5 text-gray-500 hover:bg-gray-100 border-l border-gray-200 transition-colors">
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
-              </button>
+          <div className="w-full flex flex-wrap items-end gap-3">
+            <div>
+              <label className="label">Period</label>
+              <div className="flex flex-wrap gap-1" role="group" aria-label="Attendance period">
+                {[
+                  ['day', 'Day'],
+                  ['week', 'Week'],
+                  ['month', 'Month'],
+                  ['custom', 'Custom'],
+                  ['all', 'All'],
+                ].map(([key, label]) => (
+                  <button key={key} type="button" onClick={() => {
+                    setPeriod(key);
+                    setRecordView(key === 'day' ? 'day' : 'records');
+                  }} aria-pressed={period === key}
+                    className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${period === key ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+            {(period === 'day' || period === 'week' || period === 'month') && (
+              <div className="w-48">
+                <label className="label">{period === 'day' ? 'Date' : 'Reference date'}</label>
+                <div className="flex items-center rounded-lg border border-gray-200 bg-white overflow-hidden">
+                  {period !== 'day' && (
+                    <button type="button" onClick={() => shiftPeriod(-1)} title="Previous period" aria-label="Previous period" className="px-2 py-2 text-gray-500 hover:bg-gray-100">
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
+                    </button>
+                  )}
+                  {isBs ? (
+                    <BsDatePicker value={date ? adToBs(date) : ''} onChange={(bs) => setDate(bsToAd(bs))} className="flex-1" />
+                  ) : (
+                    <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="flex-1 min-w-0 px-2 py-2 text-xs focus:outline-none" />
+                  )}
+                  {period !== 'day' && (
+                    <button type="button" onClick={() => shiftPeriod(1)} title="Next period" aria-label="Next period" className="px-2 py-2 text-gray-500 hover:bg-gray-100 border-l border-gray-200">
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            {period === 'custom' && (
+              <div className="flex flex-wrap items-end gap-2">
+                <div><label className="label">From</label>{isBs
+                  ? <BsDatePicker value={customFrom ? adToBs(customFrom) : ''} onChange={(bs) => setCustomFrom(bsToAd(bs))} className="!w-36" />
+                  : <input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="input !w-36" />}</div>
+                <div><label className="label">To</label>{isBs
+                  ? <BsDatePicker value={customTo ? adToBs(customTo) : ''} onChange={(bs) => setCustomTo(bsToAd(bs))} className="!w-36" />
+                  : <input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="input !w-36" />}</div>
+              </div>
+            )}
+            {period === 'all' && <p className="text-xs text-gray-500 py-2">Showing records across all dates</p>}
+            {rangeValidationError && <p className="text-xs text-red-600 py-2" role="alert">{rangeValidationError}</p>}
           <div className="w-44">
             <label className="label">Department</label>
             <select value={filterDept} onChange={(e) => setFilterDept(e.target.value)} className="select">
@@ -455,7 +705,6 @@ export default function Attendance() {
               {departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           </div>
-          {!showSummary && (
             <div className="w-48">
               <label className="label">Employee</label>
               <select value={filterEmp} onChange={(e) => setFilterEmp(e.target.value)} className="select">
@@ -463,10 +712,10 @@ export default function Attendance() {
                 {employees.map(e => <option key={e.id} value={e.id}>{e.first_name} {e.last_name}</option>)}
               </select>
             </div>
-          )}
-          <Button variant="secondary" size="sm" className="mt-5" onClick={showSummary ? loadDailySummary : loadRecords}>
-            {ICONS.refresh} Refresh
-          </Button>
+            <Button variant="secondary" size="sm" className="mb-0.5" onClick={() => { loadRecords(); if (recordView === 'day') loadDailySummary(); }}>
+              {ICONS.refresh} Refresh
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -576,7 +825,7 @@ export default function Attendance() {
         }>
         <form id="correctionForm" onSubmit={saveCorrection} className="space-y-4">
           <Select label="Day Status *" value={correctionForm.status} onChange={(e) => setCorrectionForm({ ...correctionForm, status: e.target.value })}>
-            <option value="">No correction (auto-detected)</option>
+            <option value="">Clear correction (auto-detect)</option>
             {CORRECTION_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </Select>
           <Input label="Note" value={correctionForm.note} onChange={(e) => setCorrectionForm({ ...correctionForm, note: e.target.value })} placeholder="Optional note for the audit trail" />
@@ -587,27 +836,27 @@ export default function Attendance() {
         </form>
       </Modal>
 
-      {showSummary && totalRepairs > 0 && (
+      {recordView === 'day' && totalRepairs > 0 && (
         <div className="card !p-3 flex items-center gap-3 border-amber-200 bg-amber-50">
           <svg className="w-5 h-5 text-amber-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
           <p className="text-amber-700 text-sm flex-1">
-            {totalRepairs} mis-typed device punch{totalRepairs === 1 ? '' : 'es'} auto-fixed in this summary. View <button onClick={() => setShowSummary(false)} className="underline font-semibold">Raw Records</button> to see each original entry and why it was fixed.
+            {totalRepairs} mis-typed device punch{totalRepairs === 1 ? '' : 'es'} auto-fixed in this summary. View <button onClick={() => setRecordView('records')} className="underline font-semibold">Punch Records</button> to see each original entry and why it was fixed.
           </p>
         </div>
       )}
 
-      {showSummary ? (
+      {recordView === 'day' ? (
         <div className="card overflow-hidden">
           {loadingSummary ? (
             <LoadingScreen message="Loading summary..." />
-          ) : dailySummary.length === 0 ? (
+          ) : filteredDailySummary.length === 0 ? (
             <EmptyState
               icon={<svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>}
               title="No summary data"
               message="No summary data for this date" />
           ) : (
             <div className="p-4">
-              {dailySummary.map((emp) => {
+              {filteredDailySummary.map((emp) => {
                 const fmt = (dt) => dt ? new Date(dt).toLocaleString('en-US', { hour: '2-digit', minute: '2-digit' }) : '---';
                 const fmtFull = (dt) => dt ? new Date(dt).toLocaleString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '---';
 
@@ -763,6 +1012,150 @@ export default function Attendance() {
             </div>
           )}
         </div>
+      ) : recordView === 'employees' && matrixDates.length > 0 ? (
+        <div className="card overflow-hidden">
+          <div className="border-b border-gray-100 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-gray-800">Attendance by day</h3>
+              <p className="text-xs text-gray-500">Select a date heading to sort by its first recorded punch. Dates show English and Bikram Sambat.</p>
+            </div>
+            <span className="text-xs text-gray-500">{sortedMatrixEmployees.length} employees · {matrixDates.length} days</span>
+          </div>
+          <div className="table-wrap max-h-[70vh]">
+            <table className="table min-w-max">
+              <thead className="sticky top-0 z-20">
+                <tr>
+                  <th className="th sticky left-0 z-30 min-w-56 bg-slate-50">
+                    <button type="button" onClick={() => toggleSort(matrixSort, setMatrixSort, 'name')} aria-label={`Sort by employee name ${sortIndicator(matrixSort, 'name')}`} className="font-semibold hover:text-blue-700">
+                      Employee {sortIndicator(matrixSort, 'name')}
+                    </button>
+                  </th>
+                  {matrixDates.map((day, index) => {
+                    const [bsYear, bsMonth, bsDay] = adToBs(day).split('-').map(Number);
+                    const englishDate = formatEnglishDate(day);
+                    const nepaliDate = `${bsMonthName(bsMonth)} ${bsDay}${bsYear ? `, ${bsYear}` : ''}`;
+                    return (
+                      <th key={day} className="th min-w-28 px-2 text-center">
+                        <button type="button" onClick={() => toggleSort(matrixSort, setMatrixSort, day)}
+                          aria-label={`Sort by ${englishDate}, ${nepaliDate} ${sortIndicator(matrixSort, day)}`}
+                          className="flex w-full flex-col items-center gap-0.5 hover:text-blue-700">
+                          <span className="font-bold text-slate-700">D{index + 1} {sortIndicator(matrixSort, day)}</span>
+                          <span className="text-[10px] font-medium text-slate-600">{englishDate}</span>
+                          <span className="text-[10px] text-indigo-600">{nepaliDate}</span>
+                        </button>
+                      </th>
+                    );
+                  })}
+                  <th className="th min-w-20 text-center">Days</th>
+                  <th className="th min-w-20 text-center">Punches</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  <tr><td colSpan={matrixDates.length + 3}><LoadingScreen message="Loading attendance matrix..." /></td></tr>
+                ) : sortedMatrixEmployees.length === 0 ? (
+                  <tr><td colSpan={matrixDates.length + 3}><EmptyState title="No employees found" message="No employees match the current filters." /></td></tr>
+                ) : sortedMatrixEmployees.map((employee) => {
+                  const daysWithRecords = matrixDates.filter((day) => employee.dayRecords.has(day)).length;
+                  return (
+                    <tr key={employee.employee_id} className="tr-hover">
+                      <td className="td sticky left-0 z-10 min-w-56 bg-white">
+                        <div className="font-medium text-gray-800">{employee.emp_name}</div>
+                        <div className="text-[10px] font-mono text-gray-400">{employee.emp_code} · {employee.department_name || 'No department'}</div>
+                      </td>
+                      {matrixDates.map((day) => {
+                        const dayRecords = employee.dayRecords.get(day) || [];
+                        const checkIns = dayRecords.filter((record) => record.check_type === 'check_in');
+                        const checkOuts = dayRecords.filter((record) => record.check_type === 'check_out');
+                        const firstIn = checkIns.map((record) => record.check_time).sort()[0];
+                        const lastOut = checkOuts.map((record) => record.check_time).sort().at(-1);
+                        return (
+                          <td key={day} className={`td min-w-28 px-2 text-center ${dayRecords.length ? 'bg-emerald-50/50' : ''}`}>
+                            <button type="button" disabled={!dayRecords.length}
+                              onClick={() => { setDate(day); setPeriod('day'); setRecordView('day'); }}
+                              aria-label={dayRecords.length ? `${formatEnglishDate(day)} ${formatBsDate(day)}, ${checkIns.length} check-ins, ${checkOuts.length} check-outs. Open day summary.` : `${formatEnglishDate(day)} ${formatBsDate(day)}, no punches recorded`}
+                              className={`flex w-full flex-col items-center gap-0.5 rounded px-1 py-1 text-[10px] ${dayRecords.length ? 'hover:bg-emerald-100' : 'cursor-default text-gray-300'}`}>
+                              {firstIn && <span className="text-emerald-700">IN {formatClock(firstIn)}</span>}
+                              {lastOut && <span className="text-blue-700">OUT {formatClock(lastOut)}</span>}
+                              {dayRecords.length > (checkIns.length ? 1 : 0) + (checkOuts.length ? 1 : 0) && (
+                                <span className="text-gray-500">+{dayRecords.length - (checkIns.length ? 1 : 0) - (checkOuts.length ? 1 : 0)} punches</span>
+                              )}
+                              {!dayRecords.length && <span>—</span>}
+                            </button>
+                          </td>
+                        );
+                      })}
+                      <td className="td text-center font-medium text-gray-700">{daysWithRecords}</td>
+                      <td className="td text-center font-medium text-gray-700">{employee.records}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : recordView === 'employees' ? (
+        <div className="card overflow-hidden">
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th className="th">
+                    <button type="button" onClick={() => toggleSort(employeeSort, setEmployeeSort, 'name')} aria-label={`Sort employees ${sortIndicator(employeeSort, 'name')}`} className="font-semibold hover:text-blue-700">
+                      Employee {sortIndicator(employeeSort, 'name')}
+                    </button>
+                  </th>
+                  <th className="th">Department</th>
+                  <th className="th">
+                    <button type="button" onClick={() => toggleSort(employeeSort, setEmployeeSort, 'days')} className="font-semibold hover:text-blue-700">
+                      Active Days {sortIndicator(employeeSort, 'days')}
+                    </button>
+                  </th>
+                  <th className="th">
+                    <button type="button" onClick={() => toggleSort(employeeSort, setEmployeeSort, 'records')} className="font-semibold hover:text-blue-700">
+                      Punches {sortIndicator(employeeSort, 'records')}
+                    </button>
+                  </th>
+                  <th className="th">Check Ins</th>
+                  <th className="th">Check Outs</th>
+                  <th className="th">First Record</th>
+                  <th className="th">
+                    <button type="button" onClick={() => toggleSort(employeeSort, setEmployeeSort, 'last_record')} className="font-semibold hover:text-blue-700">
+                      Latest Record {sortIndicator(employeeSort, 'last_record')}
+                    </button>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  <tr><td colSpan="8"><LoadingScreen message="Loading employee summary..." /></td></tr>
+                ) : sortedEmployeeSummary.length === 0 ? (
+                  <tr><td colSpan="8"><EmptyState title="No employee attendance" message={`No attendance records found for ${rangeLabel.toLowerCase()}.`} /></td></tr>
+                ) : sortedEmployeeSummary.map((employee) => (
+                  <tr key={employee.employee_id} className="tr-hover">
+                    <td className="td">
+                      <button type="button" onClick={() => { setFilterEmp(String(employee.employee_id)); setRecordView('records'); }} className="text-left">
+                        <span className="block font-medium text-gray-800 hover:text-blue-700">{employee.emp_name}</span>
+                        <span className="text-gray-400 text-[10px] font-mono">{employee.emp_code}</span>
+                      </button>
+                    </td>
+                    <td className="td text-gray-500 text-xs">{employee.department_name || '—'}</td>
+                    <td className="td text-gray-700">{employee.days}</td>
+                    <td className="td text-gray-700">{employee.records}</td>
+                    <td className="td text-emerald-700">{employee.check_ins}</td>
+                    <td className="td text-blue-700">{employee.check_outs}</td>
+                    {[employee.first_record, employee.last_record].map((dateTime, index) => (
+                      <td key={index} className="td text-xs">
+                        <span className="block text-gray-700">{formatEnglishDate(dateTime)}</span>
+                        <span className="block text-gray-500">{formatBsDate(dateTime)} · {formatClock(dateTime)}</span>
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       ) : (
         <div className="card overflow-hidden">
           <div className="table-wrap">
@@ -770,12 +1163,20 @@ export default function Attendance() {
               <thead>
                 <tr>
                   <th className="th w-10"><input type="checkbox" checked={selected.size === records.length && records.length > 0} onChange={toggleSelectAll} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" /></th>
-                  <th className="th">Employee</th>
+                  <th className="th">
+                    <button type="button" onClick={() => toggleSort(recordSort, setRecordSort, 'employee')} aria-label={`Sort records by employee ${sortIndicator(recordSort, 'employee')}`} className="font-semibold hover:text-blue-700">
+                      Employee {sortIndicator(recordSort, 'employee')}
+                    </button>
+                  </th>
                   <th className="th">Department</th>
                   <th className="th">Mode</th>
                   <th className="th">Type</th>
                   <th className="th">Status</th>
-                  <th className="th">Time</th>
+                  <th className="th">
+                    <button type="button" onClick={() => toggleSort(recordSort, setRecordSort, 'check_time')} aria-label={`Sort records by date and time ${sortIndicator(recordSort, 'check_time')}`} className="font-semibold hover:text-blue-700">
+                      Date &amp; Time {sortIndicator(recordSort, 'check_time')}
+                    </button>
+                  </th>
                   <th className="th">Source</th>
                   <th className="th">Notes</th>
                   <th className="th text-right">Actions</th>
@@ -789,10 +1190,10 @@ export default function Attendance() {
                     <EmptyState
                       icon={<svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>}
                       title="No attendance records"
-                      message="No attendance records for this date" />
+                      message={`No attendance records for ${rangeLabel.toLowerCase()}`} />
                   </td></tr>
                 ) : (
-                  records.map(rec => {
+                  sortedRecords.map(rec => {
                     const status = getRecordStatus(rec);
                     return (
                       <tr key={rec.id} className={`tr-hover ${selected.has(rec.id) ? '!bg-blue-50' : ''}`}>
@@ -867,7 +1268,10 @@ export default function Attendance() {
                             <td className="td">
                               {status === 'late' ? <span className="badge-yellow !text-[10px]">Late</span> : status === 'on_time' ? <span className="badge-green !text-[10px]">On Time</span> : <span className="text-gray-400 text-xs">—</span>}
                             </td>
-                            <td className="td font-mono text-xs text-gray-600">{formatTime(rec.check_time)}</td>
+                            <td className="td text-xs">
+                              <span className="block text-gray-700">{formatEnglishDate(rec.check_time)}</span>
+                              <span className="block font-mono text-gray-500">{formatBsDate(rec.check_time)} · {formatClock(rec.check_time)}</span>
+                            </td>
                             <td className="td">
                               <span className={`text-xs font-medium ${rec.source === 'device' ? 'text-purple-600' : rec.source === 'override' ? 'text-orange-600' : 'text-gray-500'}`}>{rec.source}</span>
                             </td>

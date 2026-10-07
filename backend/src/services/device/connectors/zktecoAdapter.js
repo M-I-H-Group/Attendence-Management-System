@@ -49,17 +49,17 @@ class ZKTecoAdapter extends DeviceConnector {
       }
     };
 
-    const [capacity, version, deviceName, platform, os, deviceTime, attendanceSize, vendor, macAddress] = await Promise.all([
-      safeCall('getInfo'),
-      safeCall('getDeviceVersion'),
-      safeCall('getDeviceName'),
-      safeCall('getPlatform'),
-      safeCall('getOS'),
-      safeCall('getTime'),
-      safeCall('getAttendanceSize'),
-      safeCall('getVendor'),
-      safeCall('getMacAddress'),
-    ]);
+    // The device uses one TCP socket for commands; concurrent requests can
+    // consume each other's replies and display unrelated values as metadata.
+    const capacity = await safeCall('getInfo');
+    const version = await safeCall('getDeviceVersion');
+    const deviceName = await safeCall('getDeviceName');
+    const platform = await safeCall('getPlatform');
+    const os = await safeCall('getOS');
+    const deviceTime = await safeCall('getTime');
+    const attendanceSize = await safeCall('getAttendanceSize');
+    const vendor = await safeCall('getVendor');
+    const macAddress = await safeCall('getMacAddress');
 
     return {
       capacity,

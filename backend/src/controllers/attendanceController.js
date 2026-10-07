@@ -21,7 +21,12 @@ function nextDay(dateStr) {
   return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
 }
 
-function employeeJoinStr(row) { return row.hire_date ? String(row.hire_date).split('T')[0] : (row.created_at ? String(row.created_at).split('T')[0] : null); }
+function employeeJoinStr(row) { return String(row.hire_date || row.created_at || '').slice(0, 10) || null; }
+
+function parseCsvDates(value) {
+  if (!value || typeof value !== 'string') return [];
+  return value.split(',').map((item) => new Date(item.trim())).filter((date) => !Number.isNaN(date.getTime()));
+}
 
 function toDbDateTime(date) {
   const pad = n => String(n).padStart(2, '0');
@@ -77,21 +82,35 @@ async function buildDaySummary(targetDate, department_id) {
     const hasCheckedIn = !!row.first_check_in;
     const isAbsent = !hasCheckedIn && !manualStatus;
 
-    if (isAbsent && !isHolidayDay && !isWeekendDay) {
+    if (isAbsent && !isHoliday && !isWeekendDay) {
       return { ...row, check_ins: null, check_outs: null, sessions: null, ot_sessions: null, regular_hours: 0, ot_hours: 0, working_hours: 0, is_absent: true, absent_reason: buildAbsentReasonForDate(globalSettings, targetDate, false, false), status: 'absent', is_late: false };
     }
 
     const dayStatus = manualStatus ? manualStatus.status : 'present';
 
-    const sessions = normalizePunchSequence(pairPunchSessions({
-      shiftStart: shift.shift_start, shiftEnd: shift.shift_end,
-      checkIns: row.check_ins, checkOuts: row.check_outs,
-    }));
+    const minGapMs = getDuplicatePunchGapMs(globalSettings);
+    const normalized = normalizePunchSequence({
+      checkIns: parseCsvDates(row.check_ins),
+      checkOuts: parseCsvDates(row.check_outs),
+      otCheckIns: parseCsvDates(row.ot_check_ins),
+      otCheckOuts: parseCsvDates(row.ot_check_outs),
+      minGapMs,
+      shiftEnd: shift.shift_end,
+    });
+    const sessions = pairPunchSessions(normalized.checkIns, normalized.checkOuts, minGapMs);
+    const otSessions = pairPunchSessions(normalized.otCheckIns, normalized.otCheckOuts, minGapMs);
 
     let totalRegularHours = 0;
     for (const s of sessions) {
-      if (!s.durationHours) continue;
-      totalRegularHours += s.durationHours;
+      if (!s.out) continue;
+      const durationHours = (s.out.getTime() - s.in.getTime()) / 3600000;
+      if (durationHours > 0) totalRegularHours += durationHours;
+    }
+    let totalOtHours = 0;
+    for (const s of otSessions) {
+      if (!s.out) continue;
+      const durationHours = (s.out.getTime() - s.in.getTime()) / 3600000;
+      if (durationHours > 0) totalOtHours += durationHours;
     }
 
     const expectedFullHours = shift.working_hours_full_day || parseFloat(globalSettings.working_hours_full_day) || 8;
@@ -113,10 +132,10 @@ async function buildDaySummary(targetDate, department_id) {
     const punctuality = checkInPunctuality ? { check_in: checkInPunctuality, check_out: checkOutPunctuality } : null;
 
     return {
-      ...row, sessions,
+      ...row, sessions, ot_sessions: otSessions, repairs: normalized.repairs,
       regular_hours: Math.round(totalRegularHours * 100) / 100,
-      ot_hours: Math.round((row.ot_hours || 0) * 100) / 100,
-      working_hours: Math.round(totalRegularHours * 100) / 100,
+      ot_hours: Math.round(totalOtHours * 100) / 100,
+      working_hours: Math.round((totalRegularHours + totalOtHours) * 100) / 100,
       status, is_late, late_by_minutes: lateByMinutes, punctuality,
     };
   });
@@ -216,16 +235,21 @@ async function listDayStatuses(req, res) {
 async function setDayStatus(req, res) {
   try {
     const { employee_id, date, status, note } = req.body;
-    if (!employee_id || !date || !status) return res.status(400).json({ error: 'employee_id, date, and status are required.' });
+    const employeeId = parseId(employee_id);
+    if (!employeeId || !date) return res.status(400).json({ error: 'A valid employee_id and date are required.' });
     if (!isValidDate(date)) return res.status(400).json({ error: 'Invalid date.' });
 
-    db().prepare(`INSERT INTO attendance_day_status (employee_id, date, status, note) VALUES (?, ?, ?, ?)
-      ON CONFLICT(employee_id, date) DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = datetime('now')`
-    ).run(employee_id, date, status, note || null);
+    if (status) {
+      db().prepare(`INSERT INTO attendance_day_status (employee_id, date, status, note) VALUES (?, ?, ?, ?)
+        ON CONFLICT(employee_id, date) DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = datetime('now')`
+      ).run(employeeId, date, status, note || null);
+    } else {
+      db().prepare('DELETE FROM attendance_day_status WHERE employee_id = ? AND date = ?').run(employeeId, date);
+    }
 
     const day = date;
     resyncEmployee(employeeId, day, day);
-    res.json({ message: 'Day status set' });
+    res.json({ message: status ? 'Day status set' : 'Day status correction cleared' });
   } catch (error) {
     console.error('Set day status error:', error);
     res.status(500).json({ error: 'Internal server error' });

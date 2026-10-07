@@ -8,7 +8,7 @@ const TITLES = {
   '/': 'Dashboard',
   '/employees': 'Employees',
   '/departments': 'Departments',
-  '/attendance': 'Daily Records',
+  '/attendance': 'Records',
   '/punctuality': 'Punctuality Leaderboard',
   '/monthly-summary': 'Monthly Summary',
   '/holidays': 'Holidays',
