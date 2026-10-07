@@ -3,9 +3,9 @@ import { motion } from 'motion/react';
 
 /**
  * React-Bits-inspired spotlight surface, implemented locally so the app owns
- * its behavior and can keep the effect subtle for an administrative UI.
+ * the interaction and keeps it subtle for an administrative interface.
  */
-export default function SpotlightCard({ as: Tag = 'div', className = '', children, ...props }) {
+export default function SpotlightCard({ className = '', children, ...props }) {
   const ref = useRef(null);
 
   function handlePointerMove(event) {
@@ -16,10 +16,8 @@ export default function SpotlightCard({ as: Tag = 'div', className = '', childre
     node.style.setProperty('--spot-y', `${event.clientY - rect.top}px`);
   }
 
-  const MotionTag = motion.create(Tag);
-
   return (
-    <MotionTag
+    <motion.div
       ref={ref}
       onPointerMove={handlePointerMove}
       whileHover={{ y: -2 }}
@@ -27,6 +25,6 @@ export default function SpotlightCard({ as: Tag = 'div', className = '', childre
       {...props}
     >
       {children}
-    </MotionTag>
+    </motion.div>
   );
 }
