@@ -8,7 +8,6 @@ import Modal from '../../components/ui/Modal';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import { Input, Select } from '../../components/ui/Input';
 import { LoadingScreen } from '../../components/ui/Spinner';
-import Toolbar from '../../components/ui/Toolbar';
 
 const STATUS_META = {
   mapped: { label: 'Mapped', variant: 'green' },
@@ -320,20 +319,18 @@ export default function DeviceUsersPanel({ device, onError }) {
   return (
     <section className="card overflow-hidden">
       <div className="card-header">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="card-title">Users & mappings</h3>
-            {device.is_online
-              ? <Badge variant="green" dot>Live device data</Badge>
-              : <Badge variant="gray">Offline</Badge>}
+        <div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <h3 className="card-title">Device Users</h3>
+            {device.is_online ? <Badge variant="green" dot>Live device data</Badge> : <Badge variant="gray">Offline</Badge>}
           </div>
           <p className="card-subtitle">
-            Physical biometric users compared with AMS employee mappings.
+            {device.name} · {device.ip_address}:{device.port} · physical users compared with AMS mappings
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={loadUsers} loading={loading} disabled={!device.is_online}>
-            Refresh
+            Refresh from device
           </Button>
           <Button size="sm" onClick={openCreateUser} disabled={!device.is_online}>
             Add device user
@@ -347,43 +344,36 @@ export default function DeviceUsersPanel({ device, onError }) {
         <LoadingScreen message="Reading users from biometric device..." />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 border-b border-slate-100 bg-slate-50 p-4 sm:grid-cols-5">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 p-4 border-b border-gray-100 bg-gray-50/60">
             {[
-              ['Total users', result.summary?.total || 0],
+              ['Total', result.summary?.total || 0],
               ['Mapped', result.summary?.mapped || 0],
               ['Device only', result.summary?.device_only || 0],
               ['AMS only', result.summary?.ams_only || 0],
-              ['Name mismatch', result.summary?.name_mismatch || 0],
+              ['Mismatch', result.summary?.name_mismatch || 0],
             ].map(([label, value]) => (
-              <div key={label} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
-                <p className="text-xs font-medium text-slate-500">{label}</p>
-                <p className="mt-1 text-lg font-semibold text-slate-950">{value}</p>
+              <div key={label} className="rounded-xl border border-gray-200 bg-white px-3 py-2">
+                <p className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">{label}</p>
+                <p className="text-lg font-bold text-gray-900">{value}</p>
               </div>
             ))}
           </div>
 
-          <Toolbar className="!rounded-none !border-x-0 !border-t-0 !shadow-none">
+          <div className="p-4 border-b border-gray-100 flex flex-col sm:flex-row gap-3">
             <input
-              type="search"
               className="input flex-1"
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search user ID, UID, device name, or AMS employee"
-              aria-label="Search device users"
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search user ID, UID, device name or AMS employee..."
             />
-            <select
-              className="select sm:!w-52"
-              value={status}
-              onChange={(event) => setStatus(event.target.value)}
-              aria-label="Filter mapping state"
-            >
+            <select className="select sm:!w-48" value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="">All mapping states</option>
               <option value="mapped">Mapped</option>
               <option value="device_only">Device only</option>
               <option value="ams_only">AMS only</option>
               <option value="name_mismatch">Name mismatch</option>
             </select>
-          </Toolbar>
+          </div>
 
           <div className="table-wrap">
             <table className="table">
@@ -442,13 +432,13 @@ export default function DeviceUsersPanel({ device, onError }) {
           </div>
 
           {selected && (
-            <div className="border-t border-slate-100 bg-slate-50 p-5">
-              <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+            <div className="border-t border-gray-100 bg-slate-50 p-5">
+              <div className="flex items-start justify-between gap-4 mb-4">
                 <div>
                   <p className="text-xs uppercase tracking-wide font-semibold text-gray-400">Selected device user</p>
                   <h4 className="text-lg font-semibold text-gray-900">{selected.name || `User ${selected.device_user_id}`}</h4>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-2">
                   {selected.mapping_status === 'device_only' && (
                     <>
                       <Button variant="success" size="xs" onClick={() => openLinkUser(selected)}>Link AMS employee</Button>
