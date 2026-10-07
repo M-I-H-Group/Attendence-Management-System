@@ -1,0 +1,106 @@
+import { useEffect, useState } from 'react';
+import api from '../../services/api';
+import Badge from '../../components/ui/Badge';
+import Button from '../../components/ui/Button';
+import EmptyState from '../../components/ui/EmptyState';
+import { LoadingScreen } from '../../components/ui/Spinner';
+
+function displayValue(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  if (value instanceof Date) return value.toLocaleString();
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
+
+export default function DeviceOverviewPanel({ device, onError }) {
+  const [info, setInfo] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  async function loadInfo() {
+    if (!device?.id || !device?.is_online) {
+      setInfo(null);
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await api.get(`/devices/${device.id}/info`);
+      setInfo(res.data.info || null);
+    } catch (err) {
+      onError?.(err.response?.data?.error || 'Unable to read device information');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadInfo();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [device?.id, device?.is_online]);
+
+  if (!device) return null;
+
+  if (!device.is_online) {
+    return (
+      <section className="card overflow-hidden">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">Device Overview</h3>
+            <p className="card-subtitle">{device.name} · {device.ip_address}:{device.port}</p>
+          </div>
+          <Badge variant="gray">Offline</Badge>
+        </div>
+        <EmptyState title="Connect the device to read live information" message="Connectivity testing is non-destructive and does not import attendance." />
+      </section>
+    );
+  }
+
+  return (
+    <section className="card overflow-hidden">
+      <div className="card-header">
+        <div>
+          <div className="flex items-center gap-2">
+            <h3 className="card-title">Device Overview</h3>
+            <Badge variant="green" dot>Connected</Badge>
+          </div>
+          <p className="card-subtitle">{device.name} · {device.ip_address}:{device.port}</p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={loadInfo} loading={loading}>Refresh device info</Button>
+      </div>
+
+      {loading && !info ? <LoadingScreen message="Reading device information..." /> : (
+        <div className="p-5">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {[
+              ['Configured Model', device.model],
+              ['Device Name', info?.device_name],
+              ['Firmware', info?.version],
+              ['Platform', info?.platform],
+              ['Operating System', info?.os],
+              ['Vendor', info?.vendor],
+              ['MAC Address', info?.mac_address],
+              ['Attendance Records', info?.attendance_size],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-2xl border border-gray-200 bg-gray-50/60 p-4 min-w-0">
+                <p className="text-[11px] uppercase tracking-wide font-semibold text-gray-400">{label}</p>
+                <p className="mt-1 text-sm font-semibold text-gray-800 break-words">{displayValue(value)}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-4 rounded-2xl border border-gray-200 bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Device clock</p>
+                <p className="text-sm font-medium text-gray-800 mt-1">{info?.device_time ? new Date(info.device_time).toLocaleString() : '—'}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Last heartbeat</p>
+                <p className="text-sm font-medium text-gray-800 mt-1">{info?.connection?.lastPingAt ? new Date(info.connection.lastPingAt).toLocaleString() : '—'}</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
