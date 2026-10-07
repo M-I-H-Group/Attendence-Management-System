@@ -177,6 +177,33 @@ function runMigrations() {
     CREATE INDEX IF NOT EXISTS idx_employee_check_time ON attendance_records(employee_id, check_time);
     CREATE INDEX IF NOT EXISTS idx_emp_time_type ON attendance_records(employee_id, check_time, check_type);
 
+    CREATE TABLE IF NOT EXISTS attendance_audit_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      attendance_record_id INTEGER NOT NULL,
+      employee_id INTEGER NOT NULL,
+      action TEXT NOT NULL CHECK(action IN ('update', 'delete')),
+      reason TEXT NOT NULL,
+      before_json TEXT NOT NULL,
+      after_json TEXT,
+      metadata_json TEXT,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_attendance_audit_record ON attendance_audit_log(attendance_record_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_attendance_audit_employee ON attendance_audit_log(employee_id, created_at);
+
+    CREATE TRIGGER IF NOT EXISTS trg_attendance_audit_no_update
+    BEFORE UPDATE ON attendance_audit_log
+    BEGIN
+      SELECT RAISE(ABORT, 'attendance audit log is immutable');
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_attendance_audit_no_delete
+    BEFORE DELETE ON attendance_audit_log
+    BEGIN
+      SELECT RAISE(ABORT, 'attendance audit log is immutable');
+    END;
+
     CREATE TABLE IF NOT EXISTS holidays (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
