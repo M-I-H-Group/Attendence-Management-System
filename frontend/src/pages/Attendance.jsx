@@ -885,6 +885,20 @@ export default function Attendance() {
             </Button>
           </div>
         </div>
+
+        <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-medium text-slate-900">Related analysis</p>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Secondary attendance views stay out of primary navigation but remain available here.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link to="/punctuality" className="btn-secondary btn-sm">Punctuality</Link>
+            <Link to="/monthly-summary" className="btn-secondary btn-sm">Monthly summary</Link>
+            <Link to="/leaves" className="btn-secondary btn-sm">Leave review</Link>
+          </div>
+        </div>
       </Card>
 
       <Modal open={showAdd} title="Add Attendance Record" subtitle="Manually create a single attendance entry" onClose={() => { setShowAdd(false); setError(''); }} footer={
