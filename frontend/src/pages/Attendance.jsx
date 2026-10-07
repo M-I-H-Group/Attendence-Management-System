@@ -45,7 +45,7 @@ export default function Attendance() {
   const [bulkDeleteDialog, setBulkDeleteDialog] = useState({ open: false });
   const [deleteReason, setDeleteReason] = useState('');
   const [exporting, setExporting] = useState(false);
-  const [recordView, setRecordView] = useState('day');
+  const [recordView, setRecordView] = useState('records');
   const [dailySummary, setDailySummary] = useState([]);
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [expandedEmp, setExpandedEmp] = useState(null);
@@ -1157,9 +1157,9 @@ export default function Attendance() {
           </div>
         </div>
       ) : (
-        <div className="card overflow-hidden">
+        <div className="attendance-records-card">
           <div className="table-wrap">
-            <table className="table">
+            <table className="attendance-records-table">
               <thead>
                 <tr>
                   <th className="th w-10"><input type="checkbox" checked={selected.size === records.length && records.length > 0} onChange={toggleSelectAll} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" /></th>
