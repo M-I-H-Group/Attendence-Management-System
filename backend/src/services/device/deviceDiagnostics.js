@@ -1,0 +1,37 @@
+const ZKTecoDevice = require('./zkteco');
+const { isValidIp } = require('../../utils/validate');
+
+function normalizePort(value) {
+  const port = Number.parseInt(value ?? 4370, 10);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('Port must be between 1 and 65535.');
+  }
+  return port;
+}
+
+async function testConnection({ ip_address, port = 4370, timeoutMs = 5000 }) {
+  if (!isValidIp(ip_address)) throw new Error('Invalid IP address format.');
+  const normalizedPort = normalizePort(port);
+  const device = new ZKTecoDevice(ip_address, normalizedPort);
+  const startedAt = Date.now();
+
+  try {
+    const connection = await device.connect(timeoutMs, 1);
+    await device.ping();
+    let deviceTime = null;
+    try { deviceTime = await device.zk.getTime(); } catch (_) {}
+    return {
+      reachable: true,
+      handshake: true,
+      ip_address,
+      port: normalizedPort,
+      latency_ms: Date.now() - startedAt,
+      session_id: connection.sessionId || 0,
+      device_time: deviceTime || null,
+    };
+  } finally {
+    try { await device.disconnect(); } catch (_) {}
+  }
+}
+
+module.exports = { testConnection, normalizePort };
