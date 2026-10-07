@@ -2,8 +2,8 @@ import { useEffect, useId, useRef } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 
 const FOCUSABLE = [
-  'a[href]',
   'button:not([disabled])',
+  '[href]',
   'input:not([disabled])',
   'select:not([disabled])',
   'textarea:not([disabled])',
@@ -12,45 +12,37 @@ const FOCUSABLE = [
 
 export default function Modal({ open = true, title, subtitle, onClose, footer, children, width = 'max-w-lg' }) {
   const reduceMotion = useReducedMotion();
-  const modalRef = useRef(null);
-  const onCloseRef = useRef(onClose);
+  const dialogRef = useRef(null);
   const titleId = useId();
   const subtitleId = useId();
 
   useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
-
-  useEffect(() => {
     if (!open) return undefined;
 
-    const previousFocus = document.activeElement;
+    const previouslyFocused = document.activeElement;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
     const focusTimer = window.setTimeout(() => {
-      const node = modalRef.current;
-      if (!node) return;
-      const preferred = node.querySelector('[autofocus]') || node.querySelector(FOCUSABLE);
-      (preferred || node).focus?.();
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const firstFocusable = dialog.querySelector(FOCUSABLE);
+      (firstFocusable || dialog).focus();
     }, 0);
 
     const handler = (event) => {
       if (event.key === 'Escape') {
-        onCloseRef.current?.();
+        onClose?.();
         return;
       }
+
       if (event.key !== 'Tab') return;
-
-      const node = modalRef.current;
-      if (!node) return;
-      const focusable = [...node.querySelectorAll(FOCUSABLE)].filter(
-        (element) => !element.hasAttribute('hidden') && element.getAttribute('aria-hidden') !== 'true'
-      );
-
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const focusable = Array.from(dialog.querySelectorAll(FOCUSABLE));
       if (focusable.length === 0) {
         event.preventDefault();
-        node.focus();
+        dialog.focus();
         return;
       }
 
@@ -70,31 +62,31 @@ export default function Modal({ open = true, title, subtitle, onClose, footer, c
       window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', handler);
       document.body.style.overflow = previousOverflow;
-      if (previousFocus instanceof HTMLElement && document.contains(previousFocus)) {
-        previousFocus.focus();
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+        previouslyFocused.focus();
       }
     };
-  }, [open]);
+  }, [open, onClose]);
 
   return (
     <AnimatePresence>
       {open && (
         <motion.div
           className="modal-backdrop"
-          onMouseDown={(e) => e.target === e.currentTarget && onCloseRef.current?.()}
+          onMouseDown={(event) => event.target === event.currentTarget && onClose?.()}
           initial={reduceMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: reduceMotion ? 0.01 : 0.18 }}
         >
           <motion.div
-            ref={modalRef}
-            tabIndex={-1}
+            ref={dialogRef}
             className={`modal ${width}`}
             role="dialog"
             aria-modal="true"
             aria-labelledby={title ? titleId : undefined}
             aria-describedby={subtitle ? subtitleId : undefined}
+            tabIndex={-1}
             initial={reduceMotion ? false : { opacity: 0, y: 18, scale: 0.975 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.985 }}
@@ -121,7 +113,7 @@ export default function Modal({ open = true, title, subtitle, onClose, footer, c
               )}
             </div>
             <div className="px-6 py-5">{children}</div>
-            {footer && <div className="px-6 py-4 bg-slate-50/80 rounded-b-3xl border-t border-slate-100 flex flex-wrap items-center justify-end gap-2">{footer}</div>}
+            {footer && <div className="px-6 py-4 bg-slate-50/80 rounded-b-3xl border-t border-slate-100 flex items-center justify-end gap-2">{footer}</div>}
           </motion.div>
         </motion.div>
       )}
