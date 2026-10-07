@@ -240,7 +240,7 @@ export default function Devices() {
         setActiveDevice((current) => current ? {
           ...current,
           is_online: false,
-          sync_status: { ...(current.sync_status || {}), status: 'disconnected' },
+          sync_status: { ...current.sync_status, status: 'disconnected' },
         } : current);
         setDeviceLogs([]);
         setSyncResult(null);
