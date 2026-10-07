@@ -17,7 +17,6 @@ test('ZKTeco device information uses a dedicated sequential command session', as
     'getPlatform',
     'getOS',
     'getTime',
-    'getAttendanceSize',
     'getVendor',
     'getMacAddress',
   ];
@@ -33,7 +32,7 @@ test('ZKTeco device information uses a dedicated sequential command session', as
     maxConcurrentCalls = Math.max(maxConcurrentCalls, activeCalls);
     await new Promise((resolve) => setTimeout(resolve, 1));
     activeCalls -= 1;
-    return method;
+    return method === 'getInfo' ? { logCounts: 42 } : method;
   }]));
 
   adapter.connected = true;
@@ -56,6 +55,7 @@ test('ZKTeco device information uses a dedicated sequential command session', as
   assert.equal(disconnectCount, 1);
   assert.equal(info.version, 'getDeviceVersion');
   assert.equal(info.device_name, 'getDeviceName');
+  assert.equal(info.attendance_size, 42);
   assert.equal(info.mac_address, 'getMacAddress');
 });
 
