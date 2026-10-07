@@ -13,8 +13,13 @@ const FOCUSABLE = [
 export default function Modal({ open = true, title, subtitle, onClose, footer, children, width = 'max-w-lg' }) {
   const reduceMotion = useReducedMotion();
   const dialogRef = useRef(null);
+  const onCloseRef = useRef(onClose);
   const titleId = useId();
   const subtitleId = useId();
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -32,7 +37,7 @@ export default function Modal({ open = true, title, subtitle, onClose, footer, c
 
     const handler = (event) => {
       if (event.key === 'Escape') {
-        onClose?.();
+        onCloseRef.current?.();
         return;
       }
 
@@ -66,7 +71,7 @@ export default function Modal({ open = true, title, subtitle, onClose, footer, c
         previouslyFocused.focus();
       }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   return (
     <AnimatePresence>
