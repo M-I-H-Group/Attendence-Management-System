@@ -5,7 +5,7 @@ const connectionManager = require('../services/device/connectionManager');
 const { getCachedSettings } = require('../services/settings');
 const { startAutoSync, stopAutoSync, getAutoSyncStatus } = require('../services/device/syncService');
 const { parseId, isValidIp } = require('../utils/validate');
-const { testConnection, normalizePort, getDeviceInformation } = require('../services/device/deviceDiagnostics');
+const { testConnection, normalizePort, getDeviceInformation, managedConnectionTestResult } = require('../services/device/deviceDiagnostics');
 
 
 async function testDeviceConnection(req, res) {
@@ -32,6 +32,19 @@ async function testSavedDeviceConnection(req, res) {
     if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
     const device = deviceRepository.findById(id);
     if (!device) return res.status(404).json({ error: 'Device not found.' });
+
+    // Do not open a second ZKTeco socket when this device is already held by
+    // the realtime ConnectionManager. Some terminals allow only one active
+    // command/session reliably, so a second handshake can fail even while the
+    // managed realtime session is healthy.
+    const managedResult = managedConnectionTestResult(connectionManager.getStatus(id));
+    if (managedResult) {
+      return res.json({
+        message: 'Device is already connected through the managed realtime session.',
+        result: managedResult,
+      });
+    }
+
     const result = await testConnection({ ip_address: device.ip_address, port: device.port });
     res.json({ message: 'Device is reachable and responded to the ZKTeco handshake.', result });
   } catch (error) {
