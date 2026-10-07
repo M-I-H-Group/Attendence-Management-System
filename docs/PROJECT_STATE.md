@@ -1231,3 +1231,50 @@ Fix:
 - focus setup/cleanup now depends only on modal `open` state
 - Escape still invokes the latest callback
 - no page business logic, APIs, attendance logic, or form state contracts changed
+
+
+---
+
+## Stabilization execution — core correctness phases 0–4
+
+Baseline source branch: `feature/device-management-ui-modernization`
+Baseline source commit: `ba6423d31cc5f8379f7160af6d0a78e15a773fa5`
+Implementation branch: `stabilization/core-correctness-0-4`
+
+### Phase 0 — baseline freeze
+- created an isolated stabilization branch from the audited feature head
+- no merge, deployment, history rewrite, or database mutation
+- frontend redesign work is intentionally deferred until correctness contracts are stabilized
+
+### Phase 1 — contract test foundation
+Added pure request-contract normalization for attendance bulk actions and regression tests for:
+- strict calendar dates
+- current UI bulk mark payload
+- legacy bulk mark compatibility
+- exact-record bulk delete payload
+- legacy employee/date-range bulk delete compatibility
+- punctuality profiles
+
+### Phase 2 — attendance bulk API repair
+Backend now accepts the current frontend contract:
+- `employee_ids`
+- `date`
+- optional `check_in_time`
+- optional `check_out_time`
+- `notes`
+- `is_overtime`
+
+Legacy `check_type` requests remain supported.
+
+Bulk delete now supports exact attendance record `ids` used by the UI while retaining the legacy employee/date-range mode.
+
+Manual bulk insertion explicitly skips exact duplicate employee/time/type/overtime punches instead of relying on `INSERT OR IGNORE` without a matching uniqueness constraint.
+
+### Phase 4 — punctuality correctness
+Daily summary now calls `classifyPunctuality()` using its actual object contract.
+Late state derives from the configured late threshold and the service result.
+Range aggregation uses `key`, `bucket`, and `diff_minutes` consistently.
+The range endpoint temporarily returns both `employees` and `summary` for compatibility with current and older clients.
+
+### Verification requirement
+Run `cd backend && npm test` locally before merging this stabilization batch.
