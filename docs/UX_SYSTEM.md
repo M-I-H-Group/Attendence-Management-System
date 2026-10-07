@@ -173,3 +173,20 @@ Devices:
 - use aligned Overview / Users & Mappings / Activity sections inside that workspace
 - do not place device panels inside the page-header action area
 - preserve Pull Logs/Test/connection actions as directly discoverable operations
+
+
+## Accessibility and loading
+
+- provide a keyboard-visible Skip to main content link
+- closed mobile navigation must not remain keyboard-focusable or exposed to assistive technology
+- keep the desktop navigation available even when the mobile drawer state is closed
+- every standalone checkbox needs an accessible name; wrapping labels are acceptable
+- retain modal focus trapping/restoration and visible keyboard focus styles
+- route-level loading must use an accessible status/loading state
+
+## Performance
+
+- page routes are code-split with `React.lazy`
+- keep the application shell eager
+- do not silence bundle warnings by raising warning thresholds unless there is a documented reason
+- if a lazy page chunk remains too large, split its heaviest feature/dependency rather than moving it back into the main bundle
