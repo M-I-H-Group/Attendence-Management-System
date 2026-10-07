@@ -11,6 +11,9 @@ import PageHeader from '../components/ui/PageHeader';
 import StatCard from '../components/ui/StatCard';
 import { Input, Select } from '../components/ui/Input';
 import EmptyState from '../components/ui/EmptyState';
+import Alert from '../components/ui/Alert';
+import Card from '../components/ui/Card';
+import Toolbar from '../components/ui/Toolbar';
 import { LoadingScreen } from '../components/ui/Spinner';
 
 const ICONS = {
@@ -571,153 +574,317 @@ export default function Attendance() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Attendance Records"
-        subtitle={`${rangeLabel} · ${records.length} records`}
+        title="Records"
+        subtitle={`${rangeLabel} · ${records.length} punch record${records.length === 1 ? '' : 's'}`}
         actions={
           <>
-            {recordView === 'records' && selected.size > 0 && (
-              <Button variant="danger" size="sm" onClick={handleBulkDelete}>{ICONS.trash} Delete ({selected.size})</Button>
-            )}
-            <Button variant="secondary" size="sm" onClick={() => { setBulkSearch(''); setShowBulkMark(true); }} className="!text-purple-700 !border-purple-300 !bg-purple-50 hover:!bg-purple-100">{ICONS.bulk} Bulk Mark</Button>
-            <Button variant="primary" size="sm" onClick={() => setShowAdd(true)}>{ICONS.add} Add Record</Button>
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="flex items-center gap-1.5">
-                <span className="text-[10px] font-medium text-gray-400 uppercase">Data</span>
-                <select value={exportData} onChange={(e) => setExportData(e.target.value)}
-                  className="text-xs border border-gray-200 rounded-md px-2 py-1.5 bg-white text-gray-700 focus:outline-none focus:ring-1 focus:ring-blue-500">
-                  <option value="both">Organized + Raw</option>
-                  <option value="organized">Organized</option>
-                  <option value="raw">Raw</option>
-                </select>
-              </label>
-              <button onClick={() => handleExportAttendance('xlsx')} disabled={exporting || period === 'all' || !!rangeValidationError}
-                title={period === 'all' ? 'Choose a date period to export' : 'Export the selected date period'}
-                className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 rounded disabled:opacity-50">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-                {exporting ? '...' : 'Excel'}
-              </button>
-              <button onClick={() => handleExportAttendance('csv')} disabled={exporting || period === 'all' || !!rangeValidationError}
-                title={period === 'all' ? 'Choose a date period to export' : 'Export the selected date period'}
-                className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded disabled:opacity-50">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-                CSV
-              </button>
-            </div>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setBulkSearch('');
+                setShowBulkMark(true);
+              }}
+            >
+              {ICONS.bulk}
+              Bulk mark
+            </Button>
+            <Button onClick={() => setShowAdd(true)}>
+              {ICONS.add}
+              Add record
+            </Button>
           </>
         }
       />
 
       {error && (
-        <div className="card !p-4 flex items-center gap-3 border-red-200 bg-red-50">
-          <svg className="w-5 h-5 text-red-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4.5c-.77-.833-2.694-.833-3.464 0L3.34 16.5c-.77.833.192 2.5 1.732 2.5z" /></svg>
-          <p className="text-red-600 text-sm flex-1">{error}</p>
-          <Button variant="ghost" size="sm" onClick={() => setError('')}>Dismiss</Button>
+        <Alert
+          variant="danger"
+          title="Attendance action failed"
+          actions={<Button variant="ghost" size="sm" onClick={() => setError('')}>Dismiss</Button>}
+        >
+          {error}
+        </Alert>
+      )}
+
+      {rangeValidationError && (
+        <Alert variant="warning" title="Date range needs attention">
+          {rangeValidationError}
+        </Alert>
+      )}
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard label="Punch records" value={records.length} accent="blue" />
+        <StatCard label="Employees" value={uniqueEmployees} accent="indigo" />
+        <StatCard label="Check-ins" value={totalCheckIns} accent="green" />
+        <StatCard label="Check-outs" value={totalCheckOuts} accent="blue" />
+      </div>
+
+      <Card
+        title="View and period"
+        subtitle="Choose how attendance is organized, then narrow the date range and employee scope."
+      >
+        <div className="space-y-5">
+          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+            <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1" role="group" aria-label="Record views">
+              {period === 'day' && (
+                <button
+                  type="button"
+                  aria-pressed={recordView === 'day'}
+                  onClick={() => setRecordView('day')}
+                  className={tabBtn(recordView === 'day')}
+                >
+                  Day summary
+                </button>
+              )}
+              <button
+                type="button"
+                aria-pressed={recordView === 'records'}
+                onClick={() => setRecordView('records')}
+                className={tabBtn(recordView === 'records')}
+              >
+                Punch records
+              </button>
+              <button
+                type="button"
+                aria-pressed={recordView === 'employees'}
+                onClick={() => setRecordView('employees')}
+                className={tabBtn(recordView === 'employees')}
+              >
+                Employee summary
+              </button>
+            </div>
+
+            <p className="max-w-xl text-sm leading-6 text-slate-500">
+              {recordView === 'day'
+                ? 'Daily attendance status, hours, punch sessions, and HR day corrections.'
+                : recordView === 'employees'
+                  ? 'Period totals grouped by employee for quick review.'
+                  : 'Every raw punch in the selected period. This is the audit-friendly record view.'}
+            </p>
+          </div>
+
+          <div className="border-t border-slate-100 pt-5">
+            <div className="flex flex-col gap-4 xl:flex-row xl:items-end">
+              <div>
+                <label className="label">Period</label>
+                <div className="flex flex-wrap gap-1" role="group" aria-label="Attendance period">
+                  {[
+                    ['day', 'Day'],
+                    ['week', 'Week'],
+                    ['month', 'Month'],
+                    ['custom', 'Custom'],
+                    ['all', 'All'],
+                  ].map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => {
+                        setPeriod(key);
+                        setRecordView(key === 'day' ? 'day' : 'records');
+                      }}
+                      aria-pressed={period === key}
+                      className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${period === key
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {(period === 'day' || period === 'week' || period === 'month') && (
+                <div className="w-full sm:w-52">
+                  <label className="label">{period === 'day' ? 'Date' : 'Reference date'}</label>
+                  <div className="flex items-center overflow-hidden rounded-lg border border-slate-300 bg-white">
+                    {period !== 'day' && (
+                      <button
+                        type="button"
+                        onClick={() => shiftPeriod(-1)}
+                        className="px-2.5 py-2.5 text-slate-500 hover:bg-slate-50"
+                        aria-label="Previous period"
+                      >
+                        ‹
+                      </button>
+                    )}
+                    {isBs ? (
+                      <BsDatePicker
+                        value={date ? adToBs(date) : ''}
+                        onChange={(bs) => setDate(bsToAd(bs))}
+                        className="flex-1"
+                      />
+                    ) : (
+                      <input
+                        type="date"
+                        value={date}
+                        onChange={(event) => setDate(event.target.value)}
+                        className="min-w-0 flex-1 px-3 py-2.5 text-sm outline-none"
+                      />
+                    )}
+                    {period !== 'day' && (
+                      <button
+                        type="button"
+                        onClick={() => shiftPeriod(1)}
+                        className="border-l border-slate-200 px-2.5 py-2.5 text-slate-500 hover:bg-slate-50"
+                        aria-label="Next period"
+                      >
+                        ›
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {period === 'custom' && (
+                <div className="flex flex-wrap items-end gap-3">
+                  <div>
+                    <label className="label">From</label>
+                    {isBs ? (
+                      <BsDatePicker
+                        value={customFrom ? adToBs(customFrom) : ''}
+                        onChange={(bs) => setCustomFrom(bsToAd(bs))}
+                        className="!w-40"
+                      />
+                    ) : (
+                      <input
+                        type="date"
+                        value={customFrom}
+                        onChange={(event) => setCustomFrom(event.target.value)}
+                        className="input !w-40"
+                      />
+                    )}
+                  </div>
+                  <div>
+                    <label className="label">To</label>
+                    {isBs ? (
+                      <BsDatePicker
+                        value={customTo ? adToBs(customTo) : ''}
+                        onChange={(bs) => setCustomTo(bsToAd(bs))}
+                        className="!w-40"
+                      />
+                    ) : (
+                      <input
+                        type="date"
+                        value={customTo}
+                        onChange={(event) => setCustomTo(event.target.value)}
+                        className="input !w-40"
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {period === 'all' && (
+                <p className="pb-2 text-sm text-slate-500">Showing records across all available dates.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <Toolbar
+        trailing={
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              loadRecords();
+              if (recordView === 'day') loadDailySummary();
+            }}
+          >
+            {ICONS.refresh}
+            Refresh
+          </Button>
+        }
+      >
+        <select
+          value={filterDept}
+          onChange={(event) => setFilterDept(event.target.value)}
+          className="select sm:!w-52"
+          aria-label="Filter by department"
+        >
+          <option value="">All departments</option>
+          {departments.map((department) => (
+            <option key={department.id} value={department.id}>{department.name}</option>
+          ))}
+        </select>
+
+        <select
+          value={filterEmp}
+          onChange={(event) => setFilterEmp(event.target.value)}
+          className="select sm:!w-56"
+          aria-label="Filter by employee"
+        >
+          <option value="">All employees</option>
+          {employees.map((employee) => (
+            <option key={employee.id} value={employee.id}>
+              {employee.employee_id} · {employee.first_name} {employee.last_name}
+            </option>
+          ))}
+        </select>
+      </Toolbar>
+
+      {recordView === 'records' && selected.size > 0 && (
+        <div className="sticky top-20 z-10 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 shadow-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-semibold text-blue-900">
+                {selected.size} record{selected.size === 1 ? '' : 's'} selected
+              </p>
+              <p className="mt-0.5 text-xs text-blue-700">
+                Bulk delete requires an audit reason and is logged by the backend.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>Clear selection</Button>
+              <Button variant="danger" size="sm" onClick={handleBulkDelete}>
+                {ICONS.trash}
+                Delete selected
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <StatCard label="Total Records" value={records.length} accent="blue"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>} />
-        <StatCard label="Employees" value={uniqueEmployees} accent="indigo"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg>} />
-        <StatCard label="Check Ins" value={totalCheckIns} accent="green"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>} />
-        <StatCard label="Check Outs" value={totalCheckOuts} accent="blue"
-          icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 14l2-2m0 0l2-2m-2 2l2-2m-2 2l-2-2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>} />
-      </div>
-
-      <div className="card p-4">
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="flex flex-wrap bg-gray-100 rounded-lg p-0.5" role="group" aria-label="Record views">
-            {period === 'day' && (
-              <button type="button" aria-pressed={recordView === 'day'} onClick={() => setRecordView('day')} className={tabBtn(recordView === 'day')}>Day Summary</button>
-            )}
-            <button type="button" aria-pressed={recordView === 'records'} onClick={() => setRecordView('records')} className={tabBtn(recordView === 'records')}>Punch Records</button>
-            <button type="button" aria-pressed={recordView === 'employees'} onClick={() => setRecordView('employees')} className={tabBtn(recordView === 'employees')}>Employee Summary</button>
-          </div>
-          <p className="text-[11px] text-gray-400 leading-snug max-w-xs">
-            {recordView === 'day'
-              ? 'Organized day view — see attendance status, working hours, and punch sessions.'
-              : recordView === 'employees'
-                ? 'Period totals grouped by employee. Sort by employee, active days, record count, or latest punch.'
-                : 'Every punch in the selected period. Sort by employee or date and time.'}
-          </p>
-          <div className="flex-1" />
-          <div className="w-full flex flex-wrap items-end gap-3">
-            <div>
-              <label className="label">Period</label>
-              <div className="flex flex-wrap gap-1" role="group" aria-label="Attendance period">
-                {[
-                  ['day', 'Day'],
-                  ['week', 'Week'],
-                  ['month', 'Month'],
-                  ['custom', 'Custom'],
-                  ['all', 'All'],
-                ].map(([key, label]) => (
-                  <button key={key} type="button" onClick={() => {
-                    setPeriod(key);
-                    setRecordView(key === 'day' ? 'day' : 'records');
-                  }} aria-pressed={period === key}
-                    className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${period === key ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            {(period === 'day' || period === 'week' || period === 'month') && (
-              <div className="w-48">
-                <label className="label">{period === 'day' ? 'Date' : 'Reference date'}</label>
-                <div className="flex items-center rounded-lg border border-gray-200 bg-white overflow-hidden">
-                  {period !== 'day' && (
-                    <button type="button" onClick={() => shiftPeriod(-1)} title="Previous period" aria-label="Previous period" className="px-2 py-2 text-gray-500 hover:bg-gray-100">
-                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
-                    </button>
-                  )}
-                  {isBs ? (
-                    <BsDatePicker value={date ? adToBs(date) : ''} onChange={(bs) => setDate(bsToAd(bs))} className="flex-1" />
-                  ) : (
-                    <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="flex-1 min-w-0 px-2 py-2 text-xs focus:outline-none" />
-                  )}
-                  {period !== 'day' && (
-                    <button type="button" onClick={() => shiftPeriod(1)} title="Next period" aria-label="Next period" className="px-2 py-2 text-gray-500 hover:bg-gray-100 border-l border-gray-200">
-                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-            {period === 'custom' && (
-              <div className="flex flex-wrap items-end gap-2">
-                <div><label className="label">From</label>{isBs
-                  ? <BsDatePicker value={customFrom ? adToBs(customFrom) : ''} onChange={(bs) => setCustomFrom(bsToAd(bs))} className="!w-36" />
-                  : <input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="input !w-36" />}</div>
-                <div><label className="label">To</label>{isBs
-                  ? <BsDatePicker value={customTo ? adToBs(customTo) : ''} onChange={(bs) => setCustomTo(bsToAd(bs))} className="!w-36" />
-                  : <input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="input !w-36" />}</div>
-              </div>
-            )}
-            {period === 'all' && <p className="text-xs text-gray-500 py-2">Showing records across all dates</p>}
-            {rangeValidationError && <p className="text-xs text-red-600 py-2" role="alert">{rangeValidationError}</p>}
-          <div className="w-44">
-            <label className="label">Department</label>
-            <select value={filterDept} onChange={(e) => setFilterDept(e.target.value)} className="select">
-              <option value="">All departments</option>
-              {departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+      <Card
+        title="Export"
+        subtitle={period === 'all'
+          ? 'Choose a bounded date period before exporting attendance.'
+          : 'Download organized attendance, raw punches, or both for the selected range.'}
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <div className="sm:w-56">
+            <label className="label">Export data</label>
+            <select
+              value={exportData}
+              onChange={(event) => setExportData(event.target.value)}
+              className="select"
+            >
+              <option value="both">Organized + raw</option>
+              <option value="organized">Organized only</option>
+              <option value="raw">Raw punches only</option>
             </select>
           </div>
-            <div className="w-48">
-              <label className="label">Employee</label>
-              <select value={filterEmp} onChange={(e) => setFilterEmp(e.target.value)} className="select">
-                <option value="">All employees</option>
-                {employees.map(e => <option key={e.id} value={e.id}>{e.first_name} {e.last_name}</option>)}
-              </select>
-            </div>
-            <Button variant="secondary" size="sm" className="mb-0.5" onClick={() => { loadRecords(); if (recordView === 'day') loadDailySummary(); }}>
-              {ICONS.refresh} Refresh
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => handleExportAttendance('xlsx')}
+              loading={exporting}
+              disabled={period === 'all' || !!rangeValidationError}
+            >
+              Export Excel
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => handleExportAttendance('csv')}
+              loading={exporting}
+              disabled={period === 'all' || !!rangeValidationError}
+            >
+              Export CSV
             </Button>
           </div>
         </div>
-      </div>
+      </Card>
 
       <Modal open={showAdd} title="Add Attendance Record" subtitle="Manually create a single attendance entry" onClose={() => setShowAdd(false)} footer={
         <>
