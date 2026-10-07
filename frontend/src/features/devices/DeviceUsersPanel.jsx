@@ -28,6 +28,11 @@ export default function DeviceUsersPanel({ device, onError }) {
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState('');
   const [createForm, setCreateForm] = useState({ device_user_id: '', name: '', privilege: '0', card_no: '' });
+  const [showEdit, setShowEdit] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [editOriginalId, setEditOriginalId] = useState('');
+  const [editForm, setEditForm] = useState({ device_user_id: '', name: '', privilege: '0', card_no: '' });
 
   async function loadUsers() {
     if (!device?.id || !device?.is_online) {
@@ -45,6 +50,47 @@ export default function DeviceUsersPanel({ device, onError }) {
     }
   }
 
+
+
+  function openEditUser(user) {
+    if (!user || user.mapping_status === 'ams_only') return;
+    setEditOriginalId(user.device_user_id);
+    setEditForm({
+      device_user_id: String(user.device_user_id || ''),
+      name: user.name || '',
+      privilege: String(user.privilege ?? 0),
+      card_no: user.card_no == null ? '' : String(user.card_no),
+    });
+    setEditError('');
+    setShowEdit(true);
+  }
+
+  async function updateUser(e) {
+    e.preventDefault();
+    setEditing(true);
+    setEditError('');
+    try {
+      const payload = {
+        device_user_id: editForm.device_user_id,
+        name: editForm.name,
+        privilege: Number(editForm.privilege),
+        card_no: editForm.card_no === '' ? 0 : Number(editForm.card_no),
+      };
+      const res = await api.put(
+        `/devices/${device.id}/users/${encodeURIComponent(editOriginalId)}`,
+        payload
+      );
+      setShowEdit(false);
+      setSelectedId(res.data?.user?.device_user_id || editForm.device_user_id);
+      await loadUsers();
+    } catch (err) {
+      const details = err.response?.data?.details;
+      const firstDetail = details && Object.values(details)[0];
+      setEditError(firstDetail || err.response?.data?.error || 'Failed to update device user');
+    } finally {
+      setEditing(false);
+    }
+  }
 
   function openCreateUser() {
     setCreateForm({ device_user_id: '', name: '', privilege: '0', card_no: '' });
@@ -223,7 +269,12 @@ export default function DeviceUsersPanel({ device, onError }) {
                   <p className="text-xs uppercase tracking-wide font-semibold text-gray-400">Selected device user</p>
                   <h4 className="text-lg font-semibold text-gray-900">{selected.name || `User ${selected.device_user_id}`}</h4>
                 </div>
-                <Button variant="ghost" size="xs" onClick={() => setSelectedId(null)}>Close</Button>
+                <div className="flex items-center gap-2">
+                  {selected.mapping_status !== 'ams_only' && (
+                    <Button variant="secondary" size="xs" onClick={() => openEditUser(selected)}>Edit device user</Button>
+                  )}
+                  <Button variant="ghost" size="xs" onClick={() => setSelectedId(null)}>Close</Button>
+                </div>
               </div>
               <dl className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                 <div><dt className="text-xs text-gray-400">Device User ID</dt><dd className="font-mono font-semibold mt-1">{selected.device_user_id}</dd></div>
@@ -238,6 +289,42 @@ export default function DeviceUsersPanel({ device, onError }) {
           )}
         </>
       )}
+
+
+      <Modal
+        open={showEdit}
+        title="Edit Biometric Device User"
+        subtitle={`Update the physical record on ${device.name}. The terminal is read again before success is reported.`}
+        onClose={() => !editing && setShowEdit(false)}
+        width="max-w-xl"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setShowEdit(false)} disabled={editing}>Cancel</Button>
+            <Button type="submit" form="editDeviceUserForm" loading={editing}>Update & Verify</Button>
+          </>
+        }
+      >
+        <form id="editDeviceUserForm" onSubmit={updateUser} className="space-y-4">
+          {editError && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{editError}</div>}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Input label="Device User ID *" required className="font-mono" value={editForm.device_user_id} onChange={(e) => setEditForm({ ...editForm, device_user_id: e.target.value })} />
+            <Input label="Name on Device *" required maxLength={24} value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
+            <Select label="Privilege" value={editForm.privilege} onChange={(e) => setEditForm({ ...editForm, privilege: e.target.value })}>
+              <option value="0">User</option>
+              <option value="2">Registrar</option>
+              <option value="6">Administrator</option>
+              <option value="14">Super Admin</option>
+            </Select>
+            <Input label="Card Number" type="number" min="0" max="65535" value={editForm.card_no} onChange={(e) => setEditForm({ ...editForm, card_no: e.target.value })} />
+          </div>
+          {editOriginalId !== editForm.device_user_id && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-700">
+              Changing the Device User ID also updates this device's AMS mapping after the device confirms the new ID.
+            </div>
+          )}
+        </form>
+      </Modal>
+
 
       <Modal
         open={showCreate}
