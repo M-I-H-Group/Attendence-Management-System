@@ -1213,3 +1213,21 @@ Fix:
 - post-fix source check confirms no remaining `@apply card`, `@apply interactive-card`, or `@apply section-toolbar` usage
 
 Production build must be rerun locally after pulling this commit before the branch is considered build-verified.
+
+
+### UI focus regression fix — 2026-10-07
+
+Observed behavior:
+- modal form fields accepted one character and then lost/stole focus on the next parent render.
+
+Root cause:
+- shared `Modal.jsx` focus-management effect depended on `onClose`
+- pages commonly pass inline callbacks such as `onClose={() => setShowForm(false)}`
+- every controlled-input keystroke re-rendered the parent, produced a new callback identity, cleaned up/restarted the modal focus effect, and moved focus again
+
+Fix:
+- commit `1f01bed5737ec54724fec549b51d82cf2bee23d6`
+- latest `onClose` is stored in a ref
+- focus setup/cleanup now depends only on modal `open` state
+- Escape still invokes the latest callback
+- no page business logic, APIs, attendance logic, or form state contracts changed
