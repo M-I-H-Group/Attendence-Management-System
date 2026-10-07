@@ -97,6 +97,97 @@ function getMappingRows(deviceId) {
   ).all(deviceId);
 }
 
+
+async function updateDeviceUser(deviceId, currentDeviceUserId, payload) {
+  const validation = validateDeviceUserPayload(payload, { partial: true });
+  if (!validation.valid) {
+    const error = new Error('Invalid device user data.');
+    error.statusCode = 400;
+    error.details = validation.errors;
+    throw error;
+  }
+
+  return withDeviceMutation(deviceId, async () => {
+    const { device, connector, users } = await getConnectorAndRawUsers(deviceId);
+    const existing = findRawUser(users, currentDeviceUserId);
+    if (!existing) {
+      const error = new Error('Device user not found.');
+      error.statusCode = 404;
+      throw error;
+    }
+
+    const input = validation.value;
+    const nextUserId = input.device_user_id || String(existing.userId);
+    if (nextUserId !== String(existing.userId) && findRawUser(users, nextUserId)) {
+      const error = new Error(`Device user ID ${nextUserId} already exists.`);
+      error.statusCode = 409;
+      throw error;
+    }
+
+    const mapping = db().prepare(
+      'SELECT * FROM device_user_mapping WHERE device_id = ? AND device_user_id = ?'
+    ).get(deviceId, String(existing.userId));
+
+    if (mapping && nextUserId !== String(existing.userId)) {
+      const mappingConflict = db().prepare(
+        'SELECT id FROM device_user_mapping WHERE device_id = ? AND device_user_id = ? AND id <> ?'
+      ).get(deviceId, nextUserId, mapping.id);
+      if (mappingConflict) {
+        const error = new Error(`Device user ID ${nextUserId} is already mapped.`);
+        error.statusCode = 409;
+        throw error;
+      }
+    }
+
+    const nextName = input.name ?? String(existing.name || '').trim();
+    const nextPrivilege = input.privilege ?? Number.parseInt(existing.role, 10) || 0;
+    const rawCard = input.card_no ?? existing.cardno ?? 0;
+    const nextCard = Number.parseInt(rawCard, 10) || 0;
+    const password = existing.password || '';
+    const uid = Number.parseInt(existing.uid, 10);
+
+    await connector.setDeviceUser(uid, nextUserId, nextName, password, nextPrivilege, nextCard);
+
+    const verifyResult = await connector.getDeviceUsers();
+    const verifiedRaw = findRawUser(verifyResult?.data || [], nextUserId);
+    if (!verifiedRaw) throw new Error('Device did not confirm the updated user.');
+
+    if (mapping) {
+      db().prepare(
+        `UPDATE device_user_mapping
+            SET device_user_id = ?, device_user_name = ?, sync_status = 'synced', updated_at = datetime('now')
+          WHERE id = ?`
+      ).run(nextUserId, nextName, mapping.id);
+
+      const mappingCount = db().prepare(
+        'SELECT COUNT(*) AS cnt FROM device_user_mapping WHERE employee_id = ?'
+      ).get(mapping.employee_id);
+      const employee = db().prepare('SELECT device_enroll_id FROM employees WHERE id = ?').get(mapping.employee_id);
+      if (mappingCount?.cnt === 1 && String(employee?.device_enroll_id || '') === String(existing.userId)) {
+        db().prepare(
+          "UPDATE employees SET device_enroll_id = ?, device_display_name = ?, updated_at = datetime('now') WHERE id = ?"
+        ).run(nextUserId, nextName, mapping.employee_id);
+      }
+    }
+
+    const verifiedMapping = db().prepare(
+      `SELECT dum.*, e.employee_id AS emp_code, e.first_name || ' ' || e.last_name AS emp_name
+         FROM device_user_mapping dum
+         JOIN employees e ON e.id = dum.employee_id
+        WHERE dum.device_id = ? AND dum.device_user_id = ?`
+    ).get(deviceId, nextUserId) || null;
+
+    const updated = buildDeviceUserDto(verifiedRaw, verifiedMapping);
+    connectionManager.emitEvent('device:user-updated', {
+      deviceId: Number(deviceId),
+      deviceName: device.name,
+      previousDeviceUserId: String(existing.userId),
+      user: updated,
+    });
+    return updated;
+  });
+}
+
 async function getDeviceUsers(deviceId) {
   const device = deviceRepository.findById(deviceId);
   if (!device) throw new Error('Device not found');
@@ -165,4 +256,5 @@ module.exports = {
   getDeviceUsers,
   getDeviceReconciliation,
   createDeviceUser,
+  updateDeviceUser,
 };
