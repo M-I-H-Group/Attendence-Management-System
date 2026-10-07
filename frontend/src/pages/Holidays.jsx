@@ -12,6 +12,7 @@ import { Input } from '../components/ui/Input';
 import Badge from '../components/ui/Badge';
 import EmptyState from '../components/ui/EmptyState';
 import { LoadingScreen } from '../components/ui/Spinner';
+import { useToast } from '../context/ToastContext';
 
 export default function Holidays() {
   const [holidays, setHolidays] = useState([]);
@@ -23,6 +24,7 @@ export default function Holidays() {
   const [form, setForm] = useState({ name: '', date: '', description: '', is_recurring: false });
   const [deleteDialog, setDeleteDialog] = useState({ open: false, id: null, name: '' });
   const { isBs, fmtDateShortDisp } = useDateSystem();
+  const toast = useToast();
 
   async function load() {
     try { const res = await api.get('/holidays'); setHolidays(res.data.holidays); }
@@ -47,8 +49,13 @@ export default function Holidays() {
   async function handleSubmit(e) {
     e.preventDefault(); setError(''); setSaving(true);
     try {
-      if (editingId) await api.put(`/holidays/${editingId}`, form);
-      else await api.post('/holidays', form);
+      if (editingId) {
+        await api.put(`/holidays/${editingId}`, form);
+        toast.success('Holiday updated.');
+      } else {
+        await api.post('/holidays', form);
+        toast.success('Holiday added.');
+      }
       setShowForm(false); load();
     } catch (err) { setError(err.response?.data?.error || 'Operation failed'); }
     finally { setSaving(false); }
@@ -62,6 +69,7 @@ export default function Holidays() {
     try {
       await api.delete(`/holidays/${deleteDialog.id}`);
       setDeleteDialog({ open: false, id: null, name: '' });
+      toast.success('Holiday deleted.');
       load();
     } catch (err) { setError(err.response?.data?.error || 'Delete failed'); }
   }
