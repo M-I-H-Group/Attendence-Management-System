@@ -10,6 +10,7 @@ const { emitEvent } = require('../services/device/syncService');
 const { syncEmployee } = require('../services/sandwichSync');
 const { parseId, isValidDate } = require('../utils/validate');
 const { pairPunchSessions, normalizePunchSequence } = require('../services/punchSession');
+const { normalizeBulkMarkPayload, normalizeBulkDeletePayload } = require('../services/attendanceContracts');
 
 async function resyncEmployee(employeeId, anchorStart, anchorEnd) {
   try { await syncEmployee(employeeId, { anchorStart, anchorEnd }); } catch (err) { console.error('Sandwich resync failed:', err.message); }
@@ -34,6 +35,13 @@ function toDbDateTime(date) {
 }
 
 function toTimeStr(date) { return String(date).split(' ')[1] || String(date).split('T')[1]?.slice(0, 8) || ''; }
+
+function timeStringToDate(timeStr) {
+  if (!timeStr) return null;
+  const [hour, minute, second = 0] = String(timeStr).split(':').map(Number);
+  if (![hour, minute, second].every(Number.isFinite)) return null;
+  return new Date(2000, 0, 1, hour, minute, second, 0);
+}
 
 function hoursBetween(timeA, timeB) {
   const [aH, aM, aS] = timeA.split(':').map(Number);
@@ -122,14 +130,18 @@ async function buildDaySummary(targetDate, department_id) {
     else if (hasCheckedIn) status = 'present';
 
     const firstCheckInStr = row.first_check_in ? toTimeStr(row.first_check_in) : null;
-    const shiftStartStr = shift.shift_start;
-    const is_late = !!(firstCheckInStr && shiftStartStr && firstCheckInStr > shiftStartStr);
-    const lateByMinutes = is_late ? Math.round(hoursBetween(shiftStartStr, firstCheckInStr) * 60) : 0;
-
-    const checkInPunctuality = firstCheckInStr ? classifyPunctuality(firstCheckInStr, shiftStartStr, shift.grace_period_minutes || 0) : null;
     const lastCheckOutStr = row.last_check_out ? toTimeStr(row.last_check_out) : null;
-    const checkOutPunctuality = lastCheckOutStr ? classifyPunctuality(lastCheckOutStr, shift.shift_end, 0) : null;
-    const punctuality = checkInPunctuality ? { check_in: checkInPunctuality, check_out: checkOutPunctuality } : null;
+    const punctuality = firstCheckInStr || lastCheckOutStr
+      ? classifyPunctuality({
+          firstCheckIn: timeStringToDate(firstCheckInStr),
+          lastCheckOut: timeStringToDate(lastCheckOutStr),
+          shiftStart: shift.shift_start,
+          shiftEnd: shift.shift_end,
+          lateThresholdMinutes: shift.late_threshold_minutes ?? globalSettings.late_threshold_minutes,
+        })
+      : null;
+    const is_late = punctuality?.check_in?.bucket === 'late';
+    const lateByMinutes = is_late ? Math.abs(punctuality.check_in.diff_minutes) : 0;
 
     return {
       ...row, sessions, ot_sessions: otSessions, repairs: normalized.repairs,
@@ -182,16 +194,40 @@ async function getPunctualitySummary(req, res) {
         const p = s.punctuality;
         if (!p) continue;
         const ci = p.check_in;
+        const co = p.check_out;
         let a = agg.get(s.employee_id);
         if (!a) {
-          a = { employee_id: s.employee_id, emp_code: s.emp_code, emp_name: s.emp_name, department_name: s.department_name, days_tracked: 0, counts: {}, total_early_minutes: 0, total_late_minutes: 0, total_working_hours: 0, sum_check_in_diff: 0, check_in_days: 0, statuses: {} };
+          a = {
+            employee_id: s.employee_id,
+            emp_code: s.emp_code,
+            emp_name: s.emp_name,
+            department_name: s.department_name,
+            days_tracked: 0,
+            counts: {},
+            total_early_minutes: 0,
+            total_late_minutes: 0,
+            total_working_hours: 0,
+            sum_check_in_diff: 0,
+            check_in_days: 0,
+            sum_check_out_diff: 0,
+            check_out_days: 0,
+            statuses: {},
+            shiftRef: `${p.shift_start} - ${p.shift_end} · ${p.late_threshold_minutes}m tolerance`,
+          };
           agg.set(s.employee_id, a);
         }
         a.days_tracked++;
-        if (ci.verdict) a.counts[ci.verdict] = (a.counts[ci.verdict] || 0) + 1;
-        if (ci.diffMinutes < 0) a.total_early_minutes += Math.abs(ci.diffMinutes); else a.total_late_minutes += ci.diffMinutes;
-        a.sum_check_in_diff += ci.diffMinutes;
-        a.check_in_days++;
+        if (p.key) a.counts[p.key] = (a.counts[p.key] || 0) + 1;
+        if (ci) {
+          if (ci.diff_minutes > 0) a.total_early_minutes += ci.diff_minutes;
+          if (ci.diff_minutes < 0) a.total_late_minutes += Math.abs(ci.diff_minutes);
+          a.sum_check_in_diff += ci.diff_minutes;
+          a.check_in_days++;
+        }
+        if (co) {
+          a.sum_check_out_diff += co.diff_minutes;
+          a.check_out_days++;
+        }
         if (s.status) a.statuses[s.status] = (a.statuses[s.status] || 0) + 1;
         if (s.working_hours) a.total_working_hours += s.working_hours;
       }
@@ -201,11 +237,14 @@ async function getPunctualitySummary(req, res) {
 
     const result = Array.from(agg.values()).map(a => ({
       ...a,
-      avg_check_in_diff: a.check_in_days > 0 ? Math.round(a.sum_check_in_diff / a.check_in_days) : 0,
+      avg_check_in_diff: a.check_in_days > 0 ? Math.round(a.sum_check_in_diff / a.check_in_days) : null,
+      avg_check_out_diff: a.check_out_days > 0 ? Math.round(a.sum_check_out_diff / a.check_out_days) : null,
       avg_working_hours: a.days_tracked > 0 ? Math.round((a.total_working_hours / a.days_tracked) * 100) / 100 : 0,
     }));
 
-    res.json({ summary: result });
+    // Keep both names during stabilization: the current UI reads "employees"
+    // while older callers used "summary".
+    res.json({ employees: result, summary: result });
   } catch (error) {
     console.error('Punctuality summary error:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -318,13 +357,25 @@ async function deleteAttendance(req, res) {
 
 async function bulkMarkAttendance(req, res) {
   try {
-    const { employee_ids, date, check_type, notes } = req.body;
-    if (!employee_ids?.length || !date || !check_type) return res.status(400).json({ error: 'employee_ids, date, and check_type are required.' });
-    const time = date + ' ' + (check_type === 'check_in' ? '09:00:00' : '17:00:00');
-    const rows = employee_ids.map(eid => [eid, time, check_type, 0]);
+    const parsed = normalizeBulkMarkPayload(req.body);
+    if (!parsed.valid) return res.status(400).json({ error: parsed.error });
+
+    const { employee_ids, date, notes, entries } = parsed.value;
+    const rows = [];
+    for (const employeeId of employee_ids) {
+      for (const entry of entries) {
+        rows.push([employeeId, entry.check_time, entry.check_type, entry.is_overtime]);
+      }
+    }
+
     const inserted = attendanceRepository.bulkInsertManual(rows, notes);
-    for (const eid of employee_ids) resyncEmployee(eid, date, date);
-    res.json({ message: `${inserted} records created` });
+    await Promise.all(employee_ids.map((employeeId) => resyncEmployee(employeeId, date, date)));
+    res.json({
+      message: `${inserted} records created`,
+      records_created: inserted,
+      employees_affected: employee_ids.length,
+      requested_records: rows.length,
+    });
   } catch (error) {
     console.error('Bulk mark attendance error:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -333,23 +384,44 @@ async function bulkMarkAttendance(req, res) {
 
 async function bulkDeleteAttendance(req, res) {
   try {
-    const { employee_ids, from, to } = req.body;
-    if (!employee_ids?.length || !from || !to) return res.status(400).json({ error: 'employee_ids, from, and to are required.' });
-    let deleted = 0;
-    for (const eid of employee_ids) {
-      const records = attendanceRepository.list({ employee_id: eid, from, to });
-      for (const r of records) { attendanceRepository.remove(r.id); deleted++; }
-    }
+    const parsed = normalizeBulkDeletePayload(req.body);
+    if (!parsed.valid) return res.status(400).json({ error: parsed.error });
+
     const affected = new Set();
-    for (const eid of employee_ids) {
-      let d = from;
-      while (d <= to) { affected.add(`${eid}|${d}`); d = nextDay(d); }
+    let deleted = 0;
+
+    if (parsed.value.mode === 'ids') {
+      for (const id of parsed.value.ids) {
+        const record = attendanceRepository.findById(id);
+        if (!record) continue;
+        attendanceRepository.remove(id);
+        deleted++;
+        const day = String(record.check_time).split(' ')[0].split('T')[0];
+        affected.add(`${record.employee_id}|${day}`);
+      }
+    } else {
+      const { employee_ids, from, to } = parsed.value;
+      for (const employeeId of employee_ids) {
+        const records = attendanceRepository.list({ employee_id: employeeId, from, to });
+        for (const record of records) {
+          attendanceRepository.remove(record.id);
+          deleted++;
+          const day = String(record.check_time).split(' ')[0].split('T')[0];
+          affected.add(`${record.employee_id}|${day}`);
+        }
+      }
     }
-    for (const key of affected) {
-      const [empId, d] = key.split('|');
-      resyncEmployee(parseInt(empId, 10), d, d);
-    }
-    res.json({ message: `${deleted} records deleted` });
+
+    await Promise.all(Array.from(affected, async (key) => {
+      const [employeeId, day] = key.split('|');
+      await resyncEmployee(parseInt(employeeId, 10), day, day);
+    }));
+
+    res.json({
+      message: `${deleted} records deleted`,
+      records_deleted: deleted,
+      affected_days: affected.size,
+    });
   } catch (error) {
     console.error('Bulk delete attendance error:', error);
     res.status(500).json({ error: 'Internal server error' });
