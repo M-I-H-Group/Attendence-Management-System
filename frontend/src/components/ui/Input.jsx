@@ -1,57 +1,71 @@
 import { useId } from 'react';
 
-function useFieldIds(id, hint) {
+function useFieldIds(id, hint, error) {
   const generated = useId();
   const fieldId = id || `field-${generated.replace(/:/g, '')}`;
-  return { fieldId, hintId: hint ? `${fieldId}-hint` : undefined };
+  return {
+    fieldId,
+    hintId: hint ? `${fieldId}-hint` : undefined,
+    errorId: error ? `${fieldId}-error` : undefined,
+  };
 }
 
-export function Input({ label, hint, id, className = '', ...props }) {
-  const { fieldId, hintId } = useFieldIds(id, hint);
+function describedBy(explicit, hintId, errorId) {
+  return [explicit, hintId, errorId].filter(Boolean).join(' ') || undefined;
+}
+
+export function Input({ label, hint, error, id, className = '', wrapperClassName = '', ...props }) {
+  const { fieldId, hintId, errorId } = useFieldIds(id, hint, error);
   return (
-    <div>
+    <div className={wrapperClassName}>
       {label && <label htmlFor={fieldId} className="label">{label}</label>}
       <input
         id={fieldId}
-        className={`input ${className}`}
-        aria-describedby={props['aria-describedby'] || hintId}
+        className={`input ${error ? 'border-red-400 focus:border-red-500' : ''} ${className}`}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy(props['aria-describedby'], hintId, errorId)}
         {...props}
       />
-      {hint && <p id={hintId} className="text-xs text-slate-400 mt-1.5 leading-relaxed">{hint}</p>}
+      {hint && !error && <p id={hintId} className="mt-1.5 text-xs leading-5 text-slate-500">{hint}</p>}
+      {error && <p id={errorId} className="mt-1.5 text-xs font-medium text-red-600">{error}</p>}
     </div>
   );
 }
 
-export function Textarea({ label, hint, id, className = '', ...props }) {
-  const { fieldId, hintId } = useFieldIds(id, hint);
+export function Textarea({ label, hint, error, id, className = '', wrapperClassName = '', ...props }) {
+  const { fieldId, hintId, errorId } = useFieldIds(id, hint, error);
   return (
-    <div>
+    <div className={wrapperClassName}>
       {label && <label htmlFor={fieldId} className="label">{label}</label>}
       <textarea
         id={fieldId}
-        className={`textarea ${className}`}
-        aria-describedby={props['aria-describedby'] || hintId}
+        className={`textarea ${error ? 'border-red-400 focus:border-red-500' : ''} ${className}`}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy(props['aria-describedby'], hintId, errorId)}
         {...props}
       />
-      {hint && <p id={hintId} className="text-xs text-slate-400 mt-1.5 leading-relaxed">{hint}</p>}
+      {hint && !error && <p id={hintId} className="mt-1.5 text-xs leading-5 text-slate-500">{hint}</p>}
+      {error && <p id={errorId} className="mt-1.5 text-xs font-medium text-red-600">{error}</p>}
     </div>
   );
 }
 
-export function Select({ label, hint, id, className = '', children, ...props }) {
-  const { fieldId, hintId } = useFieldIds(id, hint);
+export function Select({ label, hint, error, id, className = '', wrapperClassName = '', children, ...props }) {
+  const { fieldId, hintId, errorId } = useFieldIds(id, hint, error);
   return (
-    <div>
+    <div className={wrapperClassName}>
       {label && <label htmlFor={fieldId} className="label">{label}</label>}
       <select
         id={fieldId}
-        className={`select ${className}`}
-        aria-describedby={props['aria-describedby'] || hintId}
+        className={`select ${error ? 'border-red-400 focus:border-red-500' : ''} ${className}`}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy(props['aria-describedby'], hintId, errorId)}
         {...props}
       >
         {children}
       </select>
-      {hint && <p id={hintId} className="text-xs text-slate-400 mt-1.5 leading-relaxed">{hint}</p>}
+      {hint && !error && <p id={hintId} className="mt-1.5 text-xs leading-5 text-slate-500">{hint}</p>}
+      {error && <p id={errorId} className="mt-1.5 text-xs font-medium text-red-600">{error}</p>}
     </div>
   );
 }
