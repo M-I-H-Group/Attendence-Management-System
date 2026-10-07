@@ -11,7 +11,7 @@ export default function DashboardLayout() {
 
   return (
     <div className="min-h-screen lg:pl-64">
-      <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <div className="flex-1 min-w-0 flex flex-col min-h-screen">
         <Topbar onToggleSidebar={() => setSidebarOpen(true)} />
         <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-x-hidden">
