@@ -1394,7 +1394,7 @@ export default function Attendance() {
             <table className="attendance-records-table">
               <thead>
                 <tr>
-                  <th className="th w-10"><input type="checkbox" checked={selected.size === records.length && records.length > 0} onChange={toggleSelectAll} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" /></th>
+                  <th className="th w-10"><input type="checkbox" aria-label="Select all attendance records" checked={selected.size === records.length && records.length > 0} onChange={toggleSelectAll} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" /></th>
                   <th className="th">
                     <button type="button" onClick={() => toggleSort(recordSort, setRecordSort, 'employee')} aria-label={`Sort records by employee ${sortIndicator(recordSort, 'employee')}`} className="font-semibold hover:text-blue-700">
                       Employee {sortIndicator(recordSort, 'employee')}
@@ -1431,7 +1431,7 @@ export default function Attendance() {
                       <tr key={rec.id} className={`tr-hover ${selected.has(rec.id) ? '!bg-blue-50' : ''}`}>
                         {editingId === rec.id ? (
                           <>
-                            <td className="td"><input type="checkbox" checked className="rounded" disabled /></td>
+                            <td className="td"><input type="checkbox" aria-label={`Selected attendance record for ${rec.emp_name}`} checked className="rounded" disabled /></td>
                             <td className="td font-medium"><span className="text-gray-400 text-xs mr-1 font-mono">{rec.emp_code}</span>{rec.emp_name}</td>
                             <td className="td text-gray-500 text-xs">{rec.department_name || '—'}</td>
                             <td className="td">
@@ -1467,7 +1467,7 @@ export default function Attendance() {
                         ) : (
                           <>
                             <td className="td">
-                              <input type="checkbox" checked={selected.has(rec.id)} onChange={() => toggleSelect(rec.id)} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
+                              <input type="checkbox" aria-label={`Select attendance record for ${rec.emp_name} at ${rec.check_time}`} checked={selected.has(rec.id)} onChange={() => toggleSelect(rec.id)} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
                             </td>
                             <td className="td">
                               <div className="flex items-center gap-2">
