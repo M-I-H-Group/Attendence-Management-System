@@ -123,6 +123,15 @@ async function executeCommand(message) {
         const device = await ensureConnected(config);
         return device.pullAttendanceLogs();
       }
+      case 'pullAttendanceLogsFresh': {
+        const temp = new ZKTecoDevice(config.ip_address, Number(config.port || 4370));
+        try {
+          await temp.connect(Number(payload.timeout || 8000), 1);
+          return await temp.pullAttendanceLogs();
+        } finally {
+          try { await temp.disconnect(); } catch (_) {}
+        }
+      }
       case 'getDeviceUsers': {
         const device = await ensureConnected(config);
         return device.zk.getUsers();
