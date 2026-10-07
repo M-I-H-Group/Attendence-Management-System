@@ -110,3 +110,34 @@ The current Records table styling is explicitly preserved. Each table will be re
 - visible focus ring must remain available
 - form labels must be programmatically associated
 - controls must remain keyboard-operable
+
+
+## Secondary feature placement
+
+Primary navigation stays limited to Dashboard, Employees, Departments, Records, Devices, and Settings.
+
+Secondary routes remain registered but are intentionally placed in context:
+
+- Holidays → Settings / Work Schedule / Holiday calendar
+- Punctuality → Records / Related analysis
+- Monthly Summary → Records / Related analysis
+- Leave & Sandwich review → Records / Related analysis and Settings / Leave & Sandwich
+
+These routes are not primary destinations because they support a larger workflow rather than representing a daily top-level workspace.
+
+## Feedback system
+
+Use the global toast system for transient completion feedback such as:
+- create/update/delete success
+- export completion
+- connect/disconnect confirmation
+- successful device log pulls
+- settings saved/discarded
+
+Keep feedback inline when the user must act on it:
+- form validation and API errors
+- partial device synchronization failures
+- connection-test results
+- persistent warnings and business-rule problems
+
+Do not use browser `alert()` dialogs.
