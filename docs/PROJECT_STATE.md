@@ -1633,3 +1633,150 @@ Base branch: `ux/records-devices-unified-workspace`
 - no backend files changed
 - `frontend/src/index.css` is unchanged
 - local `npm run lint` and `npm run build` are required before proceeding to security/dependency hardening
+
+
+---
+
+## Final implementation phase — security baseline + authentication
+
+Implementation branch: `security/auth-baseline`
+Base branch: `ux/accessibility-performance`
+
+### Scope
+This is intentionally the final planned implementation phase for now.
+
+Included:
+- real user login/logout/session handling
+- password hashing
+- authenticated HTTP API
+- authenticated browser Socket.IO
+- baseline HTTP/browser security controls
+- first-user bootstrap and emergency password reset
+- frontend login/session UX
+- regression tests
+
+Explicitly not included:
+- RBAC
+- Admin/HR/Viewer roles
+- permission matrices
+- dependency/audit cleanup beyond this auth implementation
+
+### Backend authentication model
+- `auth_users` and `auth_sessions` are created in the existing sql.js database
+- usernames are normalized to lowercase
+- passwords are hashed with Node.js `crypto.scrypt`
+- minimum bootstrap/reset password length is 12 characters
+- login uses timing-safe hash comparison and performs scrypt work for unknown users to reduce username timing leakage
+- sessions use random 32-byte opaque tokens
+- only SHA-256 token hashes are persisted in `auth_sessions`
+- raw session token exists only in an HttpOnly browser cookie
+- cookie uses `SameSite=Lax`
+- cookie is `Secure` by default when `NODE_ENV=production`
+- default session lifetime is 12 hours and configurable from 1–168 hours
+- expired sessions are rejected by HTTP and Socket.IO
+- authenticated API responses use `Cache-Control: no-store`
+- login failures are throttled per client address
+- mutating browser requests require the configured trusted frontend Origin
+- baseline security headers are applied
+- production HSTS is enabled
+- when the built frontend is served by Node, a restrictive CSP is applied
+
+### Route protection
+Public:
+- `GET /api/health`
+- `POST /api/auth/login`
+- `POST /api/auth/logout` (safe clear/revoke path)
+- `GET /api/auth/me` performs its own session authentication
+
+Protected by the global API auth gate:
+- departments
+- employees
+- attendance
+- holidays
+- leave
+- devices
+- reports
+- settings
+- device mappings
+
+No existing business route/controller contract was rewritten for auth.
+
+### Socket.IO
+- browser Socket.IO handshakes require the same session cookie
+- authenticated user/session metadata is attached to `socket.data`
+- server disconnects the browser socket at session expiry
+- frontend clears local auth state on authenticated socket rejection/server expiry
+- the office device bridge is unchanged and remains separately authenticated with `BRIDGE_TOKEN`
+
+### Frontend auth flow
+- `AuthProvider` checks `GET /api/auth/me` before protected app initialization
+- Settings/date-system loading begins only after a valid user session exists
+- Socket.IO connects only after auth succeeds
+- unauthenticated users see the Login screen
+- 401 responses from protected APIs clear local auth state and return to login
+- local session-expiry timer mirrors the server expiry timestamp
+- Topbar exposes Sign out
+- no session token is stored in localStorage/sessionStorage/JavaScript state
+
+### First user bootstrap
+For a database with no auth user:
+
+```env
+AUTH_ADMIN_USERNAME=admin
+AUTH_ADMIN_PASSWORD=<strong-password-with-at-least-12-characters>
+```
+
+Startup fails closed if the first auth user does not exist and `AUTH_ADMIN_PASSWORD` is missing.
+
+After the first successful authenticated startup, remove `AUTH_ADMIN_PASSWORD` from persistent environment configuration. Existing user password hashes remain in the AMS database and are not overwritten on restart.
+
+### Password reset
+Emergency CLI reset:
+
+```powershell
+cd E:\AMS\backend
+$env:AUTH_RESET_USERNAME="admin"
+$env:AUTH_RESET_PASSWORD="<new-strong-password>"
+npm run auth:reset-password
+Remove-Item Env:AUTH_RESET_PASSWORD
+Remove-Item Env:AUTH_RESET_USERNAME
+```
+
+The backend must be stopped before running the reset command because the current sql.js persistence model writes the full database image. Reset revokes stored sessions.
+
+### Production requirements
+- use HTTPS
+- set `NODE_ENV=production`
+- set `FRONTEND_URL` to the exact AMS frontend origin
+- use `TRUST_PROXY=1` only when running behind the intended trusted single reverse proxy
+- production cookies become Secure automatically
+- keep browser frontend/API on the intended trusted origin
+- do not expose ZKTeco port 4370 publicly
+- bridge mode continues to require a strong `BRIDGE_TOKEN`
+
+### Verification performed in source review
+- all new CommonJS backend files parse successfully
+- health/auth routes are mounted before the global auth gate
+- every existing business route is mounted after the global auth gate
+- Socket.IO authentication middleware is installed
+- auth session expiry is enforced server-side and frontend-side
+- password/session implementation contains no plaintext password/session-token database column
+- no RBAC logic was added
+- existing attendance business controllers/services were not changed
+- K40/ZKTeco connector, Connection Manager, diagnostics, and sync service were not changed
+- runtime `.db` files were not changed
+- dependency lockfiles were not changed
+- frontend global CSS/table styling was not changed
+
+### Local verification still required
+Before running the app for the first time on this branch:
+1. back up `backend/data/ams.db`
+2. add the first-user auth environment values to `backend/.env`
+3. run backend tests
+4. run frontend lint/build
+5. start the app
+6. verify unauthenticated API returns 401
+7. sign in
+8. verify normal pages and Socket.IO
+9. verify Devices/K40 flows
+10. sign out and confirm protected access is removed
