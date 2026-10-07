@@ -136,6 +136,24 @@ async function executeCommand(message) {
         const device = await ensureConnected(config);
         return device.zk.getUsers();
       }
+      case 'startRealTimeLogs': {
+        const device = await ensureConnected(config);
+        await device.startRealTimeLogs((event) => {
+          if (!ws || ws.readyState !== WebSocket.OPEN) return;
+          ws.send(JSON.stringify({
+            type: 'event',
+            event: 'attendance',
+            deviceId: config.id,
+            data: event,
+          }));
+        });
+        return { streaming: true };
+      }
+      case 'stopRealTimeLogs': {
+        const device = getOrCreateDevice(config);
+        device.stopRealTimeLogs();
+        return { streaming: false };
+      }
       case 'setDeviceUser': {
         const device = await ensureConnected(config);
         return device.zk.setUser(
