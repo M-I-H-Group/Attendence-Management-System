@@ -107,7 +107,7 @@ async function syncEmployeeToDevice(deviceId, employeeId, opts = {}) {
     const connector = await connectionManager.ensureConnected(deviceId, device);
     const deviceUserId = String(mapping.device_user_id);
     let uid = parseInt(deviceUserId, 10);
-    let role = 0, cardNo = 0;
+    let role = 0, cardNo = 0, password = '';
     try {
       const deviceUsers = await connector.getDeviceUsers();
       const users = (deviceUsers && deviceUsers.data) || [];
@@ -115,12 +115,18 @@ async function syncEmployeeToDevice(deviceId, employeeId, opts = {}) {
       const lookupId = prevUserId && prevUserId !== deviceUserId ? prevUserId : deviceUserId;
       let existing = users.find(u => String(u.userId) === lookupId);
       if (!existing && prevUserId && prevUserId !== deviceUserId) existing = users.find(u => String(u.userId) === deviceUserId);
-      if (existing) { uid = parseInt(existing.uid, 10); role = existing.role || 0; cardNo = existing.cardno || 0; if (cardNo > 65535) cardNo = 0; }
+      if (existing) {
+        uid = parseInt(existing.uid, 10);
+        role = existing.role || 0;
+        cardNo = existing.cardno || 0;
+        password = existing.password || '';
+        if (cardNo > 65535) cardNo = 0;
+      }
     } catch (_) {}
     const customName = (mapping.device_user_name || '').trim();
     const rawName = customName || (emp.full_name || '').trim();
     const deviceName = rawName.slice(0, 24);
-    await connector.setDeviceUser(uid, deviceUserId, deviceName, '', role, cardNo);
+    await connector.setDeviceUser(uid, deviceUserId, deviceName, password, role, cardNo);
     db().prepare("UPDATE device_user_mapping SET sync_status = 'synced', device_user_name = ? WHERE device_id = ? AND employee_id = ?").run(deviceName, deviceId, employeeId);
     connectionManager.emitEvent('device:user-updated', {
       deviceId: Number(deviceId),
