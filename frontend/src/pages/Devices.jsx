@@ -13,6 +13,7 @@ import { Input } from '../components/ui/Input';
 import Badge from '../components/ui/Badge';
 import EmptyState from '../components/ui/EmptyState';
 import { LoadingScreen } from '../components/ui/Spinner';
+import DeviceUsersPanel from '../features/devices/DeviceUsersPanel';
 
 const SYNC_BADGE = {
   realtime: { variant: 'green', dot: true, label: 'Real-time' },
@@ -224,7 +225,9 @@ export default function Devices() {
         subtitle="Connect, monitor and sync fingerprint attendance devices"
         actions={
           <>
-            {activeDevice && liveFeed.length > 0 && (
+            <DeviceUsersPanel device={activeDevice} onError={setError} />
+
+      {activeDevice && liveFeed.length > 0 && (
               <span className="flex items-center gap-2 px-3 py-1.5 bg-purple-50 rounded-full">
                 <span className="dot bg-purple-500 animate-pulse" />
                 <span className="text-xs font-medium text-purple-700">{liveFeed.length} live scans</span>
@@ -326,6 +329,7 @@ export default function Devices() {
                   </Button>
                 </>
               )}
+              <Button variant="ghost" size="sm" onClick={() => setActiveDevice(d)}>Manage Users</Button>
               <Button variant="ghost" size="sm" onClick={() => openEdit(d)}>Edit</Button>
               <Button variant="ghost" size="sm" className="!text-red-600 hover:!bg-red-50" onClick={() => handleDelete(d.id, d.name)}>Delete</Button>
             </div>
