@@ -122,6 +122,13 @@ async function syncEmployeeToDevice(deviceId, employeeId, opts = {}) {
     const deviceName = rawName.slice(0, 24);
     await connector.setDeviceUser(uid, deviceUserId, deviceName, '', role, cardNo);
     db().prepare("UPDATE device_user_mapping SET sync_status = 'synced', device_user_name = ? WHERE device_id = ? AND employee_id = ?").run(deviceName, deviceId, employeeId);
+    connectionManager.emitEvent('device:user-updated', {
+      deviceId: Number(deviceId),
+      deviceName: device.name,
+      employeeId: Number(employeeId),
+      deviceUserId,
+      source: 'ams-sync',
+    });
     return { success: true, message: 'Employee synced to device', device_name: device.name };
   } catch (err) {
     db().prepare("UPDATE device_user_mapping SET sync_status = 'failed' WHERE device_id = ? AND employee_id = ?").run(deviceId, employeeId);
@@ -148,6 +155,13 @@ async function removeEmployeeFromDevice(deviceId, employeeId, { removeMapping = 
     } else {
       db().prepare("UPDATE device_user_mapping SET sync_status = 'pending', updated_at = datetime('now') WHERE id = ?").run(mapping.id);
     }
+    connectionManager.emitEvent('device:user-deleted', {
+      deviceId: Number(deviceId),
+      deviceName: device.name,
+      employeeId: Number(employeeId),
+      deviceUserId: String(mapping.device_user_id),
+      source: 'ams-delete',
+    });
     return { success: true, message: 'Employee removed from device', device_id: Number(deviceId) };
   } catch (err) { return { success: false, error: err.message }; }
 }
