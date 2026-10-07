@@ -1,6 +1,13 @@
-export default function Card({ title, subtitle, actions, className = '', bodyClassName = '', children }) {
+import { motion, useReducedMotion } from 'motion/react';
+
+export default function Card({ title, subtitle, actions, className = '', bodyClassName = '', children, interactive = false }) {
+  const reduceMotion = useReducedMotion();
   return (
-    <div className={`card ${className}`}>
+    <motion.div
+      className={`${interactive ? 'interactive-card' : 'card'} ${className}`}
+      whileHover={interactive && !reduceMotion ? { y: -2 } : undefined}
+      transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+    >
       {(title || actions) && (
         <div className="card-header">
           <div>
@@ -11,6 +18,6 @@ export default function Card({ title, subtitle, actions, className = '', bodyCla
         </div>
       )}
       <div className={title || actions ? bodyClassName || 'card-body' : bodyClassName || 'p-5'}>{children}</div>
-    </div>
+    </motion.div>
   );
 }
