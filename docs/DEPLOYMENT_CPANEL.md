@@ -196,3 +196,19 @@ Then use **Test Connection** on the Devices page. The command should travel from
 The AMS now has a login/session security baseline for the normal HTTP API and browser Socket.IO interface. The office bridge remains independently protected by `BRIDGE_TOKEN`.
 
 This project intentionally has no RBAC layer: every authenticated AMS user has the same application access. Deploy only where that access model is appropriate for the organization.
+
+
+### Emergency authentication password reset
+
+The password-reset command must only be run while the AMS backend is stopped. The current `sql.js` persistence model keeps the database in memory and writes the complete database file, so running a second writer beside the live server is unsafe.
+
+```powershell
+cd E:\AMS\backend
+$env:AUTH_RESET_USERNAME="admin"
+$env:AUTH_RESET_PASSWORD="<new-strong-password>"
+npm run auth:reset-password
+Remove-Item Env:AUTH_RESET_PASSWORD
+Remove-Item Env:AUTH_RESET_USERNAME
+```
+
+Restart the backend after the reset. Existing sessions are invalidated by the reset.
