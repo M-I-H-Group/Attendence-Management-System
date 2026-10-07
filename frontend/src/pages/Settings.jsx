@@ -1,306 +1,469 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../services/api';
-import PageHeader from '../components/ui/PageHeader';
+import Alert from '../components/ui/Alert';
 import Button from '../components/ui/Button';
+import Card from '../components/ui/Card';
+import { Input, Select } from '../components/ui/Input';
+import PageHeader from '../components/ui/PageHeader';
 import { LoadingScreen } from '../components/ui/Spinner';
 import { useDateSystem } from '../context/DateSystemContext';
+import { useToast } from '../context/ToastContext';
 
 const WEEKDAYS = [
-  { label: 'Sun', value: 0 }, { label: 'Mon', value: 1 }, { label: 'Tue', value: 2 },
-  { label: 'Wed', value: 3 }, { label: 'Thu', value: 4 }, { label: 'Fri', value: 5 }, { label: 'Sat', value: 6 },
+  { label: 'Sun', value: 0 },
+  { label: 'Mon', value: 1 },
+  { label: 'Tue', value: 2 },
+  { label: 'Wed', value: 3 },
+  { label: 'Thu', value: 4 },
+  { label: 'Fri', value: 5 },
+  { label: 'Sat', value: 6 },
 ];
+
+const GROUP_FALLBACKS = {
+  company: {
+    id: 'company',
+    label: 'Organization',
+    icon: 'M3 21h18M6 21V5a2 2 0 012-2h8a2 2 0 012 2v16M9 7h1m-1 4h1m4-4h1m-1 4h1M9 15h1m4 0h1',
+  },
+  work_schedule: {
+    id: 'work_schedule',
+    label: 'Work Schedule',
+    icon: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z',
+  },
+  attendance_rules: {
+    id: 'attendance_rules',
+    label: 'Attendance Rules',
+    icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7',
+  },
+  leave: {
+    id: 'leave',
+    label: 'Leave & Sandwich',
+    icon: 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5',
+  },
+  device: {
+    id: 'device',
+    label: 'Device Integration',
+    icon: 'M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14',
+  },
+  regional: {
+    id: 'regional',
+    label: 'Regional',
+    icon: 'M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M21 12a9 9 0 11-18 0',
+  },
+  rating: {
+    id: 'rating',
+    label: 'Attendance Rating',
+    icon: 'M11.049 2.927l1.519 4.674a1 1 0 00.95.69h4.915l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888 1.518-4.674a1 1 0 00-.363-1.118L3.665 8.29H8.58a1 1 0 00.95-.69l1.519-4.674z',
+  },
+};
+
+const GROUP_ORDER = [
+  'company',
+  'work_schedule',
+  'attendance_rules',
+  'leave',
+  'device',
+  'regional',
+  'rating',
+];
+
+const GROUP_DESCRIPTIONS = {
+  company: 'Organization identity used throughout the AMS interface and reports.',
+  work_schedule: 'Default shift timing, grace rules, working hours, weekends, and punch-session behavior.',
+  attendance_rules: 'How attendance corrections, duplicate punches, rounding, and cutoff rules are interpreted.',
+  leave: 'Sandwich-leave behavior that affects attendance classification and deductions.',
+  device: 'Connection, polling, retry, and synchronization defaults for biometric terminals.',
+  regional: 'Timezone and calendar/date presentation used throughout the application.',
+  rating: 'Thresholds used when classifying attendance quality.',
+};
+
+function stableStringify(value) {
+  return JSON.stringify(
+    Object.keys(value || {})
+      .sort()
+      .reduce((accumulator, key) => {
+        accumulator[key] = value[key];
+        return accumulator;
+      }, {})
+  );
+}
 
 export default function Settings() {
   const [settings, setSettings] = useState({});
+  const [savedSettings, setSavedSettings] = useState({});
   const [meta, setMeta] = useState({});
   const [groups, setGroups] = useState([]);
-  const [activeGroup, setActiveGroup] = useState('work_schedule');
+  const [activeGroup, setActiveGroup] = useState('company');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const { load: reloadDateSystem } = useDateSystem();
+  const toast = useToast();
 
   useEffect(() => {
-    api.get('/settings').then(res => {
-      setSettings(res.data.settings);
-      setMeta(res.data.meta || {});
-      setGroups(res.data.groups || []);
-    }).catch(() => {}).finally(() => setLoading(false));
+    let mounted = true;
+
+    api.get('/settings')
+      .then((res) => {
+        if (!mounted) return;
+        const nextSettings = res.data.settings || {};
+        setSettings(nextSettings);
+        setSavedSettings(nextSettings);
+        setMeta(res.data.meta || {});
+        setGroups(res.data.groups || []);
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        setError(err.response?.data?.error || 'Unable to load settings.');
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
   }, []);
 
+  const effectiveGroups = useMemo(() => {
+    const serverGroups = new Map((groups || []).map((group) => [group.id, group]));
+    const groupsWithFields = new Set(Object.values(meta).map((field) => field.group).filter(Boolean));
+
+    return GROUP_ORDER
+      .filter((id) => groupsWithFields.has(id))
+      .map((id) => ({
+        ...(GROUP_FALLBACKS[id] || { id, label: id }),
+        ...(serverGroups.get(id) || {}),
+      }));
+  }, [groups, meta]);
+
+  useEffect(() => {
+    if (effectiveGroups.length === 0) return;
+    if (!effectiveGroups.some((group) => group.id === activeGroup)) {
+      setActiveGroup(effectiveGroups[0].id);
+    }
+  }, [activeGroup, effectiveGroups]);
+
+  const dirty = useMemo(
+    () => stableStringify(settings) !== stableStringify(savedSettings),
+    [savedSettings, settings]
+  );
+
+  useEffect(() => {
+    if (!dirty) return undefined;
+
+    const handler = (event) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [dirty]);
+
   async function handleSave() {
+    if (!dirty) return;
+
     setSaving(true);
     setError('');
-    setSaved(false);
+
     try {
       const res = await api.put('/settings', settings);
-      setSettings(res.data.settings);
-      reloadDateSystem();
-      setSaved(true);
-      setTimeout(() => setSaved(false), 3000);
+      const nextSettings = res.data.settings || settings;
+      setSettings(nextSettings);
+      setSavedSettings(nextSettings);
+      await Promise.resolve(reloadDateSystem());
+      toast.success('Settings saved successfully.');
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to save');
+      setError(err.response?.data?.error || 'Failed to save settings.');
     } finally {
       setSaving(false);
     }
   }
 
+  function discardChanges() {
+    setSettings(savedSettings);
+    setError('');
+    toast.info('Unsaved settings changes were discarded.');
+  }
+
   function update(key, value) {
-    setSettings(s => ({ ...s, [key]: value }));
-    setSaved(false);
+    setSettings((previous) => ({ ...previous, [key]: value }));
   }
 
   function toggleWeekendDay(dayValue) {
-    const current = (settings.weekend_days || '0,6').split(',').map(Number);
+    const current = (settings.weekend_days || '0,6')
+      .split(',')
+      .map(Number)
+      .filter(Number.isFinite);
+
     const next = current.includes(dayValue)
-      ? current.filter(v => v !== dayValue)
+      ? current.filter((value) => value !== dayValue)
       : [...current, dayValue];
-    update('weekend_days', next.sort().join(','));
+
+    update('weekend_days', next.sort((a, b) => a - b).join(','));
   }
 
   function renderField(key, field) {
     if (!field) return null;
+
     const value = settings[key] ?? '';
 
-    switch (field.type) {
-      case 'text':
-        return (
-          <input type="text" value={value} onChange={(e) => update(key, e.target.value)}
-            placeholder={field.placeholder || ''} className="input" />
-        );
-      case 'time':
-        return (
-          <input type="time" value={value} onChange={(e) => update(key, e.target.value)} className="input" />
-        );
-      case 'number':
-        return (
-          <input type="number" value={value} onChange={(e) => update(key, e.target.value)}
-            min={field.min} max={field.max} step={field.step || 1} className="input" />
-        );
-      case 'toggle':
-        return (
-          <label className="relative inline-flex items-center cursor-pointer">
-            <input type="checkbox" checked={value === 'true'} onChange={(e) => update(key, e.target.checked ? 'true' : 'false')} className="sr-only peer" />
-            <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-blue-300 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
-          </label>
-        );
-      case 'select': {
-        const options = field.options || [];
-        return (
-          <select value={value} onChange={(e) => update(key, e.target.value)} className="select">
-            {options.map(opt => (
-              <option key={opt.value} value={opt.value}>{opt.label}</option>
-            ))}
-          </select>
-        );
-      }
-      case 'weekdays':
-        return (
+    if (field.type === 'toggle') {
+      const checked = value === 'true';
+      return (
+        <div className="flex items-center justify-between gap-5 rounded-xl border border-slate-200 px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-slate-900">{field.label}</p>
+            {field.help && <p className="mt-1 text-xs leading-5 text-slate-500">{field.help}</p>}
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={checked}
+            aria-label={field.label}
+            onClick={() => update(key, checked ? 'false' : 'true')}
+            className={`relative h-6 w-11 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 ${checked ? 'bg-blue-600' : 'bg-slate-300'}`}
+          >
+            <span
+              className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${checked ? 'translate-x-5' : 'translate-x-0.5'}`}
+            />
+          </button>
+        </div>
+      );
+    }
+
+    if (field.type === 'weekdays') {
+      const selectedDays = (settings.weekend_days || '0,6').split(',').map(Number);
+      return (
+        <div>
+          <p className="label">{field.label}</p>
           <div className="flex flex-wrap gap-2">
-            {WEEKDAYS.map(day => {
-              const selected = (settings.weekend_days || '0,6').split(',').map(Number).includes(day.value);
+            {WEEKDAYS.map((day) => {
+              const selected = selectedDays.includes(day.value);
               return (
-                <button key={day.value} type="button" onClick={() => toggleWeekendDay(day.value)}
-                  className={`w-10 h-10 rounded-xl text-sm font-medium border transition-colors ${
-                    selected ? 'bg-blue-600 text-white border-blue-600 shadow-sm' : 'bg-gray-50 text-gray-500 border-gray-200 hover:border-gray-300 hover:bg-gray-100'
-                  }`}>
+                <button
+                  key={day.value}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => toggleWeekendDay(day.value)}
+                  className={`h-10 min-w-10 rounded-lg border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${selected
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}
+                >
                   {day.label}
                 </button>
               );
             })}
           </div>
-        );
-      default:
-        return (
-          <input type="text" value={value} onChange={(e) => update(key, e.target.value)} className="input" />
-        );
+          {field.help && <p className="mt-1.5 text-xs leading-5 text-slate-500">{field.help}</p>}
+        </div>
+      );
     }
+
+    if (field.type === 'select') {
+      return (
+        <Select
+          label={field.label}
+          hint={field.help}
+          value={value}
+          onChange={(event) => update(key, event.target.value)}
+        >
+          {(field.options || []).map((option) => (
+            <option key={option.value} value={option.value}>{option.label}</option>
+          ))}
+        </Select>
+      );
+    }
+
+    return (
+      <Input
+        label={field.label}
+        hint={field.help}
+        type={field.type === 'number' ? 'number' : field.type === 'time' ? 'time' : 'text'}
+        value={value}
+        min={field.min}
+        max={field.max}
+        step={field.step || (field.type === 'number' ? 1 : undefined)}
+        placeholder={field.placeholder || ''}
+        onChange={(event) => update(key, event.target.value)}
+      />
+    );
   }
 
   if (loading) return <LoadingScreen message="Loading settings..." />;
 
-  const currentGroup = groups.find(g => g.id === activeGroup);
-  const groupFields = Object.entries(meta).filter(([, f]) => f.group === activeGroup);
+  const currentGroup = effectiveGroups.find((group) => group.id === activeGroup);
+  const groupFields = Object.entries(meta).filter(([, field]) => field.group === activeGroup);
 
   return (
-    <div className="max-w-6xl space-y-6">
+    <div className="space-y-6">
       <PageHeader
-        title="System Configuration"
-        subtitle="Customize all organization-wide settings and preferences"
+        title="Settings"
+        subtitle="Configure organization-wide attendance behavior, calendar rules, regional preferences, and device defaults."
         actions={
-          <Button onClick={handleSave} loading={saving}>Save All Settings</Button>
+          <Button onClick={handleSave} loading={saving} disabled={!dirty}>
+            Save changes
+          </Button>
         }
       />
 
       {error && (
-        <div className="card !p-4 flex items-center gap-3 border-red-200 bg-red-50">
-          <svg className="w-5 h-5 text-red-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4.5c-.77-.833-2.694-.833-3.464 0L3.34 16.5c-.77.833.192 2.5 1.732 2.5z" /></svg>
-          <p className="text-red-600 text-sm flex-1">{error}</p>
-          <Button variant="ghost" size="sm" onClick={() => setError('')}>Dismiss</Button>
-        </div>
+        <Alert
+          variant="danger"
+          title="Settings action failed"
+          actions={<Button variant="ghost" size="sm" onClick={() => setError('')}>Dismiss</Button>}
+        >
+          {error}
+        </Alert>
       )}
 
-      {saved && (
-        <div className="card !p-4 flex items-center gap-3 bg-emerald-50 border-emerald-200">
-          <svg className="w-5 h-5 text-emerald-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-          <p className="text-emerald-700 text-sm font-medium">All settings saved successfully</p>
-        </div>
-      )}
+      <div className="grid gap-6 lg:grid-cols-[250px_minmax(0,1fr)]">
+        <Card bodyClassName="p-2">
+          <nav className="space-y-1" aria-label="Settings sections">
+            {effectiveGroups.map((group) => {
+              const count = Object.values(meta).filter((field) => field.group === group.id).length;
+              const active = activeGroup === group.id;
 
-      <div className="flex flex-col lg:flex-row gap-6">
-        <div className="lg:w-56 flex-shrink-0 space-y-1">
-          {groups.map(group => {
-            const count = Object.values(meta).filter(f => f.group === group.id).length;
-            return (
-              <button key={group.id} onClick={() => setActiveGroup(group.id)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors text-left ${
-                  activeGroup === group.id ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'text-gray-600 hover:bg-gray-50 border border-transparent'
-                }`}>
-                <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d={group.icon} />
-                </svg>
-                <div className="flex-1 min-w-0">
-                  <p className="truncate">{group.label}</p>
-                  <p className="text-[10px] text-gray-400">{count} settings</p>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex-1 min-w-0">
-          <div className="card overflow-hidden">
-            <div className="card-header">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center">
-                  <svg className="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={currentGroup?.icon || 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z'} />
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  onClick={() => setActiveGroup(group.id)}
+                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${active
+                    ? 'bg-blue-50 text-blue-700'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950'}`}
+                >
+                  <svg className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7} d={group.icon || GROUP_FALLBACKS[group.id]?.icon} />
                   </svg>
-                </div>
-                <div>
-                  <h3 className="font-semibold text-gray-800">{currentGroup?.label || 'Settings'}</h3>
-                  <p className="text-xs text-gray-400">{groupFields.length} configuration options</p>
-                </div>
-              </div>
-            </div>
-            <div className="p-6">
-              {groupFields.length === 0 ? (
-                <div className="empty">No settings in this group</div>
-              ) : (
-                <div className="space-y-5">
-                  {groupFields.map(([key, field]) => (
-                    <div key={key} className={field.type === 'toggle' ? 'flex items-center justify-between gap-4 py-2' : ''}>
-                      {field.type === 'toggle' ? (
-                        <>
-                          <div>
-                            <p className="text-sm font-medium text-gray-700">{field.label}</p>
-                            {field.help && <p className="text-xs text-gray-400 mt-0.5">{field.help}</p>}
-                          </div>
-                          {renderField(key, field)}
-                        </>
-                      ) : (
-                        <div>
-                          <label className="label">{field.label}</label>
-                          {renderField(key, field)}
-                          {field.help && <p className="text-xs text-gray-400 mt-1">{field.help}</p>}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {activeGroup === 'work_schedule' && settings.shift_start && settings.shift_end && (
-            <div className="card overflow-hidden mt-6 space-y-4">
-              <div className="rounded-xl border border-blue-100 bg-blue-50 p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h4 className="font-semibold text-blue-800">Split-shift punch policy</h4>
-                    <p className="text-sm text-blue-700 mt-1">
-                      {settings.enable_split_shift_punching === 'true'
-                        ? `Enabled for up to ${settings.max_daily_punch_sessions || '1'} session${(settings.max_daily_punch_sessions || '1') === '1' ? '' : 's'} per day.`
-                        : 'Disabled. The system will use a single check-in/check-out pair per day.'}
-                    </p>
-                  </div>
-                  <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${settings.enable_split_shift_punching === 'true' ? 'bg-blue-600 text-white' : 'bg-white text-blue-700 border border-blue-200'}`}>
-                    {settings.enable_split_shift_punching === 'true' ? 'Enabled' : 'Single session'}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{group.label}</span>
+                    <span className="block text-[11px] opacity-60">{count} setting{count === 1 ? '' : 's'}</span>
                   </span>
+                </button>
+              );
+            })}
+          </nav>
+        </Card>
+
+        <div className="min-w-0 space-y-6">
+          <Card
+            title={currentGroup?.label || 'Settings'}
+            subtitle={GROUP_DESCRIPTIONS[activeGroup] || 'Organization-wide configuration.'}
+          >
+            {groupFields.length === 0 ? (
+              <div className="empty">No implemented settings are available in this section.</div>
+            ) : (
+              <div className="grid gap-5 md:grid-cols-2">
+                {groupFields.map(([key, field]) => (
+                  <div
+                    key={key}
+                    className={field.type === 'toggle' || field.type === 'weekdays' ? 'md:col-span-2' : ''}
+                  >
+                    {renderField(key, field)}
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          {activeGroup === 'work_schedule' && (
+            <Card
+              title="Schedule summary"
+              subtitle="A quick interpretation of the current organization defaults."
+            >
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <p className="text-xs font-medium text-slate-500">Standard shift</p>
+                  <p className="mt-1 text-sm font-semibold text-slate-900">
+                    {settings.shift_start || '09:00'} – {settings.shift_end || '17:00'}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <p className="text-xs font-medium text-slate-500">Full / half day</p>
+                  <p className="mt-1 text-sm font-semibold text-slate-900">
+                    {settings.working_hours_full_day || 8}h / {settings.working_hours_half_day || 4}h
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <p className="text-xs font-medium text-slate-500">Late threshold</p>
+                  <p className="mt-1 text-sm font-semibold text-slate-900">
+                    {settings.late_threshold_minutes || 15} minutes
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <p className="text-xs font-medium text-slate-500">Punch sessions</p>
+                  <p className="mt-1 text-sm font-semibold text-slate-900">
+                    {settings.enable_split_shift_punching === 'true'
+                      ? `Up to ${settings.max_daily_punch_sessions || 1}`
+                      : 'Single session'}
+                  </p>
                 </div>
               </div>
-              <div className="card-header">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-50 flex items-center justify-center">
-                    <svg className="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                    </svg>
-                  </div>
-                  <h3 className="font-semibold text-gray-800">Shift Summary</h3>
+
+              <div className="mt-5 flex flex-col gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-sm font-semibold text-blue-950">Holiday calendar</p>
+                  <p className="mt-1 text-xs leading-5 text-blue-800">
+                    Company holidays affect working-day calculations, attendance summaries, and sandwich rules.
+                  </p>
                 </div>
+                <Link to="/holidays" className="btn-secondary btn-sm shrink-0">Manage holidays</Link>
               </div>
-              <div className="p-6">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl">
-                    <span className="dot bg-emerald-500" />
-                    <div>
-                      <p className="text-xs text-gray-500">On Time</p>
-                      <p className="text-sm font-medium text-gray-800">Check-in before {settings.shift_start}{settings.enable_grace_period === 'true' ? ` + ${settings.grace_period_minutes} min grace` : ''}</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl">
-                    <span className="dot bg-amber-500" />
-                    <div>
-                      <p className="text-xs text-gray-500">Late</p>
-                      <p className="text-sm font-medium text-gray-800">Check-in after {settings.shift_start} + {settings.late_threshold_minutes} min</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl">
-                    <span className="dot bg-blue-500" />
-                    <div>
-                      <p className="text-xs text-gray-500">Full Day</p>
-                      <p className="text-sm font-medium text-gray-800">{settings.shift_start} to {settings.shift_end} ({settings.working_hours_full_day}h)</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl">
-                    <span className="dot bg-purple-500" />
-                    <div>
-                      <p className="text-xs text-gray-500">Overtime</p>
-                      <p className="text-sm font-medium text-gray-800">More than {settings.overtime_threshold_hours} hours</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl sm:col-span-2">
-                    <span className="dot bg-gray-400" />
-                    <div>
-                      <p className="text-xs text-gray-500">Weekends</p>
-                      <p className="text-sm font-medium text-gray-800">
-                        {WEEKDAYS.filter(d => (settings.weekend_days || '0,6').split(',').map(Number).includes(d.value)).map(d => d.label).join(', ') || 'None'}
-                      </p>
-                    </div>
-                  </div>
-                </div>
+            </Card>
+          )}
+
+          {activeGroup === 'attendance_rules' && (
+            <Card
+              title="Attendance analysis"
+              subtitle="These tools inspect the results produced by the attendance rules above."
+            >
+              <div className="flex flex-wrap gap-2">
+                <Link to="/punctuality" className="btn-secondary btn-sm">Punctuality analysis</Link>
+                <Link to="/monthly-summary" className="btn-secondary btn-sm">Monthly summary</Link>
+                <Link to="/leaves" className="btn-secondary btn-sm">Leave & sandwich review</Link>
               </div>
-            </div>
+            </Card>
+          )}
+
+          {activeGroup === 'leave' && (
+            <Card
+              title="Leave review"
+              subtitle="Sandwich rules are configured here; generated and approved leave records are reviewed separately."
+            >
+              <Link to="/leaves" className="btn-secondary btn-sm">Open leave & sandwich review</Link>
+            </Card>
+          )}
+
+          {activeGroup === 'device' && (
+            <Card
+              title="Physical device management"
+              subtitle="Connection defaults live here. Device users, mappings, live state, and log pulls are managed in Devices."
+            >
+              <Link to="/devices" className="btn-secondary btn-sm">Open Devices</Link>
+            </Card>
           )}
         </div>
       </div>
 
-      <div className="card overflow-hidden border-red-200">
-        <div className="card-header">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-red-50 flex items-center justify-center">
-              <svg className="w-4 h-4 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4.5c-.77-.833-2.694-.833-3.464 0L3.34 16.5c-.77.833.192 2.5 1.732 2.5z" />
-              </svg>
-            </div>
+      {dirty && (
+        <div className="sticky bottom-4 z-20 rounded-xl border border-blue-200 bg-white p-3 shadow-lg">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h3 className="font-semibold text-gray-800">Danger Zone</h3>
-              <p className="text-xs text-gray-400">Irreversible actions</p>
+              <p className="text-sm font-semibold text-slate-900">Unsaved settings changes</p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Save these organization-wide changes or discard them to restore the last saved configuration.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" onClick={discardChanges} disabled={saving}>Discard</Button>
+              <Button onClick={handleSave} loading={saving}>Save changes</Button>
             </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
