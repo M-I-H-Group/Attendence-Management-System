@@ -9,9 +9,9 @@ export default function StatCard({ label, value, sub, icon, accent = 'blue', loa
     gray: 'bg-gray-100 text-gray-500',
   };
   return (
-    <div className="card p-5 flex items-start gap-4">
+    <div className="interactive-card p-5 flex items-start gap-4 overflow-hidden relative">
       {icon && (
-        <div className={`shrink-0 w-11 h-11 rounded-xl flex items-center justify-center ${accents[accent] || accents.blue}`}>
+        <div className={`shrink-0 w-11 h-11 rounded-2xl flex items-center justify-center ${accents[accent] || accents.blue}`}>
           {icon}
         </div>
       )}
