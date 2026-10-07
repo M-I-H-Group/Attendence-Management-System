@@ -11,6 +11,7 @@ router.post('/devices/:id/test-connection', ctrl.testSavedDeviceConnection);
 router.post('/devices/:id/connect', ctrl.connectDevice);
 router.post('/devices/:id/disconnect', ctrl.disconnectDevice);
 router.get('/devices/:id/status', ctrl.deviceStatus);
+router.get('/devices/:id/info', ctrl.deviceInfo);
 router.get('/devices/:id/pull-logs', ctrl.pullLogsFromDevice);
 router.post('/devices/:id/sync-to-db', ctrl.syncLogsToDatabase);
 router.get('/devices/:id/sync-status', ctrl.getAutoSyncStatus);
