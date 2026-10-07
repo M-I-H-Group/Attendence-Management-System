@@ -13,7 +13,7 @@ function displayValue(value) {
   return String(value);
 }
 
-export default function DeviceOverviewPanel({ device, onError }) {
+export default function DeviceOverviewPanel({ device, onError, embedded = false }) {
   const [info, setInfo] = useState(null);
   const [loading, setLoading] = useState(false);
 
@@ -42,7 +42,7 @@ export default function DeviceOverviewPanel({ device, onError }) {
 
   if (!device.is_online) {
     return (
-      <section className="card overflow-hidden">
+      <section className={embedded ? 'overflow-hidden' : 'card overflow-hidden'}>
         <div className="card-header">
           <div>
             <h3 className="card-title">Device Overview</h3>
@@ -56,7 +56,7 @@ export default function DeviceOverviewPanel({ device, onError }) {
   }
 
   return (
-    <section className="card overflow-hidden">
+    <section className={embedded ? 'overflow-hidden' : 'card overflow-hidden'}>
       <div className="card-header">
         <div>
           <div className="flex items-center gap-2">
