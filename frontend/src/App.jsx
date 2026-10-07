@@ -1,6 +1,10 @@
 import { lazy } from 'react';
 import { Routes, Route } from 'react-router-dom';
 import DashboardLayout from './components/layout/DashboardLayout';
+import { LoadingScreen } from './components/ui/Spinner';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { DateSystemProvider } from './context/DateSystemContext';
+import Login from './pages/Login';
 
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Departments = lazy(() => import('./pages/Departments'));
@@ -13,21 +17,38 @@ const MonthlySummary = lazy(() => import('./pages/MonthlySummary'));
 const Punctuality = lazy(() => import('./pages/Punctuality'));
 const Settings = lazy(() => import('./pages/Settings'));
 
-export default function App() {
+function AuthenticatedRoutes() {
   return (
-    <Routes>
-      <Route element={<DashboardLayout />}>
-        <Route path="/" element={<Dashboard />} />
-        <Route path="/departments" element={<Departments />} />
-        <Route path="/employees" element={<Employees />} />
-        <Route path="/attendance" element={<Attendance />} />
-        <Route path="/monthly-summary" element={<MonthlySummary />} />
-        <Route path="/punctuality" element={<Punctuality />} />
-        <Route path="/holidays" element={<Holidays />} />
-        <Route path="/leaves" element={<Leaves />} />
-        <Route path="/devices" element={<Devices />} />
-        <Route path="/settings" element={<Settings />} />
-      </Route>
-    </Routes>
+    <DateSystemProvider>
+      <Routes>
+        <Route element={<DashboardLayout />}>
+          <Route path="/" element={<Dashboard />} />
+          <Route path="/departments" element={<Departments />} />
+          <Route path="/employees" element={<Employees />} />
+          <Route path="/attendance" element={<Attendance />} />
+          <Route path="/monthly-summary" element={<MonthlySummary />} />
+          <Route path="/punctuality" element={<Punctuality />} />
+          <Route path="/holidays" element={<Holidays />} />
+          <Route path="/leaves" element={<Leaves />} />
+          <Route path="/devices" element={<Devices />} />
+          <Route path="/settings" element={<Settings />} />
+        </Route>
+      </Routes>
+    </DateSystemProvider>
   );
+}
+
+export default function App() {
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-slate-50">
+        <LoadingScreen message="Checking session..." />
+      </div>
+    );
+  }
+
+  if (!user) return <Login />;
+  return <AuthenticatedRoutes />;
 }
