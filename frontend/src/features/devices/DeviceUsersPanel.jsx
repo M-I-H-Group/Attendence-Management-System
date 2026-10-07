@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import api from '../../services/api';
+import { getSocket } from '../../services/socket';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import EmptyState from '../../components/ui/EmptyState';
@@ -246,6 +247,31 @@ export default function DeviceUsersPanel({ device, onError }) {
       setCreating(false);
     }
   }
+
+
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket || !device?.id) return undefined;
+
+    const events = [
+      'device:user-created',
+      'device:user-updated',
+      'device:user-deleted',
+      'device:user-mapped',
+      'device:user-unmapped',
+      'device:user-imported',
+    ];
+
+    const handleDeviceUserChange = (data) => {
+      if (Number(data?.deviceId) !== Number(device.id)) return;
+      loadUsers();
+    };
+
+    events.forEach((event) => socket.on(event, handleDeviceUserChange));
+    return () => events.forEach((event) => socket.off(event, handleDeviceUserChange));
+    // The handler intentionally tracks the selected device, not filter state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [device?.id]);
 
   useEffect(() => {
     setSelectedId(null);
