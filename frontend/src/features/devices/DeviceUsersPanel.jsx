@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import api from '../../services/api';
 import { getSocket } from '../../services/socket';
 import Badge from '../../components/ui/Badge';
@@ -47,20 +47,26 @@ export default function DeviceUsersPanel({ device, onError }) {
   const [reconcileError, setReconcileError] = useState('');
   const [unlinkDialog, setUnlinkDialog] = useState({ open: false, user: null });
   const [reconciling, setReconciling] = useState(false);
+  const loadSequence = useRef(0);
 
   async function loadUsers() {
+    const sequence = ++loadSequence.current;
     if (!device?.id || !device?.is_online) {
       setResult({ users: [], summary: null });
+      setLoading(false);
       return;
     }
+
     setLoading(true);
     try {
       const res = await api.get(`/devices/${device.id}/reconciliation`);
+      if (sequence !== loadSequence.current) return;
       setResult({ users: res.data.users || [], summary: res.data.summary || null });
     } catch (err) {
+      if (sequence !== loadSequence.current) return;
       onError?.(err.response?.data?.error || 'Failed to read users from device');
     } finally {
-      setLoading(false);
+      if (sequence === loadSequence.current) setLoading(false);
     }
   }
 
@@ -303,7 +309,7 @@ export default function DeviceUsersPanel({ device, onError }) {
     <section className="card overflow-hidden">
       <div className="card-header">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <h3 className="card-title">Device Users</h3>
             {device.is_online ? <Badge variant="green" dot>Live device data</Badge> : <Badge variant="gray">Offline</Badge>}
           </div>
