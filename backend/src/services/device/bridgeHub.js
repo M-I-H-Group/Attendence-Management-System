@@ -24,6 +24,11 @@ class BridgeHub {
 
   attach(httpServer) {
     if (this.attached) return;
+    const expectedToken = process.env.BRIDGE_TOKEN || '';
+    if (expectedToken.length < 24) {
+      throw new Error('BRIDGE_TOKEN must be at least 24 characters when DEVICE_TRANSPORT=bridge.');
+    }
+
     this.attached = true;
     this.wss = new WebSocketServer({ noServer: true });
 
@@ -36,13 +41,6 @@ class BridgeHub {
       }
       if (pathname !== this.path) return;
 
-      const expectedToken = process.env.BRIDGE_TOKEN || '';
-      if (expectedToken.length < 24) {
-        try { socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); } catch (_) {}
-        socket.destroy();
-        console.error('[BridgeHub] BRIDGE_TOKEN must be at least 24 characters.');
-        return;
-      }
       const authorization = request.headers.authorization || '';
       const suppliedToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
 
