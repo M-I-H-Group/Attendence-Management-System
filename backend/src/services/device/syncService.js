@@ -34,7 +34,8 @@ function emitEvent(event, data) {
   io.to('company').emit(event, data);
 }
 
-async function syncSingleRecord(record, deviceConfig, offsetMinutes) {
+async function syncSingleRecord(record, deviceConfig, timezone) {
+  const offsetMinutes = getTimezoneOffset(timezone || 'Asia/Kathmandu', record.checkTime);
   const pad = n => String(n).padStart(2, '0');
   const toSqliteDate = (dt) => {
     try {
@@ -96,7 +97,7 @@ async function pullLogsFromDevice(deviceId) {
   if (!deviceConfig) return { success: false, error: 'Device not found' };
 
   const settings = getCachedSettings();
-  const offsetMinutes = getTimezoneOffset(settings.timezone || 'Asia/Kathmandu');
+  const timezone = settings.timezone || 'Asia/Kathmandu';
   const connector = await connectionManager.ensureConnected(deviceId, deviceConfig);
 
   const logs = await connector.pullAttendanceLogsFresh();
@@ -104,7 +105,7 @@ async function pullLogsFromDevice(deviceId) {
   const importedRecords = [];
 
   for (const log of logs) {
-    const result = await syncSingleRecord(log, deviceConfig, offsetMinutes);
+    const result = await syncSingleRecord(log, deviceConfig, timezone);
     if (result) { imported++; importedRecords.push(result); emitEvent('attendance:new', { record: result, deviceInfo: { id: deviceId, name: deviceConfig.name, ip: deviceConfig.ip_address } }); }
   }
 
@@ -133,8 +134,8 @@ const syncStateMap = new Map();
 async function processRealtimeRecord(deviceId, deviceConfig, record) {
   return withDeviceLock(deviceId, async () => {
     const settings = getCachedSettings();
-    const offsetMinutes = getTimezoneOffset(settings.timezone || 'Asia/Kathmandu');
-    const result = await syncSingleRecord(record, deviceConfig, offsetMinutes);
+    const timezone = settings.timezone || 'Asia/Kathmandu';
+    const result = await syncSingleRecord(record, deviceConfig, timezone);
     if (!result) return null;
 
     emitEvent('attendance:new', {
@@ -234,10 +235,10 @@ async function startAutoSync(deviceId) {
       let imported = 0;
       const importedRecords = [];
       const settings2 = getCachedSettings();
-      const offsetMinutes = getTimezoneOffset(settings2.timezone || 'Asia/Kathmandu');
+      const timezone = settings2.timezone || 'Asia/Kathmandu';
 
       for (const log of logs) {
-        const result = await syncSingleRecord(log, deviceConfig, offsetMinutes);
+        const result = await syncSingleRecord(log, deviceConfig, timezone);
         if (result) { imported++; importedRecords.push(result); emitEvent('attendance:new', { record: result, deviceInfo: { id: deviceId, name: deviceConfig.name, ip: deviceConfig.ip_address } }); }
       }
 
