@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../services/api';
 import { useDateSystem } from '../context/DateSystemContext';
 import { todayLocal, toDateStrLocal } from '../utils/date';
@@ -15,6 +16,7 @@ import Alert from '../components/ui/Alert';
 import Card from '../components/ui/Card';
 import Toolbar from '../components/ui/Toolbar';
 import { LoadingScreen } from '../components/ui/Spinner';
+import { useToast } from '../context/ToastContext';
 
 const ICONS = {
   add: <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>,
@@ -66,6 +68,7 @@ export default function Attendance() {
   const [correctionForm, setCorrectionForm] = useState({ status: '', note: '' });
   const [savingCorrection, setSavingCorrection] = useState(false);
   const { isBs, fmtDate, bsMonthName } = useDateSystem();
+  const toast = useToast();
   const canCorrect = true;
 
   // Day-status corrections HR can apply to an employee-day. Present-like
@@ -317,6 +320,7 @@ export default function Attendance() {
     try {
       await api.put(`/attendance/${id}`, { check_time: editForm.check_time, check_type: editForm.check_type, notes: editForm.notes || undefined, override_reason: editForm.override_reason, is_overtime: !!editForm.is_overtime });
       cancelEdit();
+      toast.success('Attendance record updated.');
       reloadData();
     } catch (err) { setError(err.response?.data?.error || 'Update failed'); }
   }
@@ -332,6 +336,7 @@ export default function Attendance() {
       await api.delete(`/attendance/${deleteDialog.id}`, { data: { override_reason: deleteReason } });
       setDeleteDialog({ open: false, id: null });
       setDeleteReason('');
+      toast.success('Attendance record deleted.');
       reloadData();
     } catch (err) { setError(err.response?.data?.error || 'Delete failed'); }
   }
@@ -349,6 +354,7 @@ export default function Attendance() {
       setSelected(new Set());
       setBulkDeleteDialog({ open: false });
       setDeleteReason('');
+      toast.success('Selected attendance records deleted.');
       reloadData();
     } catch (err) { setError(err.response?.data?.error || 'Bulk delete failed'); }
   }
@@ -364,6 +370,7 @@ export default function Attendance() {
       await api.post('/attendance', { employee_id: parseInt(addForm.employee_id, 10), check_time: addForm.check_time, check_type: addForm.check_type, notes: addForm.notes || undefined, is_overtime: addForm.is_overtime });
       setShowAdd(false);
       setAddForm({ employee_id: '', check_time: '', check_type: 'check_in', notes: '', is_overtime: false });
+      toast.success('Attendance record added.');
       reloadData();
     } catch (err) { setError(err.response?.data?.error || 'Add failed'); }
   }
@@ -375,6 +382,7 @@ export default function Attendance() {
       await api.post('/attendance/bulk-mark', { employee_ids: bulkForm.employee_ids, date: bulkForm.date, check_in_time: bulkForm.check_in_time || undefined, check_out_time: bulkForm.check_out_time || undefined, notes: bulkForm.notes || undefined, is_overtime: bulkForm.is_overtime });
       setShowBulkMark(false);
       setBulkForm({ employee_ids: [], date: todayLocal(), check_in_time: '09:00', check_out_time: '17:00', notes: '', is_overtime: false });
+      toast.success('Bulk attendance records created.');
       reloadData();
     } catch (err) { setError(err.response?.data?.error || 'Bulk mark failed'); }
   }
@@ -396,6 +404,7 @@ export default function Attendance() {
         note: correctionForm.note || undefined,
       });
       setCorrectionTarget(null);
+      toast.success('Day status correction saved.');
       reloadData();
     } catch (err) { setError(err.response?.data?.error || 'Failed to save day status'); }
     finally { setSavingCorrection(false); }
@@ -420,6 +429,7 @@ export default function Attendance() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+      toast.success(`${format.toUpperCase()} attendance export downloaded.`);
     } catch (err) { console.error('Export failed', err); setError('Export failed'); }
     finally { setExporting(false); }
   }
