@@ -19,7 +19,6 @@ class BridgeHub {
     this.attendanceListeners = new Map();
     this.path = process.env.BRIDGE_PATH || DEFAULT_PATH;
     this.attached = false;
-    this.attendanceListeners = new Map();
   }
 
   attach(httpServer) {
@@ -174,20 +173,6 @@ class BridgeHub {
       error.code = message.code || 'BRIDGE_COMMAND_FAILED';
       pending.reject(error);
     }
-  }
-
-  onAttendance(deviceId, listener) {
-    const key = String(deviceId);
-    if (!this.attendanceListeners.has(key)) this.attendanceListeners.set(key, new Set());
-    this.attendanceListeners.get(key).add(listener);
-  }
-
-  offAttendance(deviceId, listener) {
-    const key = String(deviceId);
-    const listeners = this.attendanceListeners.get(key);
-    if (!listeners) return;
-    listeners.delete(listener);
-    if (listeners.size === 0) this.attendanceListeners.delete(key);
   }
 
   onAttendance(deviceId, listener) {
