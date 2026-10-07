@@ -1,29 +1,57 @@
-export function Input({ label, hint, className = '', ...props }) {
+import { useId } from 'react';
+
+function useFieldIds(id, hint) {
+  const generated = useId();
+  const fieldId = id || `field-${generated.replace(/:/g, '')}`;
+  return { fieldId, hintId: hint ? `${fieldId}-hint` : undefined };
+}
+
+export function Input({ label, hint, id, className = '', ...props }) {
+  const { fieldId, hintId } = useFieldIds(id, hint);
   return (
     <div>
-      {label && <label className="label">{label}</label>}
-      <input className={`input ${className}`} {...props} />
-      {hint && <p className="text-xs text-gray-400 mt-1">{hint}</p>}
+      {label && <label htmlFor={fieldId} className="label">{label}</label>}
+      <input
+        id={fieldId}
+        className={`input ${className}`}
+        aria-describedby={props['aria-describedby'] || hintId}
+        {...props}
+      />
+      {hint && <p id={hintId} className="text-xs text-slate-400 mt-1.5 leading-relaxed">{hint}</p>}
     </div>
   );
 }
 
-export function Textarea({ label, className = '', ...props }) {
+export function Textarea({ label, hint, id, className = '', ...props }) {
+  const { fieldId, hintId } = useFieldIds(id, hint);
   return (
     <div>
-      {label && <label className="label">{label}</label>}
-      <textarea className={`textarea ${className}`} {...props} />
+      {label && <label htmlFor={fieldId} className="label">{label}</label>}
+      <textarea
+        id={fieldId}
+        className={`textarea ${className}`}
+        aria-describedby={props['aria-describedby'] || hintId}
+        {...props}
+      />
+      {hint && <p id={hintId} className="text-xs text-slate-400 mt-1.5 leading-relaxed">{hint}</p>}
     </div>
   );
 }
 
-export function Select({ label, className = '', children, ...props }) {
+export function Select({ label, hint, id, className = '', children, ...props }) {
+  const { fieldId, hintId } = useFieldIds(id, hint);
   return (
     <div>
-      {label && <label className="label">{label}</label>}
-      <select className={`select ${className}`} {...props}>
+      {label && <label htmlFor={fieldId} className="label">{label}</label>}
+      <select
+        id={fieldId}
+        className={`select ${className}`}
+        aria-describedby={props['aria-describedby'] || hintId}
+        {...props}
+      >
         {children}
       </select>
+      {hint && <p id={hintId} className="text-xs text-slate-400 mt-1.5 leading-relaxed">{hint}</p>}
     </div>
   );
 }
