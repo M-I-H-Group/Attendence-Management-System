@@ -1336,3 +1336,44 @@ Implementation branch: `stabilization/core-correctness-0-4`
 
 ### Verification requirement
 Run `cd backend && npm test` after pulling this batch. Then manually open Daily Records, Monthly Summary, Settings, and Leave/auto-leave API surfaces before the UX redesign phases.
+
+
+---
+
+## UX execution — phases 10–12
+
+Implementation branch: `ux/foundation-shell-v2`
+Base branch: `stabilization/core-correctness-0-4`
+
+### Phase 10 — UX architecture
+- added `docs/UX_SYSTEM.md` as the frontend interaction/visual contract
+- primary navigation is intentionally limited to Dashboard, Employees, Departments, Records, Devices, and Settings
+- hidden Punctuality, Monthly Summary, Holidays, and Leave routes remain registered and were not deleted
+- page hierarchy, density, spacing, responsive rules, motion rules, form behavior, feedback behavior, and accessibility expectations are documented
+- global and Records-specific table styling is explicitly frozen until table-specific phases
+
+### Phase 11 — Design System v2 foundation
+- simplified the visual system from glass/gradient/heavy-shadow styling to calm bordered white surfaces on a neutral background
+- removed the external Google font dependency in favor of the system UI font stack
+- standardized buttons, cards, page headers, fields, badges, tabs, modal, empty/loading states, and stat cards
+- shared Button now defaults to `type="button"`; audit confirmed current shared-form submit buttons already declare their submit type explicitly
+- fields now support accessible inline error state without changing existing call signatures
+- added reusable `Section`, `Toolbar`, and `Alert` primitives
+- modal focus trapping/restoration and the earlier typing-focus fix are preserved
+- decorative motion was reduced; meaningful route/modal/status motion remains
+
+### Phase 12 — Application shell
+- simplified the sidebar to six visible destinations with subtle separators instead of many one-item section headings
+- sidebar remains fixed on desktop and drawer-based on mobile
+- topbar is now lightweight workspace context/status rather than a second large page heading
+- content width is normalized to 1480px with consistent responsive page padding
+- route transitions reduced to a short subtle fade/4px movement
+- hidden routes remain reachable directly and are still handled by the topbar title map
+
+### Phase 10–12 verification notes
+- no backend files changed in this UX branch
+- no page API/data/business logic files changed
+- global `.table/.th/.td` rules match the pre-UX branch
+- `.attendance-records-*` rules match the pre-UX branch
+- visible navigation routes and hidden registered routes were source-verified
+- local frontend `npm run lint` and `npm run build` are required before page redesign phases
