@@ -14,6 +14,7 @@ import Badge from '../components/ui/Badge';
 import EmptyState from '../components/ui/EmptyState';
 import { LoadingScreen } from '../components/ui/Spinner';
 import DeviceUsersPanel from '../features/devices/DeviceUsersPanel';
+import DeviceOverviewPanel from '../features/devices/DeviceOverviewPanel';
 
 const SYNC_BADGE = {
   realtime: { variant: 'green', dot: true, label: 'Real-time' },
@@ -45,6 +46,9 @@ export default function Devices() {
   const [filterDate, setFilterDate] = useState('');
   const [filterSearch, setFilterSearch] = useState('');
   const [activeTab, setActiveTab] = useState('employees');
+  const [deviceSection, setDeviceSection] = useState('overview');
+  const [connectionTest, setConnectionTest] = useState(null);
+  const [testingConnection, setTestingConnection] = useState(false);
   const [deleteDialog, setDeleteDialog] = useState({ open: false, id: null, name: '' });
   const feedRef = useRef(null);
   const { isBs, fmtDateTime, fmtDateShortDisp } = useDateSystem();
@@ -128,6 +132,54 @@ export default function Devices() {
     finally { setSaving(false); }
   }
 
+
+  async function testSavedConnection(device) {
+    setTestingConnection(true);
+    setConnectionTest({ deviceId: device.id, status: 'testing', message: 'Testing connection...' });
+    try {
+      const res = await api.post(`/devices/${device.id}/test-connection`);
+      const result = res.data?.result || {};
+      setConnectionTest({
+        deviceId: device.id,
+        status: 'success',
+        message: `Reachable · ZKTeco handshake OK${result.latency_ms != null ? ` · ${result.latency_ms} ms` : ''}`,
+      });
+    } catch (err) {
+      setConnectionTest({
+        deviceId: device.id,
+        status: 'error',
+        message: err.response?.data?.error || 'Connection test failed',
+      });
+    } finally {
+      setTestingConnection(false);
+    }
+  }
+
+  async function testFormConnection() {
+    setTestingConnection(true);
+    setConnectionTest({ deviceId: 'form', status: 'testing', message: 'Testing connection...' });
+    try {
+      const res = await api.post('/devices/test-connection', {
+        ip_address: form.ip_address,
+        port: Number(form.port || 4370),
+      });
+      const result = res.data?.result || {};
+      setConnectionTest({
+        deviceId: 'form',
+        status: 'success',
+        message: `Reachable · ZKTeco handshake OK${result.latency_ms != null ? ` · ${result.latency_ms} ms` : ''}`,
+      });
+    } catch (err) {
+      setConnectionTest({
+        deviceId: 'form',
+        status: 'error',
+        message: err.response?.data?.error || 'Connection test failed',
+      });
+    } finally {
+      setTestingConnection(false);
+    }
+  }
+
   function handleDelete(id, name) {
     setDeleteDialog({ open: true, id, name });
   }
@@ -146,6 +198,7 @@ export default function Devices() {
       const res = await api.post(`/devices/${device.id}/connect`);
       const updated = { ...device, is_online: true, ...res.data };
       setActiveDevice(updated);
+      setDeviceSection('overview');
       loadDevices();
     } catch (err) {
       setError(err.response?.data?.error || 'Connection failed');
@@ -225,7 +278,19 @@ export default function Devices() {
         subtitle="Connect, monitor and sync fingerprint attendance devices"
         actions={
           <>
-            <DeviceUsersPanel device={activeDevice} onError={setError} />
+            {activeDevice && (
+        <div className="card p-2 flex flex-wrap items-center gap-2">
+          <button className={deviceSection === 'overview' ? 'tab tab-active' : 'tab'} onClick={() => setDeviceSection('overview')}>Overview</button>
+          <button className={deviceSection === 'users' ? 'tab tab-active' : 'tab'} onClick={() => setDeviceSection('users')}>Users & Mappings</button>
+          <div className="ml-auto px-3 text-xs text-gray-400">
+            Managing: <span className="font-semibold text-gray-700">{activeDevice.name}</span>
+          </div>
+        </div>
+      )}
+
+      {deviceSection === 'overview'
+        ? <DeviceOverviewPanel device={activeDevice} onError={setError} />
+        : <DeviceUsersPanel device={activeDevice} onError={setError} />}
 
       {activeDevice && liveFeed.length > 0 && (
               <span className="flex items-center gap-2 px-3 py-1.5 bg-purple-50 rounded-full">
@@ -255,6 +320,7 @@ export default function Devices() {
         footer={
           <>
             <Button variant="secondary" onClick={() => setShowForm(false)}>Cancel</Button>
+            <Button variant="secondary" onClick={testFormConnection} loading={testingConnection}>Test Connection</Button>
             <Button type="submit" form="deviceForm" loading={saving}>{editingId ? 'Update' : 'Create'}</Button>
           </>
         }>
@@ -265,6 +331,11 @@ export default function Devices() {
             <Input label="Port" value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} className="font-mono" />
             <Input label="Model" value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} />
           </div>
+          {connectionTest?.deviceId === 'form' && (
+            <div className={`rounded-xl border px-3 py-2 text-xs ${connectionTest.status === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : connectionTest.status === 'error' ? 'border-red-200 bg-red-50 text-red-700' : 'border-blue-200 bg-blue-50 text-blue-700'}`}>
+              {connectionTest.message}
+            </div>
+          )}
           <Input label="Location" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} placeholder="Main Entrance" />
         </form>
       </Modal>
@@ -307,11 +378,16 @@ export default function Devices() {
             {d.sync_status?.lastError && (
               <p className="text-[10px] text-red-400 mb-2 truncate" title={d.sync_status.lastError}>Error: {d.sync_status.lastError}</p>
             )}
+            {connectionTest?.deviceId === d.id && (
+              <p className={`text-[11px] mb-2 ${connectionTest.status === 'success' ? 'text-emerald-600' : connectionTest.status === 'error' ? 'text-red-500' : 'text-blue-600'}`}>
+                {connectionTest.message}
+              </p>
+            )}
             {d.last_sync_at && !d.sync_status && <p className="text-xs text-gray-400 mb-3">Last sync: {isBs ? fmtDateTime(d.last_sync_at) : new Date(d.last_sync_at).toLocaleString()}</p>}
             <div className="flex gap-2 flex-wrap">
               {!d.is_online ? (
                 <Button variant="success" size="sm" onClick={() => handleConnect(d)} loading={connecting}>
-                  Connect & Auto-Sync
+                  Connect
                 </Button>
               ) : (
                 <>
@@ -329,7 +405,8 @@ export default function Devices() {
                   </Button>
                 </>
               )}
-              <Button variant="ghost" size="sm" onClick={() => setActiveDevice(d)}>Manage Users</Button>
+              <Button variant="secondary" size="sm" onClick={() => testSavedConnection(d)} loading={testingConnection && connectionTest?.deviceId === d.id}>Test</Button>
+              <Button variant="ghost" size="sm" onClick={() => { setActiveDevice(d); setDeviceSection('users'); }}>Manage Users</Button>
               <Button variant="ghost" size="sm" onClick={() => openEdit(d)}>Edit</Button>
               <Button variant="ghost" size="sm" className="!text-red-600 hover:!bg-red-50" onClick={() => handleDelete(d.id, d.name)}>Delete</Button>
             </div>
