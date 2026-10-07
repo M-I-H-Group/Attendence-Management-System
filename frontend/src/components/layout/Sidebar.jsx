@@ -55,7 +55,7 @@ export default function Sidebar({ isOpen, onClose }) {
         )}
       </AnimatePresence>
       <motion.aside
-        className={`fixed top-0 left-0 z-40 h-screen w-64 bg-white/95 backdrop-blur-xl border-r border-slate-200/80 transform transition-transform duration-200 ease-in-out ${isOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 lg:static lg:z-auto`}
+        className={`fixed inset-y-0 left-0 z-40 h-screen w-64 bg-white/95 backdrop-blur-xl border-r border-slate-200/80 transform transition-transform duration-200 ease-in-out ${isOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}
         initial={false}
         animate={reduceMotion ? undefined : { opacity: 1 }}
       >
