@@ -20,8 +20,8 @@ function limiterConfig() {
   return { maxAttempts, windowMs: windowMinutes * 60 * 1000 };
 }
 
-function attemptKey(req, username) {
-  return `${req.ip || req.socket?.remoteAddress || 'unknown'}|${username || '-'}`;
+function attemptKey(req) {
+  return String(req.ip || req.socket?.remoteAddress || 'unknown');
 }
 
 function getAttemptState(key, now = Date.now()) {
@@ -72,7 +72,7 @@ async function login(req, res, next) {
     return res.status(400).json({ error: 'Username and password are required.' });
   }
 
-  const key = attemptKey(req, username);
+  const key = attemptKey(req);
   const blocked = blockedForMs(key);
   if (blocked > 0) {
     const retryAfter = Math.max(1, Math.ceil(blocked / 1000));
