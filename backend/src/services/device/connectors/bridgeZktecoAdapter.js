@@ -51,7 +51,9 @@ class BridgeZKTecoAdapter extends DeviceConnector {
   }
 
   async pullAttendanceLogsFresh(onProgress) {
-    return this.pullAttendanceLogs(onProgress);
+    const records = await bridgeHub.command('pullAttendanceLogsFresh', this.config, {}, 45000);
+    if (onProgress) onProgress({ fetched: records.length, total: records.length });
+    return records;
   }
 
   async startRealTimeLogs(onEvent) {
