@@ -10,7 +10,15 @@ const FOCUSABLE = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
-export default function Modal({ open = true, title, subtitle, onClose, footer, children, width = 'max-w-lg' }) {
+export default function Modal({
+  open = true,
+  title,
+  subtitle,
+  onClose,
+  footer,
+  children,
+  width = 'max-w-lg',
+}) {
   const reduceMotion = useReducedMotion();
   const dialogRef = useRef(null);
   const onCloseRef = useRef(onClose);
@@ -45,6 +53,7 @@ export default function Modal({ open = true, title, subtitle, onClose, footer, c
       const dialog = dialogRef.current;
       if (!dialog) return;
       const focusable = Array.from(dialog.querySelectorAll(FOCUSABLE));
+
       if (focusable.length === 0) {
         event.preventDefault();
         dialog.focus();
@@ -78,11 +87,11 @@ export default function Modal({ open = true, title, subtitle, onClose, footer, c
       {open && (
         <motion.div
           className="modal-backdrop"
-          onMouseDown={(event) => event.target === event.currentTarget && onClose?.()}
+          onMouseDown={(event) => event.target === event.currentTarget && onCloseRef.current?.()}
           initial={reduceMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: reduceMotion ? 0.01 : 0.18 }}
+          transition={{ duration: reduceMotion ? 0.01 : 0.14 }}
         >
           <motion.div
             ref={dialogRef}
@@ -92,33 +101,37 @@ export default function Modal({ open = true, title, subtitle, onClose, footer, c
             aria-labelledby={title ? titleId : undefined}
             aria-describedby={subtitle ? subtitleId : undefined}
             tabIndex={-1}
-            initial={reduceMotion ? false : { opacity: 0, y: 18, scale: 0.975 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.985 }}
-            transition={reduceMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 390, damping: 32, mass: 0.8 }}
+            initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+            transition={{ duration: reduceMotion ? 0.01 : 0.16, ease: 'easeOut' }}
           >
-            <div className="px-6 pt-5 pb-4 border-b border-slate-100 flex items-start justify-between gap-4">
-              <div>
-                {title && <h3 id={titleId} className="text-lg font-bold text-slate-950 tracking-tight">{title}</h3>}
-                {subtitle && <p id={subtitleId} className="text-sm text-slate-500 mt-1">{subtitle}</p>}
+            {(title || subtitle || onClose) && (
+              <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4">
+                <div className="min-w-0">
+                  {title && <h3 id={titleId} className="text-base font-semibold text-slate-950">{title}</h3>}
+                  {subtitle && <p id={subtitleId} className="mt-1 text-sm leading-5 text-slate-500">{subtitle}</p>}
+                </div>
+                {onClose && (
+                  <button
+                    type="button"
+                    onClick={() => onCloseRef.current?.()}
+                    className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                    aria-label="Close dialog"
+                  >
+                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                      <path d="M18 6L6 18M6 6l12 12" />
+                    </svg>
+                  </button>
+                )}
               </div>
-              {onClose && (
-                <motion.button
-                  type="button"
-                  onClick={onClose}
-                  whileHover={reduceMotion ? undefined : { rotate: 4, scale: 1.06 }}
-                  whileTap={reduceMotion ? undefined : { scale: 0.94 }}
-                  className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
-                  aria-label="Close dialog"
-                >
-                  <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                    <path d="M18 6L6 18M6 6l12 12" />
-                  </svg>
-                </motion.button>
-              )}
-            </div>
-            <div className="px-6 py-5">{children}</div>
-            {footer && <div className="px-6 py-4 bg-slate-50/80 rounded-b-3xl border-t border-slate-100 flex items-center justify-end gap-2">{footer}</div>}
+            )}
+            <div className="px-5 py-5">{children}</div>
+            {footer && (
+              <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-4">
+                {footer}
+              </div>
+            )}
           </motion.div>
         </motion.div>
       )}
