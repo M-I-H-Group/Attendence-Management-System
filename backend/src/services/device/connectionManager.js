@@ -205,10 +205,17 @@ class ConnectionManager {
 
     if (entry.streaming) {
       const socket = entry.connector.getSocket?.();
-      if (socket && socket.readyState !== 'open') {
-        await this._handleDisconnect(deviceId, 'Socket not open during real-time streaming');
+      if (socket) {
+        if (socket.readyState !== 'open') {
+          await this._handleDisconnect(deviceId, 'Socket not open during real-time streaming');
+        } else {
+          entry.failedPings = 0;
+          entry.lastPingAt = new Date();
+        }
+        return;
       }
-      return;
+      // Bridge connectors have no raw ZKTeco socket on the cloud server.
+      // Fall through to the connector ping so bridge availability is still monitored.
     }
 
     try {
@@ -230,6 +237,7 @@ class ConnectionManager {
     this._clearTimers(deviceId);
     const connector = entry.connector;
     entry.connector = null;
+    entry.streaming = false;
     entry.status = 'offline';
     entry.lastError = reason || 'Connection lost';
     if (connector) {
