@@ -1289,3 +1289,50 @@ Run `cd backend && npm test` locally before merging this stabilization batch.
 - update auditing stores before/after snapshots
 - deletion auditing stores the deleted record snapshot and whether the operation came from bulk deletion
 - no audit-log read API is exposed yet; access should be added only alongside authorization/RBAC
+
+
+---
+
+## Stabilization execution — correctness phases 5–9
+
+Implementation branch: `stabilization/core-correctness-0-4`
+
+### Phase 5 — shared AttendanceDayService
+- moved daily punch normalization, session pairing, working-hour calculation, status determination, and punctuality calculation out of `attendanceController.js`
+- attendance controller now delegates daily calculations to `attendanceDayService.js`
+- response fields remain compatible
+- daily DTO now also exposes `day_status_correction` and `day_status_note`, which the existing Attendance UI already expects
+- added helper regression tests
+
+### Phase 6 — report emergency repair
+- removed MySQL-only report SQL constructs including `CONCAT`, `HOUR`, `MINUTE`, `SUBSTRING_INDEX`, and `GROUP_CONCAT ... SEPARATOR`
+- removed invalid `db().prepare(sql, params)` usage
+- repaired malformed `WHERE 1=1 ...` fragments
+- general attendance export remains behavior-compatible while using valid SQLite/sql.js calls
+- added a source-level regression test that rejects the known incompatible report patterns
+
+### Phase 7 — shared AttendancePeriodService
+- added `attendancePeriodService.js`
+- monthly summary aggregates the same daily DTO used by Attendance
+- monthly CSV/XLSX export consumes the same normalized period data
+- normalized period output includes employee summary, daily breakdown, and raw punch log with repair flags
+- current-day no-punch rows remain in-progress rather than immediately becoming monthly absence
+- correction > sandwich > holiday/weekend > attendance > absence precedence is preserved
+- added period helper regression tests
+
+### Phase 8 — Settings and Leave correctness
+- Settings GET now returns the same merged key/value object shape as Settings PUT
+- settings repository also normalizes DB rows to an object and has transaction rollback safety
+- leave list filters now match the repository's actual single-object contract
+- controls with no real leave-allocation/approval or notification implementation are hidden from Settings metadata; stored/default keys remain untouched for compatibility
+
+### Phase 9 — timezone and persistence hardening
+- `getTimezoneOffset(timezone, at)` now uses IANA timezone rules via `Intl.DateTimeFormat`
+- DST-sensitive zones such as London, New York, and Sydney use the offset that applied on the punch date
+- device sync calculates timezone offset per attendance punch instead of once for the current date
+- timezone select labels no longer advertise fixed UTC offsets that become wrong during DST
+- sql.js read-only `.all()` and `.get()` calls no longer mark the database dirty, avoiding unnecessary full DB exports every autosave interval
+- added Settings/timezone regression tests
+
+### Verification requirement
+Run `cd backend && npm test` after pulling this batch. Then manually open Daily Records, Monthly Summary, Settings, and Leave/auto-leave API surfaces before the UX redesign phases.
