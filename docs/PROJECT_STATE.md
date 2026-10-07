@@ -1278,3 +1278,14 @@ The range endpoint temporarily returns both `employees` and `summary` for compat
 
 ### Verification requirement
 Run `cd backend && npm test` locally before merging this stabilization batch.
+
+
+### Phase 3 — immutable attendance correction audit
+- added append-only `attendance_audit_log`
+- no foreign key points back to an attendance record, so deleting the source record cannot remove audit evidence
+- SQLite triggers reject UPDATE and DELETE against audit rows
+- attendance edit, single delete, and bulk delete require a non-empty server-validated override reason
+- attendance edit/delete operations and their audit entries run in the same transaction
+- update auditing stores before/after snapshots
+- deletion auditing stores the deleted record snapshot and whether the operation came from bulk deletion
+- no audit-log read API is exposed yet; access should be added only alongside authorization/RBAC
