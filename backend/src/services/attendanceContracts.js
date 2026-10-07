@@ -80,6 +80,13 @@ function normalizeBulkMarkPayload(payload = {}) {
   });
 }
 
+function normalizeOverrideReason(value) {
+  const reason = value == null ? '' : String(value).trim();
+  if (!reason) return fail('An override reason is required for this attendance change.');
+  if (reason.length > 500) return fail('Override reason must be 500 characters or fewer.');
+  return ok(reason);
+}
+
 function normalizeBulkDeletePayload(payload = {}) {
   const ids = normalizeIdList(payload.ids);
   const overrideReason = payload.override_reason == null ? null : String(payload.override_reason).trim() || null;
@@ -111,4 +118,5 @@ module.exports = {
   normalizeIdList,
   normalizeBulkMarkPayload,
   normalizeBulkDeletePayload,
+  normalizeOverrideReason,
 };
