@@ -1,14 +1,27 @@
 const cors = require('cors');
 
+function configuredOrigins() {
+  return String(process.env.FRONTEND_URL || 'http://localhost:5174')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+}
+
 function configureCors() {
-  const allowedOrigin = process.env.FRONTEND_URL || 'http://localhost:5174';
+  const allowedOrigins = configuredOrigins();
 
   return cors({
-    origin: allowedOrigin,
+    origin(origin, callback) {
+      // Non-browser clients may omit Origin. Browser origins stay restricted
+      // to the explicitly configured frontend origin(s).
+      if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+      return callback(new Error('CORS origin is not allowed.'));
+    },
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: ['Content-Type'],
     credentials: true,
   });
 }
 
 module.exports = configureCors;
+module.exports.configuredOrigins = configuredOrigins;
