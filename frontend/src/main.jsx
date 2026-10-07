@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { DateSystemProvider } from './context/DateSystemContext';
-import App from './App.jsx'
+import App from './App.jsx';
 import MotionProvider from './components/motion/MotionProvider.jsx';
 import './index.css';
 
