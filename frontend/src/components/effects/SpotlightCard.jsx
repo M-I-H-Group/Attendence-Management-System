@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 
 /**
  * React-Bits-inspired spotlight surface, implemented locally so the app owns
@@ -7,8 +7,10 @@ import { motion } from 'motion/react';
  */
 export default function SpotlightCard({ className = '', children, ...props }) {
   const ref = useRef(null);
+  const reduceMotion = useReducedMotion();
 
   function handlePointerMove(event) {
+    if (reduceMotion) return;
     const node = ref.current;
     if (!node) return;
     const rect = node.getBoundingClientRect();
@@ -20,7 +22,7 @@ export default function SpotlightCard({ className = '', children, ...props }) {
     <motion.div
       ref={ref}
       onPointerMove={handlePointerMove}
-      whileHover={{ y: -2 }}
+      whileHover={reduceMotion ? undefined : { y: -2 }}
       className={`spotlight-card ${className}`}
       {...props}
     >
