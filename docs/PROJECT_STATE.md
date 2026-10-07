@@ -1377,3 +1377,50 @@ Base branch: `stabilization/core-correctness-0-4`
 - `.attendance-records-*` rules match the pre-UX branch
 - visible navigation routes and hidden registered routes were source-verified
 - local frontend `npm run lint` and `npm run build` are required before page redesign phases
+
+
+---
+
+## UX execution — phases 13–15
+
+Implementation branch: `ux/core-pages-v2`
+Base branch: `ux/foundation-shell-v2`
+
+### Phase 13 — Dashboard redesign
+- preserved all existing dashboard API calls, realtime Socket.IO listeners, AD/BS date controls, recent records, device status, and 7-day trend
+- replaced the previous card/chart wall with a clear operational hierarchy:
+  - date + refresh controls
+  - present / absent / late / checked-in-now KPIs
+  - compact shift/device context
+  - one 7-day trend chart
+  - one attention panel
+  - live activity + recent records
+  - present/absent detail tables
+- removed redundant pie and bar charts because they repeated the same KPI counts
+- partial API failures now surface as an in-app warning with retry instead of console-only feedback
+- present-like HR correction statuses are included in the present detail list
+
+### Phase 14 — Employees redesign
+- preserved employee create/edit/delete, active toggle, department filtering, search, AD/BS hire date, per-employee shift overrides, and device push workflow
+- reorganized the form into Personal/Work, Biometric Device, and Shift Override sections
+- employee ID is visually fixed during edit because the current backend does not update that identifier
+- device display name now enforces the existing 24-character device limit in the UI
+- browser `alert()` error feedback was replaced with shared in-app alerts
+- form save errors now appear inside the open modal instead of behind it
+- delete/device-sync feedback is presented consistently
+- employee directory table retains the existing project table CSS
+
+### Phase 15 — Departments redesign
+- preserved department create/edit/delete and employee counts
+- reduced four dashboard-like metrics to two useful summaries
+- simplified directory hierarchy and row actions
+- form errors appear inside the modal; delete failures return to visible page feedback
+- department table retains the existing project table CSS
+
+### Phase 13–15 verification notes
+- no backend files changed
+- no global CSS changed
+- Dashboard/Employees/Departments API routes were compared against the verified UX foundation and remain unchanged
+- Dashboard realtime attendance/device listeners remain registered and cleaned up
+- Employee device push, active toggle, BS hire date, and shift override fields remain present
+- local frontend `npm run lint` and `npm run build` are required before starting Records/Devices redesign
