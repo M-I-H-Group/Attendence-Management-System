@@ -17,35 +17,61 @@ const deviceRoutes = require('./routes/devices');
 const reportRoutes = require('./routes/reports');
 const settingsRoutes = require('./routes/settings');
 const deviceMappingRoutes = require('./routes/deviceMappings');
+const authRoutes = require('./routes/auth');
 const { initDatabase, getDb, testConnection } = require('./config/database');
 const { warmUpSettings } = require('./services/settings');
 const { setSocketIO, startAutoSync } = require('./services/device/syncService');
 const connectionManager = require('./services/device/connectionManager');
 const bridgeHub = require('./services/device/bridgeHub');
+const securityHeaders = require('./middlewares/securityHeaders');
+const { authenticate, authenticateSocket, enforceTrustedOrigin } = require('./middlewares/auth');
+const { bootstrapInitialUser } = require('./services/authService');
 
 const app = express();
 const server = http.createServer(app);
 const PORT = process.env.PORT || 5001;
 
-// CORS
+app.disable('x-powered-by');
+if (process.env.TRUST_PROXY) {
+  const trustProxy = Number(process.env.TRUST_PROXY);
+  app.set('trust proxy', Number.isFinite(trustProxy) ? trustProxy : process.env.TRUST_PROXY);
+}
+
+// Baseline HTTP hardening and CORS.
+app.use(securityHeaders);
 const corsMiddleware = configureCors();
 app.use(corsMiddleware);
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
-// Socket.IO (no auth required)
+// Socket.IO uses the same authenticated session cookie as the HTTP API.
+const socketOrigins = String(process.env.FRONTEND_URL || 'http://localhost:5174')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
 const io = new Server(server, {
   cors: {
-    origin: process.env.FRONTEND_URL || 'http://localhost:5174',
+    origin: socketOrigins,
     methods: ['GET', 'POST'],
     credentials: true,
   },
 });
 
+io.use(authenticateSocket);
+
 io.on('connection', (socket) => {
-  console.log(`Socket connected: id=${socket.id}`);
+  console.log(`Socket connected: id=${socket.id} user=${socket.data.user?.username || 'unknown'}`);
   socket.join('company');
+
+  const expiresAt = Date.parse(socket.data.auth?.expiresAt || '');
+  const expiryTimer = Number.isFinite(expiresAt)
+    ? setTimeout(() => socket.disconnect(true), Math.max(1, expiresAt - Date.now()))
+    : null;
+  expiryTimer?.unref?.();
+
   socket.on('disconnect', () => {
+    if (expiryTimer) clearTimeout(expiryTimer);
     console.log(`Socket disconnected: id=${socket.id}`);
   });
 });
@@ -60,8 +86,13 @@ if (String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase() === 'bridge')
   console.log('Device transport: direct');
 }
 
-// Routes
+// Public API routes.
 app.use('/api', healthRoutes);
+app.use('/api', authRoutes);
+
+// All normal AMS business APIs require a valid authenticated session. Mutating
+// browser requests must also originate from the configured frontend origin.
+app.use('/api', authenticate, enforceTrustedOrigin);
 app.use('/api', departmentRoutes);
 app.use('/api', employeeRoutes);
 app.use('/api', attendanceRoutes);
@@ -371,6 +402,7 @@ async function startServer() {
   const dbConnected = testConnection();
   if (dbConnected) {
     runMigrations();
+    await bootstrapInitialUser();
     warmUpSettings();
     startDailySandwichSync();
   } else {
@@ -407,4 +439,7 @@ function startDailySandwichSync() {
   run();
 }
 
-startServer();
+startServer().catch((error) => {
+  console.error('Server startup failed:', error.message);
+  process.exitCode = 1;
+});
