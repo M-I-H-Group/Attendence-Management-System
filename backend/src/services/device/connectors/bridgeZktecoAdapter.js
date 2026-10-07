@@ -14,6 +14,7 @@ class BridgeZKTecoAdapter extends DeviceConnector {
   }
 
   async disconnect() {
+    this.stopRealTimeLogs();
     if (bridgeHub.isConnected()) {
       try { await bridgeHub.command('disconnect', this.config, {}, 8000); } catch (_) {}
     }
