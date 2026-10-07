@@ -1,4 +1,6 @@
-require('dotenv').config({ path: process.env.BRIDGE_ENV_FILE || '.env' });
+const fs = require('fs');
+const envPath = process.env.BRIDGE_ENV_FILE || (fs.existsSync('.env.bridge') ? '.env.bridge' : '.env');
+require('dotenv').config({ path: envPath });
 
 const WebSocket = require('ws');
 const ZKTecoDevice = require('./services/device/zkteco');
@@ -14,8 +16,8 @@ let ws = null;
 let shuttingDown = false;
 let reconnectAttempt = 0;
 
-if (!BRIDGE_TOKEN) {
-  console.error('BRIDGE_TOKEN is required for the office device bridge.');
+if (BRIDGE_TOKEN.length < 24) {
+  console.error('BRIDGE_TOKEN must be at least 24 characters for the office device bridge.');
   process.exit(1);
 }
 
