@@ -149,6 +149,8 @@ The bootstrap values create the first user only. They do not overwrite an existi
 
 ### Reset the authentication password
 
+Stop the backend before running this emergency reset. The project uses an in-memory `sql.js` database image, so two Node processes must not write `ams.db` at the same time.
+
 From PowerShell:
 
 ```powershell
