@@ -50,7 +50,18 @@ async function syncSingleRecord(record, deviceConfig, offsetMinutes) {
 
   const sqliteDate = toSqliteDate(record.checkTime);
 
-  const emp = db().prepare('SELECT id, first_name, last_name, employee_id, device_enroll_id FROM employees WHERE device_enroll_id = ? OR employee_id = ? LIMIT 1').get(record.enrollId, record.enrollId);
+  const mappedEmp = deviceConfig?.id
+    ? db().prepare(
+        `SELECT e.id, e.first_name, e.last_name, e.employee_id, e.device_enroll_id
+           FROM device_user_mapping dum
+           JOIN employees e ON e.id = dum.employee_id
+          WHERE dum.device_id = ? AND CAST(dum.device_user_id AS TEXT) = ?
+          LIMIT 1`
+      ).get(deviceConfig.id, String(record.enrollId))
+    : null;
+  const emp = mappedEmp || db().prepare(
+    'SELECT id, first_name, last_name, employee_id, device_enroll_id FROM employees WHERE device_enroll_id = ? OR employee_id = ? LIMIT 1'
+  ).get(record.enrollId, record.enrollId);
   if (!emp) return null;
 
   const incomingType = record.checkType;
