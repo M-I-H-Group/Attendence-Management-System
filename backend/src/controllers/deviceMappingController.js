@@ -133,6 +133,23 @@ async function createDeviceUser(req, res) {
   }
 }
 
+
+async function updateDeviceUser(req, res) {
+  try {
+    const { deviceId, deviceUserId } = req.params;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const user = await deviceUserService.updateDeviceUser(deviceId, deviceUserId, req.body || {});
+    res.json({ message: 'Device user updated and verified.', user });
+  } catch (error) {
+    console.error('Update device user error:', error);
+    res.status(error.statusCode || 500).json({
+      error: error.message || 'Unable to update device user.',
+      details: error.details || undefined,
+    });
+  }
+}
+
 async function reconcileDeviceUsers(req, res) {
   try {
     const { deviceId } = req.params;
@@ -175,4 +192,4 @@ async function syncAllEmployees(req, res) {
   }
 }
 
-module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, syncEmployee, getDeviceUsers, createDeviceUser, reconcileDeviceUsers, importDeviceUsers, syncAllEmployees };
+module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, syncEmployee, getDeviceUsers, createDeviceUser, updateDeviceUser, reconcileDeviceUsers, importDeviceUsers, syncAllEmployees };
