@@ -30,6 +30,10 @@ class ConnectionManager {
     return this.connections.get(deviceId);
   }
 
+  emitEvent(event, data) {
+    this._emit(event, data);
+  }
+
   getStatus(deviceId) {
     const c = this.connections.get(deviceId);
     if (!c) {
