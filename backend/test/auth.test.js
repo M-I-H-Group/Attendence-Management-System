@@ -12,6 +12,7 @@ const {
 } = require('../src/services/authService');
 const {
   authenticate,
+  authenticateSocket,
   enforceTrustedOrigin,
 } = require('../src/middlewares/auth');
 
@@ -129,4 +130,21 @@ test('mutating browser requests require the configured frontend origin', () => {
     if (previous === undefined) delete process.env.FRONTEND_URL;
     else process.env.FRONTEND_URL = previous;
   }
+});
+
+
+test('Socket.IO authentication rejects handshakes without a session cookie', () => {
+  const socket = {
+    request: { headers: {} },
+    data: {},
+  };
+
+  let received = null;
+  authenticateSocket(socket, (error) => {
+    received = error;
+  });
+
+  assert.ok(received instanceof Error);
+  assert.equal(received.data.code, 'AUTH_REQUIRED');
+  assert.equal(socket.data.user, undefined);
 });
