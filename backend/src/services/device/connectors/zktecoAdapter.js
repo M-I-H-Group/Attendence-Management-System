@@ -5,6 +5,30 @@ class ZKTecoAdapter extends DeviceConnector {
   constructor(config) {
     super(config);
     this._device = new ZKTecoDevice(config.ip_address, config.port || 4370);
+    this._commandQueue = Promise.resolve();
+  }
+
+  _createCommandDevice() {
+    return new ZKTecoDevice(this.config.ip_address, this.config.port || 4370);
+  }
+
+  async _withCommandDevice(operation) {
+    const previous = this._commandQueue;
+    let release;
+    this._commandQueue = new Promise((resolve) => {
+      release = resolve;
+    });
+
+    await previous.catch(() => {});
+
+    const device = this._createCommandDevice();
+    try {
+      await device.connect();
+      return await operation(device);
+    } finally {
+      try { await device.disconnect(); } catch (_) {}
+      release();
+    }
   }
 
   async connect() {
@@ -34,47 +58,51 @@ class ZKTecoAdapter extends DeviceConnector {
   }
 
   async getAttendanceSize() {
-    return this._device.getAttendanceSize();
+    return this._withCommandDevice((device) => device.getAttendanceSize());
   }
 
   async getDeviceInfo() {
     if (!this.connected) throw new Error('Not connected');
-    const zk = this._device.zk;
-    const safeCall = async (methodName) => {
-      try {
-        if (!zk || typeof zk[methodName] !== 'function') return null;
-        return await zk[methodName]();
-      } catch (_) {
-        return null;
-      }
-    };
 
-    // The device uses one TCP socket for commands; concurrent requests can
-    // consume each other's replies and display unrelated values as metadata.
-    const capacity = await safeCall('getInfo');
-    const version = await safeCall('getDeviceVersion');
-    const deviceName = await safeCall('getDeviceName');
-    const platform = await safeCall('getPlatform');
-    const os = await safeCall('getOS');
-    const deviceTime = await safeCall('getTime');
-    const attendanceSize = await safeCall('getAttendanceSize');
-    const vendor = await safeCall('getVendor');
-    const macAddress = await safeCall('getMacAddress');
+    return this._withCommandDevice(async (device) => {
+      const zk = device.zk;
+      const safeCall = async (methodName) => {
+        try {
+          if (!zk || typeof zk[methodName] !== 'function') return null;
+          return await zk[methodName]();
+        } catch (_) {
+          return null;
+        }
+      };
 
-    return {
-      capacity,
-      version,
-      device_name: deviceName,
-      platform,
-      os,
-      device_time: deviceTime,
-      attendance_size: attendanceSize,
-      vendor,
-      mac_address: macAddress,
-      ip_address: this.config.ip_address,
-      port: this.config.port || 4370,
-      model: this.config.model || null,
-    };
+      // Realtime events stay on the persistent connector. All normal commands
+      // use this dedicated short-lived session so command replies can never be
+      // confused with realtime packets on the streaming socket.
+      const capacity = await safeCall('getInfo');
+      const version = await safeCall('getDeviceVersion');
+      const deviceName = await safeCall('getDeviceName');
+      const platform = await safeCall('getPlatform');
+      const os = await safeCall('getOS');
+      const deviceTime = await safeCall('getTime');
+      const attendanceSize = await safeCall('getAttendanceSize');
+      const vendor = await safeCall('getVendor');
+      const macAddress = await safeCall('getMacAddress');
+
+      return {
+        capacity,
+        version,
+        device_name: deviceName,
+        platform,
+        os,
+        device_time: deviceTime,
+        attendance_size: attendanceSize,
+        vendor,
+        mac_address: macAddress,
+        ip_address: this.config.ip_address,
+        port: this.config.port || 4370,
+        model: this.config.model || null,
+      };
+    });
   }
 
 
@@ -85,13 +113,7 @@ class ZKTecoAdapter extends DeviceConnector {
   // Polls attendance logs on a dedicated, short-lived connection so it never competes
   // with the realtime stream that may be active on the persistent socket.
   async pullAttendanceLogsFresh(onProgress) {
-    const device = new ZKTecoDevice(this.config.ip_address, this.config.port || 4370);
-    await device.connect();
-    try {
-      return await device.pullAttendanceLogs(onProgress);
-    } finally {
-      try { await device.disconnect(); } catch (_) {}
-    }
+    return this._withCommandDevice((device) => device.pullAttendanceLogs(onProgress));
   }
 
   async startRealTimeLogs(onEvent) {
@@ -104,28 +126,29 @@ class ZKTecoAdapter extends DeviceConnector {
 
   async setDeviceUser(uid, userId, name, password, role = 0, cardNo = 0) {
     if (!this.connected) throw new Error('Not connected');
-    return this._device.zk.setUser(uid, userId, name, password, role, cardNo);
+    return this._withCommandDevice((device) =>
+      device.zk.setUser(uid, userId, name, password, role, cardNo)
+    );
   }
 
   async deleteDeviceUser(userId) {
     if (!this.connected) throw new Error('Not connected');
-    return this._device.zk.deleteUser(userId);
+    return this._withCommandDevice((device) => device.zk.deleteUser(userId));
   }
 
   async getDeviceUsers() {
     if (!this.connected) throw new Error('Not connected');
-    const result = await this._device.zk.getUsers();
-    return result;
+    return this._withCommandDevice((device) => device.zk.getUsers());
   }
 
   async restartDevice() {
     if (!this.connected) throw new Error('Not connected');
-    return this._device.zk.restart();
+    return this._withCommandDevice((device) => device.zk.restart());
   }
 
   async clearAttendanceLog() {
     if (!this.connected) throw new Error('Not connected');
-    return this._device.zk.clearAttendanceLog();
+    return this._withCommandDevice((device) => device.zk.clearAttendanceLog());
   }
 }
 
