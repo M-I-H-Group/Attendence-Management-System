@@ -11,6 +11,18 @@ function normalizePort(value) {
   return port;
 }
 
+function managedConnectionTestResult(status) {
+  if (!status?.online) return null;
+  return {
+    reachable: true,
+    handshake: true,
+    reused_connection: true,
+    connection_status: status.status || 'connected',
+    last_ping_at: status.lastPingAt || null,
+    latency_ms: null,
+  };
+}
+
 async function testConnection({ ip_address, port = 4370, timeoutMs = 5000 }) {
   if (!isValidIp(ip_address)) throw new Error('Invalid IP address format.');
   const normalizedPort = normalizePort(port);
@@ -58,4 +70,4 @@ async function getDeviceInformation(deviceId, config) {
   };
 }
 
-module.exports = { testConnection, normalizePort, getDeviceInformation };
+module.exports = { testConnection, normalizePort, getDeviceInformation, managedConnectionTestResult };
