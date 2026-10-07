@@ -338,7 +338,19 @@ async function getDailyStats(req, res) {
     const { date } = req.query;
     const targetDate = date || todayInTimezone(settings2.timezone);
     const stats = attendanceRepository.dailyStats(targetDate);
-    res.json({ date: targetDate, ...stats });
+    const { summary, is_weekend, is_holiday } = await buildDaySummary(targetDate);
+    const absentCount = summary.filter((employee) => employee.status === 'absent').length;
+    const lateCount = summary.filter((employee) => employee.is_late).length;
+    const onTimeCount = summary.filter((employee) => employee.first_check_in && !employee.is_late).length;
+    res.json({
+      date: targetDate,
+      ...stats,
+      absentCount,
+      lateCount,
+      onTimeCount,
+      is_weekend,
+      is_holiday,
+    });
   } catch (error) {
     console.error('Daily stats error:', error);
     res.status(500).json({ error: 'Internal server error' });

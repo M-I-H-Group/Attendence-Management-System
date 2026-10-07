@@ -39,13 +39,27 @@ export default function Dashboard() {
 
   const loadDashboardData = useCallback(async () => {
     try {
-      const [statsRes, summaryRes, recordsRes, settingsRes, trendRes] = await Promise.allSettled([
+      const [statsRes, summaryRes, recordsRes, settingsRes, trendRes, devicesRes] = await Promise.allSettled([
         api.get('/attendance/stats', { params: { date } }),
         api.get('/attendance/summary', { params: { date } }),
         api.get('/attendance', { params: { date } }),
-        api.get('/settings').catch(() => ({ data: { settings: {} } })),
+        api.get('/settings'),
         Promise.all(lastNDays(7).map((d) => api.get('/attendance/stats', { params: { date: d } }))),
+        api.get('/devices'),
       ]);
+
+      [
+        ['attendance stats', statsRes],
+        ['attendance summary', summaryRes],
+        ['attendance records', recordsRes],
+        ['settings', settingsRes],
+        ['attendance trend', trendRes],
+        ['device status', devicesRes],
+      ].forEach(([resource, result]) => {
+        if (result.status === 'rejected') {
+          console.error(`[Dashboard] Failed to load ${resource}:`, result.reason);
+        }
+      });
 
       if (statsRes.status === 'fulfilled') setStats(statsRes.value.data);
       if (summaryRes.status === 'fulfilled') {
@@ -65,10 +79,23 @@ export default function Dashboard() {
           return {
             day: new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short' }),
             date: d,
-            Present: s.present || 0,
-            Absent: (s.is_weekend || s.is_holiday) ? 0 : (s.absent || 0),
+            Present: s.presentCount || 0,
+            Absent: (s.is_weekend || s.is_holiday) ? 0 : (s.absentCount || 0),
           };
         }));
+      }
+
+      if (devicesRes.status === 'fulfilled') {
+        const devices = devicesRes.value.data.devices || [];
+        const device = devices.find((item) => item.is_online) || devices[0];
+        setDeviceInfo(device ? {
+          status: device.sync_status?.status && device.sync_status.status !== 'inactive'
+            ? device.sync_status.status
+            : device.connection_status || (device.is_online ? 'connected' : 'offline'),
+          lastSyncAt: device.sync_status?.lastSyncAt || device.last_sync_at || null,
+          lastSyncCount: device.sync_status?.lastSyncCount || 0,
+          deviceName: device.name,
+        } : { status: 'offline', lastSyncAt: null, lastSyncCount: 0, deviceName: null });
       }
     } catch (err) {
       console.error(err);
@@ -162,11 +189,14 @@ export default function Dashboard() {
 
   const badge = statusBadge();
   const isNonWorking = dayInfo.is_weekend || dayInfo.is_holiday;
-  const presentList = summary.filter(s => s.status === 'present' || s.status === 'partial');
+  const presentList = summary.filter(s => ['present', 'partial', 'half_day'].includes(s.status));
   const absentList = summary.filter(s => s.status === 'absent');
-  const partialList = summary.filter(s => s.status === 'partial');
-  const presentCount = stats?.present ?? 0;
-  const totalEmployees = stats?.total_employees ?? 0;
+  const partialList = summary.filter(s => s.status === 'partial' || s.status === 'half_day');
+  const presentCount = stats?.presentCount ?? 0;
+  const totalEmployees = stats?.totalEmployees ?? 0;
+  const absentCount = stats?.absentCount ?? absentList.length;
+  const lateCount = stats?.lateCount ?? 0;
+  const onTimeCount = stats?.onTimeCount ?? 0;
   const attendanceRate = totalEmployees > 0 ? Math.round((presentCount / totalEmployees) * 100) : 0;
   const checkedInNow = presentList.filter(s => s.first_check_in && !s.last_check_out).length;
 
@@ -178,8 +208,8 @@ export default function Dashboard() {
 
   const barData = [
     { name: 'Present', value: presentCount, color: '#10b981' },
-    { name: 'Late', value: stats?.late ?? 0, color: '#f59e0b' },
-    { name: 'Absent', value: stats?.absent ?? 0, color: '#ef4444' },
+    { name: 'Late', value: lateCount, color: '#f59e0b' },
+    { name: 'Absent', value: absentCount, color: '#ef4444' },
   ];
 
   return (
@@ -250,11 +280,11 @@ export default function Dashboard() {
           icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg>} />
         <StatCard label="Present" value={presentCount} accent="green"
           icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>} />
-        <StatCard label="Absent" value={stats?.absent ?? 0} accent="red"
+        <StatCard label="Absent" value={absentCount} accent="red"
           icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 14l2-2m0 0l2-2m-2 2l2-2m-2 2l-2-2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>} />
-        <StatCard label="Late" value={stats?.late ?? 0} accent="amber"
+        <StatCard label="Late" value={lateCount} accent="amber"
           icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>} />
-        <StatCard label="On Time" value={stats?.on_time ?? 0} accent="indigo"
+        <StatCard label="On Time" value={onTimeCount} accent="indigo"
           icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" /></svg>} />
         <StatCard label="Checked In Now" value={checkedInNow} accent={checkedInNow > 0 ? 'green' : 'blue'}
           icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1" /></svg>} />
@@ -477,7 +507,7 @@ export default function Dashboard() {
               isNonWorking ? (
                 <div className="empty">{dayInfo.is_holiday ? 'Holiday' : 'Weekend'} — no attendance required</div>
               ) : (
-                <div className="empty">Everyone is present</div>
+                <div className="empty">{totalEmployees === 0 ? 'No employee data available' : 'Everyone is present'}</div>
               )
             ) : (
               <table className="table">

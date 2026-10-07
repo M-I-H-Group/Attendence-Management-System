@@ -112,6 +112,7 @@ async function connectDevice(req, res) {
     const existing = deviceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
     const result = await connectionManager.connect(id);
+    await startAutoSync(id);
     const status = connectionManager.getStatus(id);
     res.json({ message: 'Device connected', status, result });
   } catch (error) {
