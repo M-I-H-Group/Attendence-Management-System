@@ -92,7 +92,10 @@ app.use('/api', authRoutes);
 
 // All normal AMS business APIs require a valid authenticated session. Mutating
 // browser requests must also originate from the configured frontend origin.
-app.use('/api', authenticate, enforceTrustedOrigin);
+app.use('/api', authenticate, enforceTrustedOrigin, (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 app.use('/api', departmentRoutes);
 app.use('/api', employeeRoutes);
 app.use('/api', attendanceRoutes);
