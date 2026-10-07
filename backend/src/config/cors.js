@@ -1,9 +1,13 @@
 const cors = require('cors');
 
+function normalizeOrigin(value) {
+  return String(value || '').trim().replace(/\/+$/, '');
+}
+
 function configuredOrigins() {
   return String(process.env.FRONTEND_URL || 'http://localhost:5174')
     .split(',')
-    .map((origin) => origin.trim())
+    .map(normalizeOrigin)
     .filter(Boolean);
 }
 
@@ -25,3 +29,4 @@ function configureCors() {
 
 module.exports = configureCors;
 module.exports.configuredOrigins = configuredOrigins;
+module.exports.normalizeOrigin = normalizeOrigin;
