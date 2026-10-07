@@ -2,6 +2,7 @@ const {
   getSessionByToken,
   getSessionTokenFromCookieHeader,
 } = require('../services/authService');
+const { configuredOrigins, normalizeOrigin } = require('../config/cors');
 
 function authenticationError() {
   const error = new Error('Authentication required.');
@@ -51,20 +52,13 @@ function authenticateSocket(socket, next) {
   }
 }
 
-function allowedOrigins() {
-  return String(process.env.FRONTEND_URL || 'http://localhost:5174')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-}
-
 function enforceTrustedOrigin(req, res, next) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
 
   const origin = req.get('origin');
   if (!origin) return next();
 
-  if (!allowedOrigins().includes(origin)) {
+  if (!configuredOrigins().includes(normalizeOrigin(origin))) {
     return res.status(403).json({
       error: 'Request origin is not allowed.',
       code: 'ORIGIN_NOT_ALLOWED',
