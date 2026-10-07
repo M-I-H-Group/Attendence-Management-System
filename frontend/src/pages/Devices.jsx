@@ -93,6 +93,7 @@ export default function Devices() {
             checkTime: data.record.check_time,
             checkType: data.record.check_type,
             isOvertime: !!data.record.is_overtime,
+            deviceId: data.deviceInfo.id || data.deviceInfo.deviceId || data.deviceId || null,
             deviceName: data.deviceInfo.name,
           };
           return [item, ...prev].slice(0, 100);
@@ -290,6 +291,13 @@ export default function Devices() {
 
   const onlineCount = devices.filter((device) => device.is_online).length;
   const offlineCount = devices.length - onlineCount;
+  const activeLiveFeed = activeDevice
+    ? liveFeed.filter((item) =>
+        item.deviceId != null
+          ? Number(item.deviceId) === Number(activeDevice.id)
+          : item.deviceName === activeDevice.name
+      )
+    : [];
 
   return (
     <div className="space-y-6">
@@ -549,11 +557,11 @@ export default function Devices() {
                 <div className="space-y-6">
                   <Card
                     title="Live scan feed"
-                    subtitle="Attendance scans received while this page is open."
-                    actions={liveFeed.length > 0 ? <Badge variant="purple">{liveFeed.length} recent</Badge> : null}
+                    subtitle={`Attendance scans received from ${activeDevice.name} while this page is open.`}
+                    actions={activeLiveFeed.length > 0 ? <Badge variant="purple">{activeLiveFeed.length} recent</Badge> : null}
                     bodyClassName="p-0"
                   >
-                    {liveFeed.length === 0 ? (
+                    {activeLiveFeed.length === 0 ? (
                       <EmptyState
                         title="No live scans yet"
                         message="New biometric scans will appear here in real time."
@@ -570,7 +578,7 @@ export default function Devices() {
                             </tr>
                           </thead>
                           <tbody>
-                            {liveFeed.map((item) => (
+                            {activeLiveFeed.map((item) => (
                               <tr key={item.id} className="tr-hover">
                                 <td className="td">
                                   <p className="text-sm font-medium text-slate-900">{item.employeeName}</p>
