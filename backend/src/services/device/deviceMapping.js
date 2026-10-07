@@ -44,7 +44,7 @@ function removeMapping(id) {
   return result.changes > 0;
 }
 
-function updateMapping(deviceId, mappingId, fields) {
+async function updateMapping(deviceId, mappingId, fields) {
   const mapping = db().prepare('SELECT * FROM device_user_mapping WHERE id = ? AND device_id = ?').get(mappingId, deviceId);
   if (!mapping) return { success: false, error: 'Mapping not found.' };
 
@@ -72,7 +72,7 @@ function updateMapping(deviceId, mappingId, fields) {
 
   let push = null;
   if (mapping.employee_id) {
-    try { push = syncEmployeeToDevice(deviceId, mapping.employee_id, { prevUserId: String(mapping.device_user_id) }); } catch (e) { push = { success: false, error: e.message }; }
+    try { push = await syncEmployeeToDevice(deviceId, mapping.employee_id, { prevUserId: String(mapping.device_user_id) }); } catch (e) { push = { success: false, error: e.message }; }
   }
   return { success: true, message: 'Mapping updated', mapping: { id: mappingId, device_id: deviceId, employee_id: mapping.employee_id, device_user_id: newDeviceUserId, device_user_name: newName }, push };
 }
@@ -129,7 +129,7 @@ async function syncEmployeeToDevice(deviceId, employeeId, opts = {}) {
   }
 }
 
-async function removeEmployeeFromDevice(deviceId, employeeId) {
+async function removeEmployeeFromDevice(deviceId, employeeId, { removeMapping = true } = {}) {
   const mapping = getMappingByEmployee(deviceId, employeeId);
   if (!mapping) return { success: false, error: 'No mapping found' };
   try {
@@ -143,9 +143,36 @@ async function removeEmployeeFromDevice(deviceId, employeeId) {
       if (existing) uid = parseInt(existing.uid, 10);
     } catch (_) {}
     await connector.deleteDeviceUser(uid);
-    db().prepare('DELETE FROM device_user_mapping WHERE id = ?').run(mapping.id);
-    return { success: true, message: 'Employee removed from device' };
+    if (removeMapping) {
+      db().prepare('DELETE FROM device_user_mapping WHERE id = ?').run(mapping.id);
+    } else {
+      db().prepare("UPDATE device_user_mapping SET sync_status = 'pending', updated_at = datetime('now') WHERE id = ?").run(mapping.id);
+    }
+    return { success: true, message: 'Employee removed from device', device_id: Number(deviceId) };
   } catch (err) { return { success: false, error: err.message }; }
+}
+
+
+async function removeEmployeeFromAllDevices(employeeId) {
+  const mappings = db().prepare(
+    `SELECT dum.device_id, d.name AS device_name
+       FROM device_user_mapping dum
+       JOIN device_configs d ON d.id = dum.device_id
+      WHERE dum.employee_id = ?
+      ORDER BY dum.device_id`
+  ).all(employeeId);
+
+  const results = [];
+  for (const mapping of mappings) {
+    const result = await removeEmployeeFromDevice(mapping.device_id, employeeId, { removeMapping: false });
+    results.push({ device_id: mapping.device_id, device_name: mapping.device_name, ...result });
+  }
+
+  const failures = results.filter((result) => !result.success);
+  if (failures.length === 0 && mappings.length > 0) {
+    db().prepare('DELETE FROM device_user_mapping WHERE employee_id = ?').run(employeeId);
+  }
+  return { success: failures.length === 0, results, failures };
 }
 
 function syncAllEmployeesToDevice(deviceId) {
@@ -195,21 +222,51 @@ function ensureEmployeeMappings(employeeId, deviceId = null) {
   }
 }
 
-function syncEmployeeToAllDevices(employeeId, deviceId = null, opts = {}) {
+async function syncEmployeeToAllDevices(employeeId, deviceId = null, opts = {}) {
   try { ensureEmployeeMappings(employeeId, deviceId); } catch (err) { console.error(`[deviceMapping] ensureEmployeeMappings failed:`, err.message); }
+
+  const employee = db().prepare('SELECT device_enroll_id FROM employees WHERE id = ?').get(employeeId);
+  if (opts.prevUserId && employee?.device_enroll_id && String(opts.prevUserId) !== String(employee.device_enroll_id)) {
+    const affected = db().prepare(
+      'SELECT id, device_id FROM device_user_mapping WHERE employee_id = ? AND CAST(device_user_id AS TEXT) = ?'
+    ).all(employeeId, String(opts.prevUserId));
+    for (const mapping of affected) {
+      if (deviceId && Number(mapping.device_id) !== Number(deviceId)) continue;
+      const conflict = db().prepare(
+        'SELECT id FROM device_user_mapping WHERE device_id = ? AND CAST(device_user_id AS TEXT) = ? AND id <> ?'
+      ).get(mapping.device_id, String(employee.device_enroll_id), mapping.id);
+      if (!conflict) {
+        db().prepare(
+          "UPDATE device_user_mapping SET device_user_id = ?, sync_status = 'pending', updated_at = datetime('now') WHERE id = ?"
+        ).run(String(employee.device_enroll_id), mapping.id);
+      }
+    }
+  }
+
   const where = deviceId ? 'WHERE dum.employee_id = ? AND dum.device_id = ?' : 'WHERE dum.employee_id = ?';
   const params = deviceId ? [employeeId, deviceId] : [employeeId];
-  const mappings = db().prepare(`SELECT dum.device_id, d.name AS device_name FROM device_user_mapping dum JOIN device_configs d ON dum.device_id = d.id ${where}`).all(...params);
-  return Promise.all(mappings.map(m => {
-    const sync = syncEmployeeToDevice(m.device_id, employeeId, opts);
-    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('Device sync timed out')), 12000));
-    return Promise.race([sync, timeout]).catch(err => ({ success: false, error: err.message })).then(r => ({ device_id: m.device_id, device_name: m.device_name, ...r }));
-  }));
+  const mappings = db().prepare(
+    `SELECT dum.device_id, d.name AS device_name
+       FROM device_user_mapping dum
+       JOIN device_configs d ON dum.device_id = d.id
+       ${where}`
+  ).all(...params);
+
+  const results = [];
+  for (const mapping of mappings) {
+    try {
+      const result = await syncEmployeeToDevice(mapping.device_id, employeeId, opts);
+      results.push({ device_id: mapping.device_id, device_name: mapping.device_name, ...result });
+    } catch (error) {
+      results.push({ device_id: mapping.device_id, device_name: mapping.device_name, success: false, error: error.message });
+    }
+  }
+  return results;
 }
 
 module.exports = {
   getMappings, getMappingByEmployee, getMappingByDeviceUser,
   upsertMapping, updateEnrollId, removeMapping, updateMapping,
   getUnmappedEmployees, getDeviceUsers, importDeviceUsersAsEmployees,
-  syncEmployeeToDevice, removeEmployeeFromDevice, syncAllEmployeesToDevice, syncEmployeeToAllDevices,
+  syncEmployeeToDevice, removeEmployeeFromDevice, removeEmployeeFromAllDevices, syncAllEmployeesToDevice, syncEmployeeToAllDevices,
 };
