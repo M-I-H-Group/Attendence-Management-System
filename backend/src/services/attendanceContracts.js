@@ -1,5 +1,3 @@
-const { parseId } = require('../utils/validate');
-
 function isStrictDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const [year, month, day] = value.split('-').map(Number);
@@ -20,7 +18,15 @@ function normalizeTime(value) {
 
 function normalizeIdList(values) {
   if (!Array.isArray(values)) return [];
-  return [...new Set(values.map(parseId).filter(Boolean))];
+  const ids = [];
+  for (const value of values) {
+    const raw = String(value).trim();
+    if (!/^\d+$/.test(raw)) continue;
+    const id = Number(raw);
+    if (!Number.isSafeInteger(id) || id <= 0) continue;
+    ids.push(id);
+  }
+  return [...new Set(ids)];
 }
 
 function ok(value) {
