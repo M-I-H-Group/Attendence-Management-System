@@ -4,6 +4,7 @@ const bridgeHub = require('../bridgeHub');
 class BridgeZKTecoAdapter extends DeviceConnector {
   constructor(config) {
     super(config);
+    this._realtimeHandler = null;
   }
 
   async connect(timeout = 8000) {
@@ -53,11 +54,31 @@ class BridgeZKTecoAdapter extends DeviceConnector {
     return this.pullAttendanceLogs(onProgress);
   }
 
-  async startRealTimeLogs() {
-    throw new Error('Real-time device streaming is not supported through bridge mode; polling remains enabled.');
+  async startRealTimeLogs(onEvent) {
+    if (!this.connected) throw new Error('Not connected');
+    if (this._realtimeHandler) {
+      bridgeHub.offAttendance(this.config.id, this._realtimeHandler);
+    }
+    this._realtimeHandler = onEvent;
+    bridgeHub.onAttendance(this.config.id, onEvent);
+    try {
+      await bridgeHub.command('startRealTimeLogs', this.config, {}, 15000);
+    } catch (error) {
+      bridgeHub.offAttendance(this.config.id, onEvent);
+      this._realtimeHandler = null;
+      throw error;
+    }
   }
 
-  stopRealTimeLogs() {}
+  stopRealTimeLogs() {
+    if (this._realtimeHandler) {
+      bridgeHub.offAttendance(this.config.id, this._realtimeHandler);
+      this._realtimeHandler = null;
+    }
+    if (bridgeHub.isConnected()) {
+      bridgeHub.command('stopRealTimeLogs', this.config, {}, 8000).catch(() => {});
+    }
+  }
 
   async setDeviceUser(uid, userId, name, password, role = 0, cardNo = 0) {
     return bridgeHub.command('setDeviceUser', this.config, { uid, userId, name, password, role, cardNo }, 20000);
