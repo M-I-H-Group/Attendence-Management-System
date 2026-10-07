@@ -4,6 +4,7 @@ import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import EmptyState from '../../components/ui/EmptyState';
 import Modal from '../../components/ui/Modal';
+import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import { Input, Select } from '../../components/ui/Input';
 import { LoadingScreen } from '../../components/ui/Spinner';
 
@@ -33,6 +34,8 @@ export default function DeviceUsersPanel({ device, onError }) {
   const [editError, setEditError] = useState('');
   const [editOriginalId, setEditOriginalId] = useState('');
   const [editForm, setEditForm] = useState({ device_user_id: '', name: '', privilege: '0', card_no: '' });
+  const [deleteUserDialog, setDeleteUserDialog] = useState({ open: false, user: null });
+  const [deletingUser, setDeletingUser] = useState(false);
 
   async function loadUsers() {
     if (!device?.id || !device?.is_online) {
@@ -51,6 +54,28 @@ export default function DeviceUsersPanel({ device, onError }) {
   }
 
 
+
+
+  function askDeleteUser(user) {
+    if (!user || user.mapping_status === 'ams_only') return;
+    setDeleteUserDialog({ open: true, user });
+  }
+
+  async function confirmDeleteUser() {
+    const user = deleteUserDialog.user;
+    if (!user) return;
+    setDeletingUser(true);
+    try {
+      await api.delete(`/devices/${device.id}/users/${encodeURIComponent(user.device_user_id)}`);
+      setDeleteUserDialog({ open: false, user: null });
+      setSelectedId(null);
+      await loadUsers();
+    } catch (err) {
+      onError?.(err.response?.data?.error || 'Failed to delete device user');
+    } finally {
+      setDeletingUser(false);
+    }
+  }
 
   function openEditUser(user) {
     if (!user || user.mapping_status === 'ams_only') return;
@@ -271,7 +296,10 @@ export default function DeviceUsersPanel({ device, onError }) {
                 </div>
                 <div className="flex items-center gap-2">
                   {selected.mapping_status !== 'ams_only' && (
-                    <Button variant="secondary" size="xs" onClick={() => openEditUser(selected)}>Edit device user</Button>
+                    <>
+                      <Button variant="secondary" size="xs" onClick={() => openEditUser(selected)}>Edit device user</Button>
+                      <Button variant="danger" size="xs" onClick={() => askDeleteUser(selected)}>Delete from device</Button>
+                    </>
                   )}
                   <Button variant="ghost" size="xs" onClick={() => setSelectedId(null)}>Close</Button>
                 </div>
@@ -289,6 +317,18 @@ export default function DeviceUsersPanel({ device, onError }) {
           )}
         </>
       )}
+
+
+
+      <ConfirmDialog
+        open={deleteUserDialog.open}
+        title={`Delete "${deleteUserDialog.user?.name || deleteUserDialog.user?.device_user_id || 'user'}" from biometric device?`}
+        message="This removes only the physical device user. The AMS employee, attendance history, and mapping are preserved so the user can be reviewed or pushed back later."
+        confirmLabel={deletingUser ? 'Deleting...' : 'Delete from Device'}
+        confirmColor="red"
+        onConfirm={confirmDeleteUser}
+        onCancel={() => !deletingUser && setDeleteUserDialog({ open: false, user: null })}
+      />
 
 
       <Modal
