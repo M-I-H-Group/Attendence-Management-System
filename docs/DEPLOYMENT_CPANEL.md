@@ -91,7 +91,7 @@ BRIDGE_TOKEN=<long-random-secret>
 BRIDGE_PATH=/device-bridge
 ```
 
-Production authentication cookies are `Secure`, so HTTPS is required. Never commit the real authentication password or bridge token. After the initial auth user has been created, `AUTH_ADMIN_PASSWORD` is not used to overwrite that user on later restarts.
+Production authentication cookies are `Secure`, so HTTPS is required. Never commit the real authentication password or bridge token. After the initial auth user has been created, `AUTH_ADMIN_PASSWORD` is not used to overwrite that user on later restarts. After the first successful authenticated startup, remove `AUTH_ADMIN_PASSWORD` from the persistent environment/configuration; the password hash is already stored in the AMS database.
 
 ## Office bridge installation
 
