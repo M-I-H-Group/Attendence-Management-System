@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useDateSystem } from '../../context/DateSystemContext';
 import { getSocket } from '../../services/socket';
+import StatusPulse from '../ui/StatusPulse';
 
 const TITLES = {
   '/': 'Dashboard',
@@ -55,15 +56,15 @@ export default function Topbar({ onToggleSidebar }) {
       </div>
       <div className="flex items-center gap-4">
         {total > 0 && (
-          <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/80 border border-slate-200 shadow-sm">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className={`absolute inline-flex h-full w-full rounded-full opacity-75 ${online > 0 ? 'bg-emerald-400 animate-ping' : 'bg-gray-300'}`} />
-              <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${online > 0 ? 'bg-emerald-500' : 'bg-gray-400'}`} />
-            </span>
-            <span className="text-xs font-medium text-gray-600">{online}/{total} device{total !== 1 ? 's' : ''} online</span>
+          <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/85 border border-slate-200 shadow-sm">
+            <StatusPulse
+              active={online > 0}
+              label={`${online}/${total} device${total !== 1 ? 's' : ''} online`}
+              className="text-xs font-semibold text-slate-600"
+            />
           </div>
         )}
-        <div className="flex items-center gap-2 text-sm font-medium text-slate-500">
+        <div className="flex items-center gap-2 text-sm font-medium text-slate-500 bg-white/70 border border-slate-200 rounded-xl px-3 py-1.5 shadow-sm">
           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
           <span className="hidden sm:inline">{fmtDate(new Date())}</span>
         </div>
