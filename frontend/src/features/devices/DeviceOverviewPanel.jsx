@@ -4,6 +4,7 @@ import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import EmptyState from '../../components/ui/EmptyState';
 import { LoadingScreen } from '../../components/ui/Spinner';
+import SpotlightCard from '../../components/effects/SpotlightCard';
 
 function displayValue(value) {
   if (value === null || value === undefined || value === '') return '—';
@@ -80,10 +81,10 @@ export default function DeviceOverviewPanel({ device, onError }) {
               ['MAC Address', info?.mac_address],
               ['Attendance Records', info?.attendance_size],
             ].map(([label, value]) => (
-              <div key={label} className="rounded-2xl border border-gray-200 bg-gray-50/60 p-4 min-w-0">
-                <p className="text-[11px] uppercase tracking-wide font-semibold text-gray-400">{label}</p>
-                <p className="mt-1 text-sm font-semibold text-gray-800 break-words">{displayValue(value)}</p>
-              </div>
+              <SpotlightCard key={label} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 min-w-0">
+                <p className="text-[11px] uppercase tracking-wide font-semibold text-slate-400">{label}</p>
+                <p className="mt-1 text-sm font-semibold text-slate-800 break-words">{displayValue(value)}</p>
+              </SpotlightCard>
             ))}
           </div>
 
