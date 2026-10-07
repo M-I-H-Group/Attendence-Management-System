@@ -1198,3 +1198,18 @@ Static verification completed on the changed backend/device paths:
 GitHub Actions workflow runs were created for this branch, but both backend and frontend jobs received no runner (`runner_id: 0`) and executed zero steps. Therefore CI has **not** verified `npm test`, frontend lint, or frontend build.
 
 Before merge/deployment, run the local verification commands and real-device acceptance tests in `docs/DEPLOYMENT_CPANEL.md`. Authentication/authorization and historical database hygiene remain separate production blockers.
+
+
+### Local verification follow-up — 2026-10-07
+
+User-run verification on Windows/PowerShell:
+- backend `npm test`: 7 tests passed, 0 failed
+- frontend `npm run lint`: 0 warnings, 0 errors
+- frontend `npm run build`: initially failed because Tailwind v4 rejected custom component-class composition via `@apply card`
+
+Fix:
+- commit `4b7ae2d01ff9f11ee4455d0c599315e8bc6166d9`
+- `.interactive-card` and `.section-toolbar` now apply the underlying Tailwind utilities directly while preserving the same shared card shadow/backdrop behavior
+- post-fix source check confirms no remaining `@apply card`, `@apply interactive-card`, or `@apply section-toolbar` usage
+
+Production build must be rerun locally after pulling this commit before the branch is considered build-verified.
