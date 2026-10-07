@@ -19,6 +19,7 @@ const { initDatabase, getDb, testConnection } = require('./config/database');
 const { warmUpSettings } = require('./services/settings');
 const { setSocketIO, startAutoSync } = require('./services/device/syncService');
 const connectionManager = require('./services/device/connectionManager');
+const bridgeHub = require('./services/device/bridgeHub');
 
 const app = express();
 const server = http.createServer(app);
@@ -49,6 +50,13 @@ io.on('connection', (socket) => {
 
 setSocketIO(io);
 connectionManager.setSocketIO(io);
+
+if (String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase() === 'bridge') {
+  bridgeHub.attach(server);
+  console.log(`Device transport: bridge (${process.env.BRIDGE_PATH || '/device-bridge'})`);
+} else {
+  console.log('Device transport: direct');
+}
 
 // Routes
 app.use('/api', healthRoutes);
@@ -271,6 +279,9 @@ async function shutdown(signal) {
   console.log(`\nReceived ${signal}, shutting down gracefully...`);
   try {
     await connectionManager.shutdown();
+    if (String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase() === 'bridge') {
+      await bridgeHub.shutdown();
+    }
   } catch (err) {
     console.error('Shutdown error:', err.message);
   }
