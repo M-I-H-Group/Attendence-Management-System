@@ -84,7 +84,11 @@ class ZKTecoAdapter extends DeviceConnector {
       const platform = await safeCall('getPlatform');
       const os = await safeCall('getOS');
       const deviceTime = await safeCall('getTime');
-      const attendanceSize = await safeCall('getAttendanceSize');
+      const attendanceSize =
+        capacity?.logCounts ??
+        capacity?.logCount ??
+        capacity?.attendanceCount ??
+        null;
       const vendor = await safeCall('getVendor');
       const macAddress = await safeCall('getMacAddress');
 
