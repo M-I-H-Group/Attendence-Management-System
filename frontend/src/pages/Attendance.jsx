@@ -581,6 +581,7 @@ export default function Attendance() {
             <Button
               variant="secondary"
               onClick={() => {
+                setError('');
                 setBulkSearch('');
                 setShowBulkMark(true);
               }}
@@ -588,7 +589,7 @@ export default function Attendance() {
               {ICONS.bulk}
               Bulk mark
             </Button>
-            <Button onClick={() => setShowAdd(true)}>
+            <Button onClick={() => { setError(''); setShowAdd(true); }}>
               {ICONS.add}
               Add record
             </Button>
@@ -886,13 +887,14 @@ export default function Attendance() {
         </div>
       </Card>
 
-      <Modal open={showAdd} title="Add Attendance Record" subtitle="Manually create a single attendance entry" onClose={() => setShowAdd(false)} footer={
+      <Modal open={showAdd} title="Add Attendance Record" subtitle="Manually create a single attendance entry" onClose={() => { setShowAdd(false); setError(''); }} footer={
         <>
           <Button variant="secondary" onClick={() => setShowAdd(false)}>Cancel</Button>
           <Button type="submit" form="addForm">Add Record</Button>
         </>
       }>
         <form id="addForm" onSubmit={handleAdd} className="space-y-4">
+          {error && <Alert variant="danger">{error}</Alert>}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Select label="Employee *" required value={addForm.employee_id} onChange={(e) => setAddForm({ ...addForm, employee_id: e.target.value })}>
               <option value="">Select employee</option>
@@ -922,13 +924,14 @@ export default function Attendance() {
         </form>
       </Modal>
 
-      <Modal open={showBulkMark} title="Bulk Mark Attendance" subtitle="Mark check-in/out for multiple employees at once" onClose={() => setShowBulkMark(false)} footer={
+      <Modal open={showBulkMark} title="Bulk Mark Attendance" subtitle="Mark check-in/out for multiple employees at once" onClose={() => { setShowBulkMark(false); setError(''); }} footer={
         <>
           <Button variant="secondary" onClick={() => setShowBulkMark(false)}>Cancel</Button>
           <Button variant="success" type="submit" form="bulkForm">Mark Attendance</Button>
         </>
       }>
         <form id="bulkForm" onSubmit={handleBulkMark} className="space-y-4">
+          {error && <Alert variant="danger">{error}</Alert>}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             {isBs ? (
               <div>
@@ -991,6 +994,7 @@ export default function Attendance() {
           </>
         }>
         <form id="correctionForm" onSubmit={saveCorrection} className="space-y-4">
+          {error && <Alert variant="danger">{error}</Alert>}
           <Select label="Day Status *" value={correctionForm.status} onChange={(e) => setCorrectionForm({ ...correctionForm, status: e.target.value })}>
             <option value="">Clear correction (auto-detect)</option>
             {CORRECTION_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
