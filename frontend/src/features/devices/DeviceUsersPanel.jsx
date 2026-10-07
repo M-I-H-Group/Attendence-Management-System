@@ -3,6 +3,8 @@ import api from '../../services/api';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import EmptyState from '../../components/ui/EmptyState';
+import Modal from '../../components/ui/Modal';
+import { Input, Select } from '../../components/ui/Input';
 import { LoadingScreen } from '../../components/ui/Spinner';
 
 const STATUS_META = {
@@ -22,6 +24,10 @@ export default function DeviceUsersPanel({ device, onError }) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [selectedId, setSelectedId] = useState(null);
+  const [showCreate, setShowCreate] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [createForm, setCreateForm] = useState({ device_user_id: '', name: '', privilege: '0', card_no: '' });
 
   async function loadUsers() {
     if (!device?.id || !device?.is_online) {
@@ -36,6 +42,36 @@ export default function DeviceUsersPanel({ device, onError }) {
       onError?.(err.response?.data?.error || 'Failed to read users from device');
     } finally {
       setLoading(false);
+    }
+  }
+
+
+  function openCreateUser() {
+    setCreateForm({ device_user_id: '', name: '', privilege: '0', card_no: '' });
+    setFormError('');
+    setShowCreate(true);
+  }
+
+  async function createUser(e) {
+    e.preventDefault();
+    setCreating(true);
+    setFormError('');
+    try {
+      const payload = {
+        device_user_id: createForm.device_user_id,
+        name: createForm.name,
+        privilege: Number(createForm.privilege),
+        card_no: createForm.card_no === '' ? 0 : Number(createForm.card_no),
+      };
+      await api.post(`/devices/${device.id}/users`, payload);
+      setShowCreate(false);
+      await loadUsers();
+    } catch (err) {
+      const details = err.response?.data?.details;
+      const firstDetail = details && Object.values(details)[0];
+      setFormError(firstDetail || err.response?.data?.error || 'Failed to create device user');
+    } finally {
+      setCreating(false);
     }
   }
 
@@ -77,9 +113,14 @@ export default function DeviceUsersPanel({ device, onError }) {
             {device.name} · {device.ip_address}:{device.port} · physical users compared with AMS mappings
           </p>
         </div>
-        <Button variant="secondary" size="sm" onClick={loadUsers} loading={loading} disabled={!device.is_online}>
-          Refresh from device
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={loadUsers} loading={loading} disabled={!device.is_online}>
+            Refresh from device
+          </Button>
+          <Button size="sm" onClick={openCreateUser} disabled={!device.is_online}>
+            Add device user
+          </Button>
+        </div>
       </div>
 
       {!device.is_online ? (
@@ -197,6 +238,39 @@ export default function DeviceUsersPanel({ device, onError }) {
           )}
         </>
       )}
+
+      <Modal
+        open={showCreate}
+        title="Add User to Biometric Device"
+        subtitle={`Create a physical user on ${device.name}. This does not create attendance records.`}
+        onClose={() => !creating && setShowCreate(false)}
+        width="max-w-xl"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setShowCreate(false)} disabled={creating}>Cancel</Button>
+            <Button type="submit" form="createDeviceUserForm" loading={creating}>Create & Verify</Button>
+          </>
+        }
+      >
+        <form id="createDeviceUserForm" onSubmit={createUser} className="space-y-4">
+          {formError && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{formError}</div>}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Input label="Device User ID *" required className="font-mono" value={createForm.device_user_id} onChange={(e) => setCreateForm({ ...createForm, device_user_id: e.target.value })} hint="Numeric ID between 1 and 3000." />
+            <Input label="Name on Device *" required maxLength={24} value={createForm.name} onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })} hint="Maximum 24 characters." />
+            <Select label="Privilege" value={createForm.privilege} onChange={(e) => setCreateForm({ ...createForm, privilege: e.target.value })}>
+              <option value="0">User</option>
+              <option value="2">Registrar</option>
+              <option value="6">Administrator</option>
+              <option value="14">Super Admin</option>
+            </Select>
+            <Input label="Card Number" type="number" min="0" max="65535" value={createForm.card_no} onChange={(e) => setCreateForm({ ...createForm, card_no: e.target.value })} hint="Optional. Leave blank for none." />
+          </div>
+          <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-xs text-blue-700">
+            The backend writes this user to the physical device, reads the device again, and only reports success after the new user is confirmed.
+          </div>
+        </form>
+      </Modal>
+
     </section>
   );
 }
