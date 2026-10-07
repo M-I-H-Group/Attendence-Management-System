@@ -14,6 +14,11 @@ export default function ConfirmDialog({ open, title, message, confirmLabel, conf
   if (!open) return null;
 
   const isDanger = confirmColor === 'red';
+  const requiredInputMissing = !!(
+    showInput &&
+    inputRequired &&
+    !String(inputValue || '').trim()
+  );
 
   return (
     <Modal title={title} onClose={onCancel} width="max-w-md">
@@ -39,12 +44,15 @@ export default function ConfirmDialog({ open, title, message, confirmLabel, conf
           <label className="label">{inputLabel || 'Reason'}</label>
           <input ref={inputRef} type="text" value={inputValue || ''} onChange={(e) => onInputChange?.(e.target.value)}
             placeholder={inputPlaceholder || 'Enter reason...'} required={inputRequired} className="input" />
+          {inputRequired && (
+            <p className="mt-1.5 text-xs text-slate-500">A reason is required before this action can continue.</p>
+          )}
         </div>
       )}
 
       <div className="flex justify-end gap-3">
         <Button variant="secondary" onClick={onCancel}>Cancel</Button>
-        <Button variant={isDanger ? 'danger' : 'primary'} onClick={onConfirm}>{confirmLabel || 'Confirm'}</Button>
+        <Button variant={isDanger ? 'danger' : 'primary'} onClick={onConfirm} disabled={requiredInputMissing}>{confirmLabel || 'Confirm'}</Button>
       </div>
     </Modal>
   );
