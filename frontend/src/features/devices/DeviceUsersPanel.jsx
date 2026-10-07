@@ -22,6 +22,7 @@ function statusMeta(status) {
 
 export default function DeviceUsersPanel({ device, onError }) {
   const [result, setResult] = useState({ users: [], summary: null });
+  const realtimeRefreshTimer = useRef(null);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
@@ -270,11 +271,21 @@ export default function DeviceUsersPanel({ device, onError }) {
 
     const handleDeviceUserChange = (data) => {
       if (Number(data?.deviceId) !== Number(device.id)) return;
-      loadUsers();
+      if (realtimeRefreshTimer.current) window.clearTimeout(realtimeRefreshTimer.current);
+      realtimeRefreshTimer.current = window.setTimeout(() => {
+        realtimeRefreshTimer.current = null;
+        loadUsers();
+      }, 180);
     };
 
     events.forEach((event) => socket.on(event, handleDeviceUserChange));
-    return () => events.forEach((event) => socket.off(event, handleDeviceUserChange));
+    return () => {
+      events.forEach((event) => socket.off(event, handleDeviceUserChange));
+      if (realtimeRefreshTimer.current) {
+        window.clearTimeout(realtimeRefreshTimer.current);
+        realtimeRefreshTimer.current = null;
+      }
+    };
     // The handler intentionally tracks the selected device, not filter state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [device?.id]);
