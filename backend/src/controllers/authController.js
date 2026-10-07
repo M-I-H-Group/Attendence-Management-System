@@ -28,7 +28,9 @@ function getAttemptState(key, now = Date.now()) {
   const config = limiterConfig();
   const current = attempts.get(key);
 
-  if (!current || now - current.startedAt >= config.windowMs) {
+  if (current?.blockedUntil > now) return current;
+
+  if (!current || now - current.startedAt >= config.windowMs || current.blockedUntil > 0) {
     const fresh = { failures: 0, startedAt: now, blockedUntil: 0 };
     attempts.set(key, fresh);
     return fresh;
