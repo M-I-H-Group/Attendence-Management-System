@@ -1,5 +1,6 @@
 const mappingService = require('../services/device/deviceMapping');
 const deviceRepository = require('../repositories/deviceRepository');
+const deviceUserService = require('../services/device/deviceUserService');
 
 async function assertDeviceAccess(req, res, deviceId) {
   const device = await deviceRepository.findById(deviceId);
@@ -106,11 +107,25 @@ async function getDeviceUsers(req, res) {
     const { deviceId } = req.params;
     const device = await assertDeviceAccess(req, res, deviceId);
     if (!device) return;
-    const users = await mappingService.getDeviceUsers(deviceId);
+    const users = await deviceUserService.getDeviceUsers(deviceId);
     res.json({ users });
   } catch (error) {
     console.error('Get device users error:', error);
     res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+
+async function reconcileDeviceUsers(req, res) {
+  try {
+    const { deviceId } = req.params;
+    const device = await assertDeviceAccess(req, res, deviceId);
+    if (!device) return;
+    const result = await deviceUserService.getDeviceReconciliation(deviceId);
+    res.json(result);
+  } catch (error) {
+    console.error('Reconcile device users error:', error);
+    res.status(503).json({ error: error.message || 'Unable to reconcile device users.' });
   }
 }
 
@@ -143,4 +158,4 @@ async function syncAllEmployees(req, res) {
   }
 }
 
-module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, syncEmployee, getDeviceUsers, importDeviceUsers, syncAllEmployees };
+module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, syncEmployee, getDeviceUsers, reconcileDeviceUsers, importDeviceUsers, syncAllEmployees };
