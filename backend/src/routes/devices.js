@@ -3,9 +3,11 @@ const router = express.Router();
 const ctrl = require('../controllers/deviceController');
 
 router.get('/devices', ctrl.listDevices);
+router.post('/devices/test-connection', ctrl.testDeviceConnection);
 router.post('/devices', ctrl.createDevice);
 router.put('/devices/:id', ctrl.updateDevice);
 router.delete('/devices/:id', ctrl.deleteDevice);
+router.post('/devices/:id/test-connection', ctrl.testSavedDeviceConnection);
 router.post('/devices/:id/connect', ctrl.connectDevice);
 router.post('/devices/:id/disconnect', ctrl.disconnectDevice);
 router.get('/devices/:id/status', ctrl.deviceStatus);
