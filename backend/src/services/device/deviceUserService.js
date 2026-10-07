@@ -1,9 +1,86 @@
 const { getDb } = require('../../config/database');
 const deviceRepository = require('../../repositories/deviceRepository');
 const connectionManager = require('./connectionManager');
-const { buildDeviceUserDto } = require('./deviceUserContract');
+const { buildDeviceUserDto, validateDeviceUserPayload, sanitizeDeviceUser } = require('./deviceUserContract');
 
 function db() { return getDb(); }
+
+
+const mutationQueues = new Map();
+
+function withDeviceMutation(deviceId, operation) {
+  const key = String(deviceId);
+  const previous = mutationQueues.get(key) || Promise.resolve();
+  const next = previous.catch(() => {}).then(operation);
+  mutationQueues.set(key, next.finally(() => {
+    if (mutationQueues.get(key) === next) mutationQueues.delete(key);
+  }));
+  return next;
+}
+
+async function getConnectorAndRawUsers(deviceId) {
+  const device = deviceRepository.findById(deviceId);
+  if (!device) throw new Error('Device not found');
+  const connector = await connectionManager.ensureConnected(deviceId, device);
+  const result = await connector.getDeviceUsers();
+  return { device, connector, users: result?.data || [] };
+}
+
+function allocateUid(users, preferredUserId) {
+  const used = new Set(users.map((user) => Number.parseInt(user.uid, 10)).filter(Number.isInteger));
+  const preferred = Number.parseInt(preferredUserId, 10);
+  if (preferred > 0 && preferred <= 65535 && !used.has(preferred)) return preferred;
+  for (let uid = 1; uid <= 65535; uid += 1) {
+    if (!used.has(uid)) return uid;
+  }
+  throw new Error('The device has no available internal UID.');
+}
+
+function findRawUser(users, deviceUserId) {
+  return users.find((user) => String(user.userId) === String(deviceUserId)) || null;
+}
+
+async function createDeviceUser(deviceId, payload) {
+  const validation = validateDeviceUserPayload(payload);
+  if (!validation.valid) {
+    const error = new Error('Invalid device user data.');
+    error.statusCode = 400;
+    error.details = validation.errors;
+    throw error;
+  }
+
+  return withDeviceMutation(deviceId, async () => {
+    const { device, connector, users } = await getConnectorAndRawUsers(deviceId);
+    const input = validation.value;
+    if (findRawUser(users, input.device_user_id)) {
+      const error = new Error(`Device user ID ${input.device_user_id} already exists.`);
+      error.statusCode = 409;
+      throw error;
+    }
+
+    const uid = allocateUid(users, input.device_user_id);
+    await connector.setDeviceUser(
+      uid,
+      input.device_user_id,
+      input.name,
+      '',
+      input.privilege ?? 0,
+      input.card_no ?? 0
+    );
+
+    const verifyResult = await connector.getDeviceUsers();
+    const createdRaw = findRawUser(verifyResult?.data || [], input.device_user_id);
+    if (!createdRaw) throw new Error('Device did not confirm the new user after creation.');
+
+    const created = buildDeviceUserDto(createdRaw, null);
+    connectionManager.emitEvent('device:user-created', {
+      deviceId: Number(deviceId),
+      deviceName: device.name,
+      user: created,
+    });
+    return created;
+  });
+}
 
 function getMappingRows(deviceId) {
   return db().prepare(
@@ -86,4 +163,5 @@ module.exports = {
   getMappingRows,
   getDeviceUsers,
   getDeviceReconciliation,
+  createDeviceUser,
 };
