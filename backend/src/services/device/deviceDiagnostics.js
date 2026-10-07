@@ -1,6 +1,7 @@
 const ZKTecoDevice = require('./zkteco');
 const { isValidIp } = require('../../utils/validate');
 const connectionManager = require('./connectionManager');
+const bridgeHub = require('./bridgeHub');
 
 function normalizePort(value) {
   const port = Number.parseInt(value ?? 4370, 10);
@@ -13,6 +14,16 @@ function normalizePort(value) {
 async function testConnection({ ip_address, port = 4370, timeoutMs = 5000 }) {
   if (!isValidIp(ip_address)) throw new Error('Invalid IP address format.');
   const normalizedPort = normalizePort(port);
+
+  if (String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase() === 'bridge') {
+    return bridgeHub.command(
+      'testConnection',
+      { ip_address, port: normalizedPort, model: 'ZKTeco' },
+      { timeout: timeoutMs },
+      Math.max(timeoutMs + 5000, 12000)
+    );
+  }
+
   const device = new ZKTecoDevice(ip_address, normalizedPort);
   const startedAt = Date.now();
 
