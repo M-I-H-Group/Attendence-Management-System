@@ -88,6 +88,18 @@ class DatabaseWrapper {
 }
 
 let wrapper = null;
+let autosaveTimer = null;
+
+function startAutosaveTimer() {
+  if (autosaveTimer) return;
+  autosaveTimer = setInterval(() => {
+    if (wrapper) wrapper.save();
+  }, 3000);
+
+  // Autosave is a background safety net. It must never keep a CLI process,
+  // test worker, or graceful shutdown alive by itself.
+  autosaveTimer.unref?.();
+}
 
 async function initDatabase() {
   const SQL = await initSqlJs();
@@ -102,6 +114,7 @@ async function initDatabase() {
   wrapper.pragma('journal_mode = WAL');
   wrapper.pragma('foreign_keys = ON');
   wrapper.save();
+  startAutosaveTimer();
   console.log(`SQLite connected to ${dbPath}`);
   return wrapper;
 }
@@ -124,11 +137,6 @@ function testConnection() {
     return false;
   }
 }
-
-// Auto-save every 3 seconds if there are changes
-setInterval(() => {
-  if (wrapper) wrapper.save();
-}, 3000);
 
 process.on('exit', () => { if (wrapper) wrapper.save(); });
 process.on('SIGINT', () => { if (wrapper) wrapper.save(); process.exit(0); });
