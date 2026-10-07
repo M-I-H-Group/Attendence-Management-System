@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { NavLink } from 'react-router-dom';
 
@@ -39,6 +40,19 @@ const navItems = [
 
 export default function Sidebar({ isOpen, onClose }) {
   const reduceMotion = useReducedMotion();
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches
+  );
+
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1024px)');
+    const handleChange = (event) => setIsDesktop(event.matches);
+    setIsDesktop(media.matches);
+    media.addEventListener('change', handleChange);
+    return () => media.removeEventListener('change', handleChange);
+  }, []);
+
+  const mobileDrawerHidden = !isDesktop && !isOpen;
 
   return (
     <>
@@ -58,6 +72,8 @@ export default function Sidebar({ isOpen, onClose }) {
 
       <aside
         className={`fixed inset-y-0 left-0 z-40 flex h-screen w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 ${isOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}
+        aria-hidden={mobileDrawerHidden || undefined}
+        inert={mobileDrawerHidden ? true : undefined}
       >
         <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 px-4">
           <div className="flex min-w-0 items-center gap-3">
