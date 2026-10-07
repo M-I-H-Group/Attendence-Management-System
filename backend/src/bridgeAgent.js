@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('dotenv').config({ path: process.env.BRIDGE_ENV_FILE || '.env' });
 
 const WebSocket = require('ws');
 const ZKTecoDevice = require('./device/zkteco');
