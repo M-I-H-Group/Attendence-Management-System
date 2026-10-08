@@ -62,9 +62,11 @@ export default function Login() {
     <main className="flex min-h-dvh items-center justify-center bg-slate-50 px-4 py-10">
       <div className="w-full max-w-md">
         <div className="mb-6 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-600 text-lg font-bold text-white">
-            M
-          </div>
+          <img
+            src="/attendance-logo.svg"
+            alt="MIH Group AMS"
+            className="mx-auto h-20 w-20 object-contain drop-shadow-sm"
+          />
           <h1 className="mt-4 text-2xl font-semibold tracking-tight text-slate-950">MIH Group AMS</h1>
           <p className="mt-2 text-sm text-slate-500">
             {setupRequired
@@ -147,6 +149,17 @@ export default function Login() {
           {setupRequired
             ? 'The administrator password is hashed locally and stored only in this AMS database.'
             : 'Authentication uses a secure session. Your password is never stored in the browser.'}
+        </p>
+        <p className="mt-2 text-center text-xs text-slate-400">
+          Made with <span aria-label="love" role="img">❤️</span> by{' '}
+          <a
+            href="https://www.mihgroup.com.np/"
+            target="_blank"
+            rel="noreferrer"
+            className="font-semibold text-slate-500 transition-colors hover:text-blue-600"
+          >
+            MIH Group
+          </a>
         </p>
       </div>
     </main>
