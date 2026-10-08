@@ -60,6 +60,45 @@ async function safeCall(zk, methodName) {
 }
 
 
+async function restorePersistentDevice(config, wasConnected, wasStreaming) {
+  if (!wasConnected || shuttingDown) return;
+  const key = deviceKey(config);
+  const restored = new ZKTecoDevice(config.ip_address, Number(config.port || 4370));
+  try {
+    await restored.connect(8000, 1);
+    devices.set(key, restored);
+    if (wasStreaming) {
+      await restored.startRealTimeLogs((event) => sendAttendanceEvent(config, event));
+    }
+  } catch (error) {
+    devices.delete(key);
+    console.warn(`[BridgeAgent] unable to restore managed device ${key}: ${error.message}`);
+  }
+}
+
+async function withIsolatedDeviceCommand(config, operation, { restore = true, timeout = 8000 } = {}) {
+  const key = deviceKey(config);
+  const persistent = devices.get(key);
+  const wasConnected = !!persistent?.connected;
+  const wasStreaming = !!persistent?.realTimeActive;
+
+  if (persistent) {
+    persistent.stopRealTimeLogs();
+    try { await persistent.disconnect(); } catch (_) {}
+    devices.delete(key);
+  }
+
+  const commandDevice = new ZKTecoDevice(config.ip_address, Number(config.port || 4370));
+  try {
+    await commandDevice.connect(Number(timeout || 8000), 1);
+    return await operation(commandDevice);
+  } finally {
+    try { await commandDevice.disconnect(); } catch (_) {}
+    if (restore) await restorePersistentDevice(config, wasConnected, wasStreaming);
+  }
+}
+
+
 function sendAttendanceEvent(config, event) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   ws.send(JSON.stringify({
@@ -112,46 +151,43 @@ async function executeCommand(message) {
         }
         return { connected: false };
       }
+      case 'connectionStatus': {
+        const device = devices.get(deviceKey(config));
+        return { connected: !!device?.connected, streaming: !!device?.realTimeActive };
+      }
       case 'ping': {
-        const device = await ensureConnected(config);
-        await device.ping();
-        return true;
+        const device = devices.get(deviceKey(config));
+        return !!device?.connected;
       }
       case 'getAttendanceSize': {
-        const device = await ensureConnected(config);
-        return device.getAttendanceSize();
+        return withIsolatedDeviceCommand(config, async (device) => {
+          const capacity = await safeCall(device.zk, 'getInfo');
+          return capacity?.logCounts ?? capacity?.logCount ?? capacity?.attendanceCount ?? null;
+        });
       }
-      case 'pullAttendanceLogs': {
-        const device = await ensureConnected(config);
-        return device.pullAttendanceLogs();
-      }
+      case 'pullAttendanceLogs':
       case 'pullAttendanceLogsFresh': {
-        const temp = new ZKTecoDevice(config.ip_address, Number(config.port || 4370));
-        try {
-          await temp.connect(Number(payload.timeout || 8000), 1);
-          return await temp.pullAttendanceLogs();
-        } finally {
-          try { await temp.disconnect(); } catch (_) {}
-        }
+        return withIsolatedDeviceCommand(
+          config,
+          (device) => device.pullAttendanceLogs(),
+          { timeout: Number(payload.timeout || 8000) }
+        );
       }
       case 'getDeviceUsers': {
-        const device = await ensureConnected(config);
-        return device.zk.getUsers();
+        return withIsolatedDeviceCommand(config, (device) => device.zk.getUsers());
       }
       case 'setDeviceUser': {
-        const device = await ensureConnected(config);
-        return device.zk.setUser(
+        return withIsolatedDeviceCommand(config, (device) => device.zk.setUser(
           Number(payload.uid),
           String(payload.userId),
           String(payload.name || ''),
           String(payload.password || ''),
           Number(payload.role || 0),
           Number(payload.cardNo || 0)
-        );
+        ));
       }
       case 'deleteDeviceUser': {
-        const device = await ensureConnected(config);
-        return device.zk.deleteUser(Number(payload.uid));
+        return withIsolatedDeviceCommand(config, (device) => device.zk.deleteUser(Number(payload.uid)));
       }
       case 'startRealTimeLogs': {
         const device = await ensureConnected(config);
@@ -165,39 +201,46 @@ async function executeCommand(message) {
         return { streaming: false };
       }
       case 'getDeviceInfo': {
-        const device = await ensureConnected(config);
-        const zk = device.zk;
-        const capacity = await safeCall(zk, 'getInfo');
-        const version = await safeCall(zk, 'getDeviceVersion');
-        const deviceName = await safeCall(zk, 'getDeviceName');
-        const platform = await safeCall(zk, 'getPlatform');
-        const os = await safeCall(zk, 'getOS');
-        const deviceTime = await safeCall(zk, 'getTime');
-        const attendanceSize = await safeCall(zk, 'getAttendanceSize');
-        const vendor = await safeCall(zk, 'getVendor');
-        const macAddress = await safeCall(zk, 'getMacAddress');
-        return {
-          capacity,
-          version,
-          device_name: deviceName,
-          platform,
-          os,
-          device_time: deviceTime,
-          attendance_size: attendanceSize,
-          vendor,
-          mac_address: macAddress,
-          ip_address: config.ip_address,
-          port: Number(config.port || 4370),
-          model: config.model || null,
-        };
+        return withIsolatedDeviceCommand(config, async (device) => {
+          const zk = device.zk;
+          const capacity = await safeCall(zk, 'getInfo');
+          const version = await safeCall(zk, 'getDeviceVersion');
+          const deviceName = await safeCall(zk, 'getDeviceName');
+          const platform = await safeCall(zk, 'getPlatform');
+          const os = await safeCall(zk, 'getOS');
+          const deviceTime = await safeCall(zk, 'getTime');
+          const attendanceSize =
+            capacity?.logCounts ??
+            capacity?.logCount ??
+            capacity?.attendanceCount ??
+            null;
+          const vendor = await safeCall(zk, 'getVendor');
+          const macAddress = await safeCall(zk, 'getMacAddress');
+          return {
+            capacity,
+            version,
+            device_name: deviceName,
+            platform,
+            os,
+            device_time: deviceTime,
+            attendance_size: attendanceSize,
+            vendor,
+            mac_address: macAddress,
+            ip_address: config.ip_address,
+            port: Number(config.port || 4370),
+            model: config.model || null,
+          };
+        });
       }
       case 'restartDevice': {
-        const device = await ensureConnected(config);
-        return device.zk.restart();
+        return withIsolatedDeviceCommand(
+          config,
+          (device) => device.zk.restart(),
+          { restore: false }
+        );
       }
       case 'clearAttendanceLog': {
-        const device = await ensureConnected(config);
-        return device.zk.clearAttendanceLog();
+        return withIsolatedDeviceCommand(config, (device) => device.zk.clearAttendanceLog());
       }
       default:
         throw new Error(`Unsupported bridge action: ${message.action}`);
