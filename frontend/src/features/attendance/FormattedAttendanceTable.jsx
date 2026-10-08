@@ -72,12 +72,26 @@ function TableHead({ field, label, sort, onSort, className = '' }) {
   );
 }
 
-function SlotSelect({ record, slot, saving, onChange }) {
+function SlotSelect({ record, slot, saving, onChange, onAdd, onEdit }) {
   const meta = SLOT_META[slot];
   const selected = record.selection_values?.[slot] ?? -1;
   const autoId = record.auto_selected_slots?.[slot] || 0;
   const autoTime = record[slot] || '—';
   const options = record.punch_options?.[meta.optionKey] || [];
+  const activeRecordId = selected > 0 ? Number(selected) : Number(autoId || 0);
+
+  function handleSelection(event) {
+    const value = event.target.value;
+    if (value === '__add__') {
+      onAdd(slot);
+      return;
+    }
+    if (value === '__edit__') {
+      onEdit(slot, activeRecordId);
+      return;
+    }
+    onChange(slot, value);
+  }
 
   return (
     <div className="flex min-w-[178px] items-center justify-center gap-1.5">
@@ -89,7 +103,7 @@ function SlotSelect({ record, slot, saving, onChange }) {
       <select
         value={selected === -1 ? '__auto__' : String(selected)}
         disabled={saving}
-        onChange={(event) => onChange(slot, event.target.value)}
+        onChange={handleSelection}
         className={`min-w-[142px] rounded-lg border px-2.5 py-2 font-mono text-xs font-semibold outline-none transition-colors focus:ring-2 focus:ring-blue-100 disabled:opacity-60 ${
           selected === 0
             ? 'border-amber-300 bg-amber-50 text-amber-800'
@@ -104,6 +118,8 @@ function SlotSelect({ record, slot, saving, onChange }) {
         {options.map((option) => (
           <option key={option.id} value={option.id}>{option.label}</option>
         ))}
+        <option value="__add__">+ Add manual time…</option>
+        {activeRecordId > 0 && <option value="__edit__">✎ Edit current punch…</option>}
       </select>
     </div>
   );
@@ -154,9 +170,7 @@ export default function FormattedAttendanceTable({
     time: '',
     check_type: 'check_in',
     notes: '',
-    override_reason: '',
   });
-  const [deleteReason, setDeleteReason] = useState('');
   const [settingsForm, setSettingsForm] = useState({
     standard_check_in: '10:00',
     standard_check_out: '18:00',
@@ -301,13 +315,29 @@ export default function FormattedAttendanceTable({
     }
     setSavingPunch(true);
     try {
-      await api.post('/attendance', {
+      const response = await api.post('/attendance', {
         employee_id: Number(addForm.employee_id),
         check_time: `${addForm.date} ${addForm.time}:00`,
         check_type: addForm.check_type,
         is_overtime: false,
         notes: addForm.notes.trim() || 'Manual attendance entry from formatted Records table',
       });
+
+      if (addModal.row && addModal.slot && response.data?.record?.id) {
+        const values = {
+          ...addModal.row.selection_values,
+          [addModal.slot]: Number(response.data.record.id),
+        };
+        await api.put('/attendance/formatted/selection', {
+          employee_id: addModal.row.employee_id,
+          date: addModal.row.date,
+          check_in: values.check_in ?? -1,
+          out1: values.out1 ?? -1,
+          in2: values.in2 ?? -1,
+          out2: values.out2 ?? -1,
+        });
+      }
+
       setAddModal({ open: false, row: null, slot: null });
       toast.success('Attendance punch added.');
       await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
@@ -318,22 +348,30 @@ export default function FormattedAttendanceTable({
     }
   }
 
-  function startPunchEdit(punch) {
+  function startPunchEdit(punch, row = manageRow) {
+    if (row) setManageRow(row);
     setEditingPunch(punch);
     setEditForm({
-      date: String(punch.check_time || '').slice(0, 10) || manageRow?.date || '',
+      date: String(punch.check_time || '').slice(0, 10) || row?.date || '',
       time: timeInput(punch.check_time),
       check_type: punch.check_type,
       notes: punch.notes || '',
-      override_reason: '',
     });
-    setDeleteReason('');
+  }
+
+  function openPunchEditor(row, recordId) {
+    const punch = (row.punches || []).find((item) => Number(item.id) === Number(recordId));
+    if (!punch) {
+      toast.error('The selected punch could not be found.');
+      return;
+    }
+    startPunchEdit(punch, row);
   }
 
   async function savePunchEdit(event) {
     event.preventDefault();
-    if (!editingPunch || !manageRow || !editForm.date || !editForm.time || !editForm.override_reason.trim()) {
-      toast.error('Date, time and audit reason are required.');
+    if (!editingPunch || !manageRow || !editForm.date || !editForm.time) {
+      toast.error('Date and time are required.');
       return;
     }
     setSavingPunch(true);
@@ -343,7 +381,7 @@ export default function FormattedAttendanceTable({
         check_type: editForm.check_type,
         notes: editForm.notes || undefined,
         is_overtime: false,
-        override_reason: editForm.override_reason.trim(),
+        override_reason: 'Manual correction from formatted Attendance Table',
       });
       setEditingPunch(null);
       toast.success('Attendance punch corrected.');
@@ -364,14 +402,11 @@ export default function FormattedAttendanceTable({
   }
 
   async function deletePunch() {
-    if (!editingPunch || !deleteReason.trim()) {
-      toast.error('A deletion reason is required.');
-      return;
-    }
+    if (!editingPunch) return;
     setSavingPunch(true);
     try {
       await api.delete(`/attendance/${editingPunch.id}`, {
-        data: { override_reason: deleteReason.trim() },
+        data: { override_reason: 'Manual deletion from formatted Attendance Table' },
       });
       setEditingPunch(null);
       toast.success('Attendance punch deleted.');
@@ -554,7 +589,7 @@ export default function FormattedAttendanceTable({
 
           <div className="flex items-center gap-2 py-2">
             <Button size="sm" variant="secondary" onClick={() => openAddPunch()}>
-              + Add Missing Punch
+              + Manual Attendance
             </Button>
             <div className="relative">
               <Button
@@ -684,6 +719,8 @@ export default function FormattedAttendanceTable({
                                 slot={slot}
                                 saving={saving}
                                 onChange={(changedSlot, value) => saveSlot(record, changedSlot, value)}
+                                onAdd={(changedSlot) => openAddPunch(record, changedSlot)}
+                                onEdit={(_, recordId) => openPunchEditor(record, recordId)}
                               />
                             </td>
                           ))}
@@ -703,14 +740,9 @@ export default function FormattedAttendanceTable({
                           ))}
 
                           <td className="border-b border-slate-200 px-3 py-3 text-right">
-                            <div className="flex justify-end gap-2">
-                              <Button size="xs" variant="ghost" onClick={() => openAddPunch(record)}>
-                                + Punch
-                              </Button>
-                              <Button size="xs" variant="secondary" onClick={() => setManageRow(record)}>
-                                Manage
-                              </Button>
-                            </div>
+                            <Button size="xs" variant="secondary" onClick={() => setManageRow(record)}>
+                              Manage
+                            </Button>
                           </td>
                         </tr>
                       );
@@ -815,13 +847,13 @@ export default function FormattedAttendanceTable({
 
       <Modal
         open={addModal.open}
-        title="Add missing attendance punch"
+        title="Add manual attendance time"
         subtitle={addModal.row ? `${addModal.row.employee_name} · ${addModal.row.date}` : 'Create a punch that was not logged by the device'}
         onClose={() => !savingPunch && setAddModal({ open: false, row: null, slot: null })}
         footer={
           <>
             <Button variant="secondary" onClick={() => setAddModal({ open: false, row: null, slot: null })} disabled={savingPunch}>Cancel</Button>
-            <Button type="submit" form="formattedAddPunch" loading={savingPunch}>Add Punch</Button>
+            <Button type="submit" form="formattedAddPunch" loading={savingPunch}>Add Time</Button>
           </>
         }
       >
@@ -865,11 +897,11 @@ export default function FormattedAttendanceTable({
             <option value="check_out">Check Out</option>
           </Select>
           <Textarea
-            label="Reason / notes"
+            label="Notes (optional)"
             rows={3}
             value={addForm.notes}
             onChange={(event) => setAddForm((current) => ({ ...current, notes: event.target.value }))}
-            placeholder="Example: Employee forgot to check out; confirmed with supervisor."
+            placeholder="Optional note"
           />
         </form>
       </Modal>
@@ -889,8 +921,8 @@ export default function FormattedAttendanceTable({
         {manageRow && (
           <div className="space-y-5">
             <div className="flex items-center justify-between">
-              <p className="text-sm text-slate-500">Edit a wrong time/type, or add a punch that the device missed.</p>
-              <Button size="sm" onClick={() => openAddPunch(manageRow)}>+ Add Punch</Button>
+              <p className="text-sm text-slate-500">Edit an existing time/type or manually add a time the device missed.</p>
+              <Button size="sm" onClick={() => openAddPunch(manageRow)}>+ Add Manual Time</Button>
             </div>
 
             <div className="overflow-hidden rounded-xl border border-slate-200">
@@ -954,23 +986,10 @@ export default function FormattedAttendanceTable({
                   value={editForm.notes}
                   onChange={(event) => setEditForm((current) => ({ ...current, notes: event.target.value }))}
                 />
-                <Textarea
-                  label="Audit reason *"
-                  rows={2}
-                  value={editForm.override_reason}
-                  onChange={(event) => setEditForm((current) => ({ ...current, override_reason: event.target.value }))}
-                  placeholder="Why is this device/manual punch being corrected?"
-                  required
-                />
                 <div className="flex flex-wrap items-end justify-between gap-3 border-t border-blue-100 pt-3">
-                  <div className="min-w-64 flex-1">
-                    <Input
-                      label="Deletion reason"
-                      value={deleteReason}
-                      onChange={(event) => setDeleteReason(event.target.value)}
-                      placeholder="Required only if deleting this punch"
-                    />
-                  </div>
+                  <p className="text-xs text-slate-500">
+                    Changes are audit-logged automatically; no written reason is required.
+                  </p>
                   <div className="flex gap-2">
                     <Button type="button" variant="danger" onClick={deletePunch} disabled={savingPunch}>Delete Punch</Button>
                     <Button type="submit" loading={savingPunch}>Save Correction</Button>
