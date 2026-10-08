@@ -7,6 +7,8 @@ const {
   ensureDesktopDataLayout,
   isSqliteDatabase,
   createDatabaseBackup,
+  needsVersionBackup,
+  recordDesktopVersion,
   queueDatabaseImport,
   applyPendingDatabaseImport,
 } = require('../src/dataSafety');
@@ -98,6 +100,49 @@ test('database import rejects non-SQLite files', () => {
       sourcePath: invalid,
       pendingImportPath: layout.pendingImportPath,
     }), /not a valid SQLite/i);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('desktop version changes require a pre-migration backup only once per version', () => {
+  const root = tempRoot();
+  try {
+    const layout = ensureDesktopDataLayout(root);
+
+    assert.equal(needsVersionBackup(layout.versionStatePath, '0.1.0'), true);
+    recordDesktopVersion(layout.versionStatePath, '0.1.0');
+    assert.equal(needsVersionBackup(layout.versionStatePath, '0.1.0'), false);
+    assert.equal(needsVersionBackup(layout.versionStatePath, '0.2.0'), true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('forced backups created at the same timestamp remain collision-safe', () => {
+  const root = tempRoot();
+  try {
+    const layout = ensureDesktopDataLayout(root);
+    fakeSqlite(layout.dbPath, 'source');
+    const now = new Date('2026-10-08T10:00:00.123Z');
+
+    const first = createDatabaseBackup({
+      dbPath: layout.dbPath,
+      backupsDir: layout.backupsDir,
+      force: true,
+      now,
+    });
+    const second = createDatabaseBackup({
+      dbPath: layout.dbPath,
+      backupsDir: layout.backupsDir,
+      force: true,
+      now,
+    });
+
+    assert.notEqual(first, second);
+    assert.equal(fs.existsSync(first), true);
+    assert.equal(fs.existsSync(second), true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
