@@ -14,7 +14,7 @@ const EMPLOYEE_SELECT = `
 `;
 
 function list({ department_id, is_active, search } = {}) {
-  const where = [];
+  const where = ['e.archived_at IS NULL'];
   const params = [];
   if (department_id) {
     where.push('e.department_id = ?');
@@ -106,7 +106,7 @@ function update(id, data) {
 }
 
 function remove(id) {
-  db().prepare('DELETE FROM employees WHERE id = ?').run(id);
+  db().prepare("UPDATE employees SET is_active = 0, archived_at = COALESCE(archived_at, datetime('now')), updated_at = datetime('now') WHERE id = ?").run(id);
 }
 
 // Find employees by device enroll id (used when pulling raw device logs).
@@ -118,7 +118,7 @@ function findByDeviceEnrollIds(enrollIds) {
             shift_start, shift_end, grace_period_minutes, late_threshold_minutes,
             working_hours_full_day, working_hours_half_day
      FROM employees
-     WHERE device_enroll_id IN (${placeholders}) OR employee_id IN (${placeholders})`
+     WHERE archived_at IS NULL AND (device_enroll_id IN (${placeholders}) OR employee_id IN (${placeholders}))`
   ).all(...enrollIds, ...enrollIds);
 }
 
