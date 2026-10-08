@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 
 const REMOTE_ACTIONS = Object.freeze([
+  'devices.list',
   'device.status',
   'device.test',
   'device.connect',
