@@ -10,7 +10,7 @@ const SYNC_PAD_DAYS = 40;
 async function syncAroundDate(date) {
   if (!date) return;
   const key = toDateKey(date);
-  await syncAffectedEmployees(null, addDays(key, -SYNC_PAD_DAYS), addDays(key, SYNC_PAD_DAYS));
+  await syncAffectedEmployees(addDays(key, -SYNC_PAD_DAYS), addDays(key, SYNC_PAD_DAYS));
 }
 
 
