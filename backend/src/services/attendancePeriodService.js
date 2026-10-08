@@ -5,6 +5,7 @@ const { buildDaySummary } = require('./attendanceDayService');
 const { getCachedSettings, getSandwichPolicy, todayInTimezone } = require('./settings');
 const { classifyDay, STATUS_LABELS } = require('./dayStatus');
 const { addDays, toDateKey } = require('./sandwichPolicy');
+const { holidayDatesInRange } = require('./holidayCalendar');
 
 function db() {
   return getDb();
@@ -106,10 +107,7 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
     employees.map((employee) => [Number(employee.id), makeEmployeeAggregate(employee)])
   );
 
-  const holidays = db()
-    .prepare('SELECT date FROM holidays WHERE date >= ? AND date <= ?')
-    .all(startDate, periodEnd);
-  const holidaySet = new Set(holidays.map((row) => toDateKey(row.date)));
+  const holidaySet = holidayDatesInRange(startDate, periodEnd);
 
   const leaveRows = db().prepare(
     'SELECT employee_id, start_date, end_date, status, is_sandwich, auto_generated ' +
@@ -304,7 +302,7 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
     period_end: periodEnd,
     days_in_period: daysInPeriod,
     total_working_days: totalWorkingDays,
-    holiday_count: holidays.length,
+    holiday_count: holidaySet.size,
     sandwich: sandwichPolicy,
     summary,
     daily_breakdown: dailyBreakdown,
