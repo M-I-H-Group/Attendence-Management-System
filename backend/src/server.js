@@ -320,6 +320,7 @@ function runMigrations() {
       model TEXT DEFAULT 'ZKTeco K40 Pro',
       location TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
+      auto_sync_enabled INTEGER NOT NULL DEFAULT 1,
       last_sync_at TEXT,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
@@ -388,6 +389,7 @@ function runMigrations() {
 
   // Backward-compatible upgrades for databases created before Phase A.
   ensureColumn('employees', 'archived_at', 'TEXT');
+  ensureColumn('device_configs', 'auto_sync_enabled', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn('attendance_records', 'device_id', 'INTEGER');
   ensureColumn('attendance_records', 'device_model', 'TEXT');
   ensureColumn('attendance_records', 'device_serial', 'TEXT');
@@ -414,7 +416,7 @@ function runMigrations() {
 
 function autoConnectDevices() {
   try {
-    const rows = getDb().prepare('SELECT id FROM device_configs WHERE is_active = 1').all();
+    const rows = getDb().prepare('SELECT id FROM device_configs WHERE is_active = 1 AND auto_sync_enabled = 1').all();
     if (rows.length === 0) {
       console.log('No active devices to auto-connect');
       return;
