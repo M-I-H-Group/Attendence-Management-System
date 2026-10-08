@@ -139,10 +139,45 @@ class RemoteGatewayClient extends EventEmitter {
     this.ws.send(JSON.stringify(message));
   }
 
-  claimPairingCode(code) {
-    this._send(this._signed('pairing.claim', {
-      payload: { code: String(code || '').trim() },
-    }));
+  claimPairingCode(code, timeoutMs = 10000) {
+    const pairingCode = String(code || '').trim();
+    if (!/^\d{8}$/.test(pairingCode)) {
+      return Promise.reject(new Error('Pairing code must be 8 digits.'));
+    }
+
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        this.off('paired', onPaired);
+        this.off('relay-error', onError);
+      };
+      const onPaired = (pairing) => {
+        cleanup();
+        resolve(pairing);
+      };
+      const onError = (message) => {
+        cleanup();
+        const error = new Error(message?.error || 'Pairing request was rejected.');
+        error.code = message?.code || 'PAIRING_REJECTED';
+        reject(error);
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error('Pairing request timed out.'));
+      }, timeoutMs);
+      timer.unref?.();
+
+      this.once('paired', onPaired);
+      this.once('relay-error', onError);
+      try {
+        this._send(this._signed('pairing.claim', {
+          payload: { code: pairingCode },
+        }));
+      } catch (error) {
+        cleanup();
+        reject(error);
+      }
+    });
   }
 
   listGateways() {
