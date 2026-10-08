@@ -400,9 +400,18 @@ async function pullLogsFromDevice(deviceId) {
   db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?').run(now, deviceId);
   saveDatabase();
 
+  const responseLimit = Math.min(
+    Math.max(parseInt(process.env.DEVICE_PULL_RESPONSE_LIMIT || '2000', 10) || 2000, 100),
+    10000
+  );
+  const responseRecords = processed.records.slice(-responseLimit);
+
   return {
     success: true,
-    records: processed.records,
+    records: responseRecords,
+    records_total: processed.records.length,
+    records_truncated: processed.records.length > responseRecords.length,
+    records_response_limit: responseLimit,
     summary: processed.summary,
     employeeSummary: processed.employeeSummary,
     sync: processed.sync,
