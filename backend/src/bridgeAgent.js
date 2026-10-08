@@ -1,4 +1,5 @@
 const fs = require('fs');
+const os = require('node:os');
 const envPath = process.env.BRIDGE_ENV_FILE || (fs.existsSync('.env.bridge') ? '.env.bridge' : '.env');
 require('dotenv').config({ path: envPath });
 
@@ -8,6 +9,11 @@ const runtime = new BridgeRuntime({
   url: process.env.AMS_BRIDGE_URL || 'ws://localhost:5001/device-bridge',
   token: process.env.BRIDGE_TOKEN || '',
   logger: console,
+  metadata: {
+    appVersion: `cli-${require('../package.json').version}`,
+    machineName: os.hostname(),
+    platform: process.platform,
+  },
 });
 
 let shuttingDown = false;
