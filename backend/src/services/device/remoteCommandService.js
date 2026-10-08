@@ -1,0 +1,82 @@
+const deviceRepository = require('../../repositories/deviceRepository');
+const connectionManager = require('./connectionManager');
+const syncService = require('./syncService');
+const deviceMapping = require('./deviceMapping');
+const {
+  testConnection,
+  getDeviceInformation,
+  managedConnectionTestResult,
+} = require('./deviceDiagnostics');
+
+function requireDevice(deviceId) {
+  const id = Number(deviceId);
+  if (!Number.isInteger(id) || id <= 0) {
+    const error = new Error('A valid device ID is required.');
+    error.code = 'INVALID_DEVICE_ID';
+    throw error;
+  }
+  const device = deviceRepository.findById(id);
+  if (!device) {
+    const error = new Error('Device not found.');
+    error.code = 'DEVICE_NOT_FOUND';
+    throw error;
+  }
+  return { id, device };
+}
+
+async function executeRemoteDeviceCommand({ action, deviceId, payload = {} } = {}) {
+  const { id, device } = requireDevice(deviceId);
+
+  switch (action) {
+    case 'device.status':
+      return { device, status: connectionManager.getStatus(id) };
+
+    case 'device.test': {
+      const managed = managedConnectionTestResult(connectionManager.getStatus(id));
+      if (managed) return { device, result: managed, managed: true };
+      const result = await testConnection({
+        ip_address: device.ip_address,
+        port: device.port,
+      });
+      return { device, result, managed: false };
+    }
+
+    case 'device.connect': {
+      deviceRepository.setAutoSyncEnabled(id, true);
+      const result = await connectionManager.connect(id);
+      await syncService.startAutoSync(id);
+      return { device, result, status: connectionManager.getStatus(id) };
+    }
+
+    case 'device.disconnect':
+      deviceRepository.setAutoSyncEnabled(id, false);
+      syncService.stopAutoSync(id);
+      await connectionManager.disconnect(id);
+      return { device, status: connectionManager.getStatus(id) };
+
+    case 'device.info':
+      return { device, info: await getDeviceInformation(id, device) };
+
+    case 'attendance.pull':
+      return { device, result: await syncService.pullLogsFromDevice(id) };
+
+    case 'users.list':
+      return { device, users: await deviceMapping.getDeviceUsers(id) };
+
+    case 'users.sync': {
+      const employeeId = Number(payload.employee_id || 0);
+      const result = employeeId > 0
+        ? await deviceMapping.syncEmployeeToDevice(id, employeeId)
+        : await deviceMapping.syncAllEmployeesToDevice(id);
+      return { device, result };
+    }
+
+    default: {
+      const error = new Error('Remote device command is not implemented.');
+      error.code = 'REMOTE_ACTION_NOT_IMPLEMENTED';
+      throw error;
+    }
+  }
+}
+
+module.exports = { executeRemoteDeviceCommand };
