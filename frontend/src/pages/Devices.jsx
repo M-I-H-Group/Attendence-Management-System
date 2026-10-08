@@ -271,10 +271,15 @@ export default function Devices() {
         unknown ? `${unknown} unknown-state` : null,
         errors ? `${errors} errors` : null,
       ].filter(Boolean).join(' · ');
-      if (unmatched || unknown || errors) {
-        toast.warning(`Pulled ${(res.data.records || []).length} device logs${details ? ` · ${details}` : ''}.`);
+      const shown = (res.data.records || []).length;
+      const total = res.data.records_total ?? shown;
+      const truncation = res.data.records_truncated
+        ? ` · showing latest ${shown} of ${total}`
+        : '';
+      if (unmatched || unknown || errors || res.data.records_truncated) {
+        toast.warning(`Pulled ${total} device logs${details ? ` · ${details}` : ''}${truncation}.`);
       } else {
-        toast.success(`Pulled ${(res.data.records || []).length} device log${(res.data.records || []).length === 1 ? '' : 's'}${details ? ` · ${details}` : ''}.`);
+        toast.success(`Pulled ${total} device log${total === 1 ? '' : 's'}${details ? ` · ${details}` : ''}.`);
       }
     } catch (err) { setError(err.response?.data?.error || 'Failed to pull logs'); }
     finally { setPulling(false); }
