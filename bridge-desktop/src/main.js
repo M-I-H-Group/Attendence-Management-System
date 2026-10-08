@@ -132,6 +132,13 @@ function bridgeUrlFor(serverUrl) {
   return parsed.toString();
 }
 
+function applyLoginStartup(enabled) {
+  app.setLoginItemSettings({
+    openAtLogin: enabled === true,
+    args: enabled === true ? ['--hidden'] : [],
+  });
+}
+
 function writeSettings(next) {
   const currentFile = readSettingsFile();
   const serverUrl = normalizeServerUrl(next.serverUrl);
@@ -164,10 +171,7 @@ function writeSettings(next) {
     credentialError: null,
   };
 
-  app.setLoginItemSettings({
-    openAtLogin: payload.startWithWindows,
-    openAsHidden: payload.startWithWindows,
-  });
+  applyLoginStartup(payload.startWithWindows);
 
   return publicSettings();
 }
@@ -336,7 +340,7 @@ function updateTrayMenu(status = runtime?.getStatus()) {
         raw.startWithWindows = item.checked;
         fs.writeFileSync(configPath(), JSON.stringify(raw, null, 2), 'utf8');
         settingsCache.startWithWindows = item.checked;
-        app.setLoginItemSettings({ openAtLogin: item.checked, openAsHidden: item.checked });
+        applyLoginStartup(item.checked);
       },
     },
     { label: 'Exit', click: () => { quitting = true; app.quit(); } },
@@ -409,10 +413,7 @@ function registerIpc() {
     raw.startWithWindows = enabled === true;
     fs.writeFileSync(configPath(), JSON.stringify(raw, null, 2), 'utf8');
     settingsCache.startWithWindows = enabled === true;
-    app.setLoginItemSettings({
-      openAtLogin: enabled === true,
-      openAsHidden: enabled === true,
-    });
+    applyLoginStartup(enabled === true);
     updateTrayMenu();
     return settingsCache.startWithWindows;
   });
@@ -434,7 +435,7 @@ if (!gotLock) {
     createTray();
 
     if (settingsCache.startWithWindows) {
-      app.setLoginItemSettings({ openAtLogin: true, openAsHidden: true });
+      applyLoginStartup(true);
     }
 
     if (settingsCache.autoConnect && settingsCache.serverUrl && settingsCache.token.length >= 24) {
