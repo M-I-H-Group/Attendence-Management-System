@@ -163,7 +163,7 @@ export default function Employees() {
     try {
       await api.delete(`/employees/${deleteDialog.id}`);
       setDeleteDialog({ open: false, id: null, name: '' });
-      toast.success('Employee deleted.');
+      toast.success('Employee archived. Attendance history was preserved.');
       loadEmployees();
     } catch (err) {
       setDeleteDialog({ open: false, id: null, name: '' });
@@ -515,9 +515,9 @@ export default function Employees() {
 
       <ConfirmDialog
         open={deleteDialog.open}
-        title={`Delete employee "${deleteDialog.name}"`}
-        message="This action cannot be undone. The backend will also remove associated local attendance records only after required device cleanup succeeds."
-        confirmLabel="Delete employee"
+        title={`Archive employee "${deleteDialog.name}"`}
+        message="The employee will be removed from the active directory and biometric mappings after device cleanup succeeds. Historical attendance, corrections, and leave records will be preserved."
+        confirmLabel="Archive employee"
         confirmColor="red"
         onConfirm={confirmDelete}
         onCancel={() => setDeleteDialog({ open: false, id: null, name: '' })}
