@@ -493,6 +493,55 @@ function buildFormattedRecord(records, selection, settings) {
   };
 }
 
+const FORMATTED_EXPORT_HEADERS = [
+  'Employee',
+  'Employee ID',
+  'Department',
+  'Date (AD)',
+  'Status',
+  'Nepali Date (BS)',
+  'Day',
+  'Check In',
+  'Out 1',
+  'In 2',
+  'Out 2',
+  'D1',
+  'D2',
+  'D3',
+  'E',
+  'Working Hour (Excl. Lunch)',
+  'Total Working Hour (Incl. Lunch)',
+  'Total Diff',
+];
+
+function formatAdDisplay(date) {
+  const match = String(date || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : String(date || '');
+}
+
+function projectFormattedAttendanceRow(record) {
+  return {
+    'Employee': record.employee_name || '',
+    'Employee ID': record.emp_code || '',
+    'Department': record.department_name || '',
+    'Date (AD)': formatAdDisplay(record.date),
+    'Status': record.selection_note || '',
+    'Nepali Date (BS)': record.date_bs || '',
+    'Day': record.day || '',
+    'Check In': record.check_in || '—',
+    'Out 1': record.out1 || '—',
+    'In 2': record.in2 || '—',
+    'Out 2': record.out2 || '—',
+    'D1': record.incomplete ? '—' : (record.d1 || '—'),
+    'D2': record.incomplete ? '—' : (record.d2 || '—'),
+    'D3': record.incomplete ? '—' : (record.d3 || '—'),
+    'E': record.incomplete ? '—' : (record.e || '—'),
+    'Working Hour (Excl. Lunch)': record.incomplete ? '—' : (record.working_hour_excl || '—'),
+    'Total Working Hour (Incl. Lunch)': record.incomplete ? '—' : (record.working_hour_incl || '—'),
+    'Total Diff': record.incomplete ? '—' : (record.total_diff || '—'),
+  };
+}
+
 function computeTotals(records) {
   const complete = records.filter((record) => !record.incomplete);
   const sum = (key) => complete.reduce((total, record) => total + Number(record[key] || 0), 0);
@@ -725,6 +774,8 @@ module.exports = {
   calculateDiffs,
   halfDayCalc,
   computeTotals,
+  FORMATTED_EXPORT_HEADERS,
+  projectFormattedAttendanceRow,
   sortFormattedRecords,
   validateFormattedRange,
   getFormattedAttendance,
