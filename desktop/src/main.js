@@ -48,9 +48,11 @@ function resolveFrontendFile(requestUrl) {
     .replace(/^\/+/, '')
     .replace(/\\/g, '/');
 
-  const candidate = path.resolve(dist, safeRelative || 'index.html');
-  if (!candidate.startsWith(path.resolve(dist))) {
-    return path.join(dist, 'index.html');
+  const distRoot = path.resolve(dist);
+  const candidate = path.resolve(distRoot, safeRelative || 'index.html');
+  const relative = path.relative(distRoot, candidate);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    return path.join(distRoot, 'index.html');
   }
 
   if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
