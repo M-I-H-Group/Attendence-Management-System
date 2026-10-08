@@ -143,7 +143,8 @@ class GatewayManager extends EventEmitter {
     });
 
     ws.on('close', () => {
-      if (this.ws === ws) this.ws = null;
+      if (this.ws !== ws) return;
+      this.ws = null;
       if (this.stopping) return;
       this.lastError = 'Relay connection closed.';
       this._scheduleReconnect();
