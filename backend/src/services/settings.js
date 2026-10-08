@@ -162,8 +162,8 @@ function getEmployeeShift(employee, settings) {
 
 function getDuplicatePunchGapMs(settings) {
   const minutes = parseInt((settings && settings.duplicate_punch_interval_minutes) || '0', 10);
-  if (Number.isFinite(minutes) && minutes > 0) return minutes * 60 * 1000;
-  return 60 * 1000;
+  if (!Number.isFinite(minutes) || minutes <= 0) return 0;
+  return minutes * 60 * 1000;
 }
 
 function getPunchSessionPolicy(settings) {
