@@ -15,6 +15,7 @@ class ConnectionManager {
     this.connections = new Map();
     this.connectPromises = new Map();
     this.reconnectHandlers = new Map();
+    this.eventListeners = new Set();
     this.shuttingDown = false;
   }
 
@@ -23,8 +24,18 @@ class ConnectionManager {
   }
 
   _emit(event, data) {
-    if (!this.io) return;
-    this.io.to('company').emit(event, data);
+    if (this.io) this.io.to('company').emit(event, data);
+    for (const listener of this.eventListeners) {
+      try { listener(event, data); } catch (error) {
+        console.error('[ConnectionManager] Event listener failed:', error.message);
+      }
+    }
+  }
+
+  subscribeEvents(listener) {
+    if (typeof listener !== 'function') throw new Error('Device event listener must be a function.');
+    this.eventListeners.add(listener);
+    return () => this.eventListeners.delete(listener);
   }
 
   get(deviceId) {
