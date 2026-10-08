@@ -1,3 +1,5 @@
+const fs = require('node:fs');
+const path = require('node:path');
 const { getDb } = require('../config/database');
 function db() { return getDb(); }
 const deviceRepository = require('../repositories/deviceRepository');
@@ -9,6 +11,17 @@ const { parseId, isValidIp } = require('../utils/validate');
 const { testConnection, normalizePort, getDeviceInformation, managedConnectionTestResult } = require('../services/device/deviceDiagnostics');
 
 
+
+function bridgeInstallerStatus() {
+  const frontendDist = process.env.FRONTEND_DIST_PATH
+    ? path.resolve(process.env.FRONTEND_DIST_PATH)
+    : path.resolve(__dirname, '../../../frontend/dist');
+  const installerPath = path.join(frontendDist, 'downloads', 'AMS-Bridge-Setup.exe');
+  return {
+    download_available: fs.existsSync(installerPath),
+    download_url: '/downloads/AMS-Bridge-Setup.exe',
+  };
+}
 
 function bridgeStatus(req, res) {
   const transport = String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase();
@@ -26,6 +39,7 @@ function bridgeStatus(req, res) {
     bridge: {
       required: true,
       ...bridgeHub.getStatus(),
+      ...bridgeInstallerStatus(),
     },
   });
 }
