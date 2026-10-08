@@ -25,6 +25,17 @@ MIH Group Pvt Ltd attendance management platform with employee management, atten
 
 ## Development
 
+### Runtime requirement
+
+Use Node.js 22.12.0 or newer on the Node 22 line. Node 23+ is not part of the supported runtime contract for this release.
+
+```powershell
+node --version
+# expected: v22.12.0 or another v22.x >= 22.12.0
+```
+
+The repository also pins `.nvmrc` to `22.12.0`, and CI uses the same version.
+
 Install all packages from the repository root:
 
 ```powershell
@@ -116,7 +127,7 @@ npm run lint
 npm run build
 ```
 
-CI runs these gates on pushes and pull requests.
+CI runs these gates on master, feature, fix, security, and UX branches, on pull requests to master, and through manual workflow dispatch.
 
 ## Authentication and security baseline
 
@@ -145,7 +156,9 @@ AUTH_ADMIN_USERNAME=admin
 AUTH_ADMIN_PASSWORD=<unique-password-with-at-least-12-characters>
 ```
 
-The bootstrap values create the first user only. They do not overwrite an existing user's password on later startups.\n\nAfter the first successful authenticated startup, remove `AUTH_ADMIN_PASSWORD` from the persistent environment/configuration; the password hash is already stored in the AMS database.
+The bootstrap values create the first user only. They do not overwrite an existing user's password on later startups.
+
+After the first successful authenticated startup, remove `AUTH_ADMIN_PASSWORD` from the persistent environment/configuration; the password hash is already stored in the AMS database.
 
 ### Reset the authentication password
 
