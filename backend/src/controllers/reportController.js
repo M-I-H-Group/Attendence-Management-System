@@ -8,7 +8,11 @@ const { adToBs, bsMonthRange, bsMonthName } = require('../utils/bikramSambat');
 const { classifyDay, STATUS_LABELS } = require('../services/dayStatus');
 const { buildAttendancePeriod, sessionTimes } = require('../services/attendancePeriodService');
 const { effectiveJoinDate } = require('../services/employeeEligibility');
-const { getFormattedAttendance } = require('../services/formattedAttendanceService');
+const {
+  getFormattedAttendance,
+  FORMATTED_EXPORT_HEADERS,
+  projectFormattedAttendanceRow,
+} = require('../services/formattedAttendanceService');
 const { daySpan } = require('../services/pagination');
 
 // Resolve the inclusive AD date range for a requested year/month, honoring the
@@ -742,35 +746,8 @@ async function exportFormattedAttendance(req, res) {
       sortDir: sort_dir,
     });
 
-    const headers = [
-      'Employee', 'Employee ID', 'Department', 'Date (AD)', 'Date (BS)', 'Day',
-      'Check In', 'Out 1', 'In 2', 'Out 2',
-      'D1', 'D2', 'D3', 'E',
-      'Working Hour (Excl. Lunch)', 'Total Working Hour (Incl. Lunch)', 'Total Diff',
-      'Status', 'Mapping',
-    ];
-
-    const rows = payload.records.map((record) => ({
-      'Employee': record.employee_name,
-      'Employee ID': record.emp_code,
-      'Department': record.department_name || '',
-      'Date (AD)': record.date,
-      'Date (BS)': record.date_bs,
-      'Day': record.day,
-      'Check In': record.check_in || '',
-      'Out 1': record.out1 || '',
-      'In 2': record.in2 || '',
-      'Out 2': record.out2 || '',
-      'D1': record.d1 || '',
-      'D2': record.d2 || '',
-      'D3': record.d3 || '',
-      'E': record.e || '',
-      'Working Hour (Excl. Lunch)': record.working_hour_excl || '',
-      'Total Working Hour (Incl. Lunch)': record.working_hour_incl || '',
-      'Total Diff': record.total_diff || '',
-      'Status': record.selection_note || '',
-      'Mapping': record.selection_manual ? 'Manual' : 'Auto',
-    }));
+    const headers = FORMATTED_EXPORT_HEADERS;
+    const rows = payload.records.map(projectFormattedAttendanceRow);
 
     const filename = `attendance_table_${startDate}_to_${endDate}`;
 
@@ -800,7 +777,7 @@ async function exportFormattedAttendance(req, res) {
         margins: { top: 0.4, right: 0.4, bottom: 0.4, left: 0.4 },
       },
     });
-    const widths = [26, 13, 20, 14, 14, 12, 12, 12, 12, 12, 11, 11, 11, 11, 22, 24, 14, 18, 12];
+    const widths = [26, 13, 20, 14, 18, 16, 12, 12, 12, 12, 12, 11, 11, 11, 11, 22, 24, 14];
     addStyleHeader(sheet, headers, 1);
     setColWidths(sheet, widths);
 
@@ -815,13 +792,13 @@ async function exportFormattedAttendance(req, res) {
     if (payload.total_row) {
       const totalRow = sheet.getRow(rows.length + 2);
       totalRow.getCell(1).value = 'TOTAL';
-      totalRow.getCell(11).value = payload.total_row.d1;
-      totalRow.getCell(12).value = payload.total_row.d2;
-      totalRow.getCell(13).value = payload.total_row.d3;
-      totalRow.getCell(14).value = payload.total_row.e;
-      totalRow.getCell(15).value = payload.total_row.working_hour_excl;
-      totalRow.getCell(16).value = payload.total_row.working_hour_incl;
-      totalRow.getCell(17).value = payload.total_row.total_diff;
+      totalRow.getCell(12).value = payload.total_row.d1;
+      totalRow.getCell(13).value = payload.total_row.d2;
+      totalRow.getCell(14).value = payload.total_row.d3;
+      totalRow.getCell(15).value = payload.total_row.e;
+      totalRow.getCell(16).value = payload.total_row.working_hour_excl;
+      totalRow.getCell(17).value = payload.total_row.working_hour_incl;
+      totalRow.getCell(18).value = payload.total_row.total_diff;
       totalRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
       totalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
     }
