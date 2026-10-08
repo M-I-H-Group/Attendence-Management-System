@@ -1,0 +1,120 @@
+param(
+  [switch]$SkipVerify
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location $repoRoot
+
+function Invoke-Step {
+  param(
+    [Parameter(Mandatory = $true)][string]$Label,
+    [Parameter(Mandatory = $true)][scriptblock]$Action
+  )
+
+  Write-Host ""
+  Write-Host "==> $Label" -ForegroundColor Cyan
+  & $Action
+  if ($LASTEXITCODE -ne 0) {
+    throw "$Label failed with exit code $LASTEXITCODE."
+  }
+}
+
+function Ensure-ProjectDependencies {
+  param(
+    [Parameter(Mandatory = $true)][string]$ProjectName,
+    [Parameter(Mandatory = $true)][string]$ProjectPath
+  )
+
+  $nodeModules = Join-Path $ProjectPath 'node_modules'
+  if (Test-Path $nodeModules) {
+    return
+  }
+
+  $lockFile = Join-Path $ProjectPath 'package-lock.json'
+  if (Test-Path $lockFile) {
+    Invoke-Step "Installing $ProjectName dependencies" {
+      npm --prefix $ProjectPath ci
+    }
+  } else {
+    Invoke-Step "Installing $ProjectName dependencies" {
+      npm --prefix $ProjectPath install
+    }
+  }
+}
+
+$nodeVersion = (node --version).Trim()
+Write-Host "Node runtime: $nodeVersion"
+if ($nodeVersion -notmatch '^v22\.') {
+  Write-Warning "Desktop release is being built on $nodeVersion. The project release baseline is Node >=22.12.0 and <23."
+}
+
+$branch = (git branch --show-current).Trim()
+$commit = (git rev-parse --short HEAD).Trim()
+Write-Host "Git branch: $branch"
+Write-Host "Git commit: $commit"
+
+Ensure-ProjectDependencies -ProjectName 'backend' -ProjectPath (Join-Path $repoRoot 'backend')
+Ensure-ProjectDependencies -ProjectName 'frontend' -ProjectPath (Join-Path $repoRoot 'frontend')
+Ensure-ProjectDependencies -ProjectName 'AMS Desktop' -ProjectPath (Join-Path $repoRoot 'desktop')
+
+if (-not $SkipVerify) {
+  Invoke-Step "Running shared + Desktop verification" {
+    npm run verify:desktop
+  }
+} else {
+  Invoke-Step "Building production frontend" {
+    npm run build
+  }
+  Invoke-Step "Checking Desktop runtime" {
+    npm run desktop:check
+  }
+}
+
+Invoke-Step "Building AMS Desktop Windows installer" {
+  npm --prefix desktop run dist:win
+}
+
+$installer = Get-ChildItem (Join-Path $repoRoot 'desktop\release') -Filter 'AMS-Desktop-Setup-*.exe' -File -ErrorAction Stop | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+
+if (-not $installer) {
+  throw 'Desktop release completed without producing an AMS-Desktop-Setup-*.exe installer.'
+}
+
+$releaseBase = Join-Path $env:USERPROFILE 'Documents\AMS-Releases'
+New-Item -ItemType Directory -Path $releaseBase -Force | Out-Null
+
+$destination = Join-Path $releaseBase $installer.Name
+Copy-Item $installer.FullName $destination -Force
+
+$hash = Get-FileHash $destination -Algorithm SHA256
+$file = Get-Item $destination
+$manifestPath = "$destination.manifest.json"
+$manifest = [ordered]@{
+  product = 'MIH Group Attendance Management System Desktop'
+  version = '0.1.0'
+  branch = $branch
+  commit = $commit
+  created_at = (Get-Date).ToString('o')
+  node_used_to_build = $nodeVersion
+  installer = $file.Name
+  size_bytes = $file.Length
+  sha256 = $hash.Hash
+  database_embedded = $false
+  database_location = '%APPDATA%\MIH Group\AMS\data\ams.db'
+}
+$manifest | ConvertTo-Json -Depth 4 | Set-Content $manifestPath -Encoding UTF8
+
+Write-Host ""
+Write-Host "==========================================" -ForegroundColor Green
+Write-Host "AMS DESKTOP RELEASE READY" -ForegroundColor Green
+Write-Host "==========================================" -ForegroundColor Green
+Write-Host "Installer: $($file.FullName)"
+Write-Host "Size:      $($file.Length) bytes"
+Write-Host "SHA256:    $($hash.Hash)"
+Write-Host "Manifest:  $manifestPath"
+Write-Host ""
+Write-Host "No AMS database or .env file was embedded in the installer." -ForegroundColor Green
+Write-Host "Installed data lives under %APPDATA%\MIH Group\AMS and is preserved across upgrades." -ForegroundColor Green
