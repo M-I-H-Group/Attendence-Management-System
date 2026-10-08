@@ -2,7 +2,15 @@ import { io } from 'socket.io-client';
 
 let socket = null;
 
+function isDesktopRuntime() {
+  return typeof window !== 'undefined' && !!window.amsDesktop?.isDesktop;
+}
+
 export function connectSocket() {
+  // Phase 1 Desktop uses IPC requests and intentionally does not open any
+  // localhost/network socket. Realtime events move to IPC in a later phase.
+  if (isDesktopRuntime()) return null;
+
   if (socket) {
     if (!socket.connected) socket.connect();
     return socket;
