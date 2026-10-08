@@ -25,6 +25,7 @@ class RelayServer {
     this.pairingCodes = new Map();
     this.pendingCommands = new Map();
     this.replayNonces = new Map();
+    this.pairingFailures = new Map();
   }
 
   async start() {
@@ -58,7 +59,6 @@ class RelayServer {
     const context = {
       role: null,
       id: null,
-      pairingFailures: 0,
     };
 
     ws.on('message', (raw) => {
@@ -172,6 +172,19 @@ class RelayServer {
     this._verifySignedMessage(context.role, context.id, message);
   }
 
+  _recordPairingFailure(clientId) {
+    const now = Date.now();
+    const existing = this.pairingFailures.get(clientId) || [];
+    const recent = existing.filter((timestamp) => now - timestamp < PAIRING_TTL_MS);
+    recent.push(now);
+    this.pairingFailures.set(clientId, recent);
+    return recent.length;
+  }
+
+  _clearPairingFailures(clientId) {
+    this.pairingFailures.delete(clientId);
+  }
+
   _newPairingCode(gatewayId) {
     this._prunePairingCodes();
     let code;
@@ -233,16 +246,21 @@ class RelayServer {
       const code = String(message.payload?.code || '').trim();
       const pairing = this.pairingCodes.get(code);
       if (!pairing) {
-        context.pairingFailures += 1;
-        if (context.pairingFailures >= MAX_PAIRING_FAILURES) {
+        const failures = this._recordPairingFailure(context.id);
+        if (failures >= MAX_PAIRING_FAILURES) {
           this._close(ws, 4008, 'Too many invalid pairing attempts');
         }
         const error = new Error('Pairing code is invalid or expired.');
         error.code = 'INVALID_PAIRING_CODE';
         throw error;
       }
+      if (pairing.gatewayId === context.id) {
+        const error = new Error('A Desktop cannot pair to its own Gateway identity.');
+        error.code = 'SELF_PAIRING_NOT_ALLOWED';
+        throw error;
+      }
       this.pairingCodes.delete(code);
-      context.pairingFailures = 0;
+      this._clearPairingFailures(context.id);
       this.store.authorize(pairing.gatewayId, context.id);
       this._send(ws, {
         type: 'pairing.accepted',
@@ -250,6 +268,30 @@ class RelayServer {
         online: this.gateways.has(pairing.gatewayId),
       });
       this._notifyGatewayPresence(pairing.gatewayId, this.gateways.has(pairing.gatewayId));
+      return;
+    }
+
+    if (message.type === 'gateway.clients') {
+      if (context.role !== 'gateway') throw new Error('Only a Gateway can list its authorized clients.');
+      const clients = this.store.clientsForGateway(context.id).map((clientId) => ({
+        clientId,
+        online: this.clients.has(clientId),
+      }));
+      this._send(ws, { type: 'gateway.clients.result', clients });
+      return;
+    }
+
+    if (message.type === 'pairing.revoke') {
+      if (context.role !== 'gateway') throw new Error('Only a Gateway can revoke a paired client.');
+      const clientId = String(message.payload?.clientId || '');
+      const revoked = this.store.revoke(context.id, clientId);
+      this._send(ws, { type: 'pairing.revoked', clientId, revoked });
+      if (revoked) {
+        this._send(this.clients.get(clientId), {
+          type: 'gateway.revoked',
+          gatewayId: context.id,
+        });
+      }
       return;
     }
 
@@ -344,6 +386,7 @@ class RelayServer {
     for (const pending of this.pendingCommands.values()) clearTimeout(pending.timer);
     this.pendingCommands.clear();
     this.pairingCodes.clear();
+    this.pairingFailures.clear();
     this.gateways.clear();
     this.clients.clear();
 
