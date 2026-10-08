@@ -27,6 +27,7 @@ class GatewayManager extends EventEmitter {
     this.lastConnectedAt = null;
     this.lastActivityAt = null;
     this.pairing = null;
+    this.authorizedClients = [];
   }
 
   configure(config = {}) {
@@ -51,6 +52,7 @@ class GatewayManager extends EventEmitter {
       last_activity_at: this.lastActivityAt,
       last_error: this.lastError,
       pairing: this.pairing,
+      authorized_clients: this.authorizedClients,
     };
   }
 
@@ -196,6 +198,62 @@ class GatewayManager extends EventEmitter {
     });
   }
 
+  refreshAuthorizedClients(timeoutMs = 10000) {
+    if (this.state !== 'connected') return Promise.reject(new Error('Remote Gateway is not connected to the relay.'));
+
+    return new Promise((resolve, reject) => {
+      const onClients = (clients) => {
+        clearTimeout(timer);
+        resolve(clients);
+      };
+      const timer = setTimeout(() => {
+        this.off('clients', onClients);
+        reject(new Error('Authorized-client request timed out.'));
+      }, timeoutMs);
+      timer.unref?.();
+
+      this.once('clients', onClients);
+      try {
+        this._send(this._signed('gateway.clients'));
+      } catch (error) {
+        clearTimeout(timer);
+        this.off('clients', onClients);
+        reject(error);
+      }
+    });
+  }
+
+  revokeClient(clientId, timeoutMs = 10000) {
+    if (this.state !== 'connected') return Promise.reject(new Error('Remote Gateway is not connected to the relay.'));
+    const target = String(clientId || '');
+    if (!target) return Promise.reject(new Error('Remote client ID is required.'));
+
+    return new Promise((resolve, reject) => {
+      const onRevoked = (result) => {
+        if (result?.clientId !== target) return;
+        clearTimeout(timer);
+        this.off('revoked', onRevoked);
+        resolve(result);
+      };
+      const timer = setTimeout(() => {
+        this.off('revoked', onRevoked);
+        reject(new Error('Remote-access revoke request timed out.'));
+      }, timeoutMs);
+      timer.unref?.();
+
+      this.on('revoked', onRevoked);
+      try {
+        this._send(this._signed('pairing.revoke', {
+          payload: { clientId: target },
+        }));
+      } catch (error) {
+        clearTimeout(timer);
+        this.off('revoked', onRevoked);
+        reject(error);
+      }
+    });
+  }
+
   async _handleMessage(raw) {
     let message;
     try { message = JSON.parse(String(raw)); } catch (_) { return; }
@@ -204,6 +262,37 @@ class GatewayManager extends EventEmitter {
       this.reconnectAttempt = 0;
       this.lastConnectedAt = new Date().toISOString();
       this._setState('connected');
+      this.refreshAuthorizedClients().catch(() => {});
+      return;
+    }
+
+    if (message.type === 'gateway.clients.result') {
+      this.authorizedClients = Array.isArray(message.clients) ? message.clients : [];
+      this.emit('clients', this.authorizedClients);
+      this.emit('status', this.getStatus());
+      return;
+    }
+
+    if (message.type === 'pairing.client-authorized') {
+      const clientId = String(message.clientId || '');
+      const existing = this.authorizedClients.find((client) => client.clientId === clientId);
+      if (existing) existing.online = !!message.online;
+      else this.authorizedClients.push({ clientId, online: !!message.online });
+      this.authorizedClients = [...this.authorizedClients];
+      this.emit('clients', this.authorizedClients);
+      this.emit('status', this.getStatus());
+      return;
+    }
+
+    if (message.type === 'pairing.revoked') {
+      const clientId = String(message.clientId || '');
+      if (message.revoked) {
+        this.authorizedClients = this.authorizedClients.filter((client) => client.clientId !== clientId);
+      }
+      const result = { clientId, revoked: !!message.revoked };
+      this.emit('revoked', result);
+      this.emit('clients', this.authorizedClients);
+      this.emit('status', this.getStatus());
       return;
     }
 
