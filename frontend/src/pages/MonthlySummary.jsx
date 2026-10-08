@@ -11,6 +11,7 @@ import Badge from '../components/ui/Badge';
 import EmptyState from '../components/ui/EmptyState';
 import { LoadingScreen } from '../components/ui/Spinner';
 import { useToast } from '../context/ToastContext';
+import AttendanceDetailTable from '../features/reports/AttendanceDetailTable';
 
 const monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 const pad = (n) => String(n).padStart(2, '0');
@@ -35,7 +36,9 @@ export default function MonthlySummary() {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()).padStart(2, '0')}`;
   });
   const [exportData, setExportData] = useState('both');
-  const [showRawLog, setShowRawLog] = useState(false);
+  const [reportView, setReportView] = useState('details');
+  const [detailSort, setDetailSort] = useState({ field: 'employee', direction: 'asc' });
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
 
   useEffect(() => {
     api.get('/settings').then(res => setSettings(res.data.settings)).catch(() => {});
@@ -131,7 +134,15 @@ export default function MonthlySummary() {
   async function handleExport(format) {
     setExporting(true);
     try {
-      const params = { year, month, format, data: exportData };
+      const params = {
+        year,
+        month,
+        format,
+        data: exportData,
+        view: reportView,
+        sort_by: detailSort.field,
+        sort_dir: detailSort.direction,
+      };
       if (exportDateFrom) params.startDate = exportDateFrom;
       if (exportDateTo) params.endDate = exportDateTo;
       if (filterDept) params.department_id = filterDept;
@@ -188,14 +199,60 @@ export default function MonthlySummary() {
                 <option value="raw">Raw</option>
               </select>
             </label>
-            <Button variant="success" onClick={() => handleExport('xlsx')} loading={exporting}>
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-              Export Excel
-            </Button>
-            <Button variant="secondary" onClick={() => handleExport('csv')} loading={exporting}>
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-              CSV
-            </Button>
+            <div className="relative">
+              <Button
+                variant="secondary"
+                onClick={() => setExportMenuOpen((open) => !open)}
+                loading={exporting}
+                aria-haspopup="menu"
+                aria-expanded={exportMenuOpen}
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14a2 2 0 002-2v-4M3 15v4a2 2 0 002 2" /></svg>
+                Export
+                <span className="text-xs text-slate-400">▾</span>
+              </Button>
+              {exportMenuOpen && !exporting && (
+                <div role="menu" className="absolute right-0 z-30 mt-2 w-72 overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      handleExport('xlsx');
+                    }}
+                    className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-slate-50"
+                  >
+                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">X</span>
+                    <span>
+                      <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                        Excel (.xlsx)
+                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700">Recommended</span>
+                      </span>
+                      <span className="mt-0.5 block text-xs leading-4 text-slate-500">
+                        Formatted workbook with the organized report and optional raw punches.
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      handleExport('csv');
+                    }}
+                    className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-slate-50"
+                  >
+                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">C</span>
+                    <span>
+                      <span className="text-sm font-semibold text-slate-900">CSV (.csv)</span>
+                      <span className="mt-0.5 block text-xs leading-4 text-slate-500">
+                        Plain sorted table data for imports and integrations.
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
           </>
         }
       />
@@ -256,25 +313,28 @@ export default function MonthlySummary() {
           <div className="card !p-3 flex items-center gap-3 border-amber-200 bg-amber-50">
             <svg className="w-5 h-5 text-amber-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
             <p className="text-amber-700 text-sm flex-1">
-              {n} mis-typed device punch{n === 1 ? '' : 'es'} auto-fixed in this period. Open the <button onClick={() => setShowRawLog(true)} className="underline font-semibold">Raw Punch Log</button> tab to see each original entry and why it was fixed.
+              {n} mis-typed device punch{n === 1 ? '' : 'es'} auto-fixed in this period. Open the <button onClick={() => setReportView('raw')} className="underline font-semibold">Raw Punch Log</button> tab to see each original entry and why it was fixed.
             </p>
           </div>
         );
       })()}
 
       <div className="card p-3 flex flex-wrap items-center gap-3">
-        <div className="flex bg-gray-100 rounded-lg p-0.5">
-          <button onClick={() => setShowRawLog(false)} className={`${!showRawLog ? 'tab tab-active' : 'tab'}`}>Monthly Summary</button>
-          <button onClick={() => setShowRawLog(true)} className={`${showRawLog ? 'tab tab-active' : 'tab'}`}>Raw Punch Log</button>
+        <div className="flex flex-wrap bg-gray-100 rounded-lg p-0.5">
+          <button onClick={() => setReportView('details')} className={`${reportView === 'details' ? 'tab tab-active' : 'tab'}`}>Attendance Details</button>
+          <button onClick={() => setReportView('summary')} className={`${reportView === 'summary' ? 'tab tab-active' : 'tab'}`}>Monthly Summary</button>
+          <button onClick={() => setReportView('raw')} className={`${reportView === 'raw' ? 'tab tab-active' : 'tab'}`}>Raw Punch Log</button>
         </div>
-        <p className="text-[11px] text-gray-400 leading-snug max-w-md">
-          {showRawLog
-            ? 'Raw view — every punch exactly as recorded by the device, with auto-fixed and excluded entries flagged.'
-            : 'Organized view — device mistakes like a second check-in where a check-out was intended are auto-fixed and counted once; overtime counts only after office hours.'}
+        <p className="text-[11px] text-gray-400 leading-snug max-w-xl">
+          {reportView === 'raw'
+            ? 'Raw view — every stored punch, including the original type and any automatic interpretation.'
+            : reportView === 'details'
+              ? 'Detailed view — one employee/day per row with punch slots, working hours, status, sorting, and correction actions.'
+              : 'Monthly summary — employee totals for attendance, lateness, absence, and working hours.'}
         </p>
       </div>
 
-      {showRawLog ? (
+      {reportView === 'raw' ? (
         <div className="card overflow-hidden">
           <div className="table-wrap">
             <table className="table">
@@ -342,6 +402,14 @@ export default function MonthlySummary() {
             </table>
           </div>
         </div>
+      ) : reportView === 'details' ? (
+        <AttendanceDetailTable
+          summary={summary}
+          loading={loading}
+          sort={detailSort}
+          onSortChange={setDetailSort}
+          onRefresh={load}
+        />
       ) : (
         <div className="card overflow-hidden">
         <div className="table-wrap">
