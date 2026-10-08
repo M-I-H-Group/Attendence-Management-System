@@ -5,13 +5,64 @@
   "private": true,
   "main": "src/main.js",
   "scripts": {
+    "prepare:runtime": "node scripts/prepare-runtime.js",
     "start": "electron .",
-    "check": "node --check src/main.js && node --check src/preload.js"
+    "dist:win": "npm run prepare:runtime && electron-builder --win nsis",
+    "test": "node --test test/*.test.js",
+    "check": "node --check src/main.js && node --check src/preload.js && node --check src/dataSafety.js && node --check scripts/prepare-runtime.js && npm test"
   },
   "devDependencies": {
-    "electron": "44.7.0"
+    "electron": "44.7.0",
+    "electron-builder": "26.15.3"
   },
   "engines": {
     "node": ">=22.12.0 <23"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "exceljs": "^4.4.0",
+    "express": "^4.21.0",
+    "socket.io": "^4.8.3",
+    "sql.js": "^1.11.0",
+    "ws": "^8.21.3",
+    "xlsx": "^0.18.5",
+    "zkteco-js": "^1.7.2"
+  },
+  "build": {
+    "appId": "com.mihgroup.ams",
+    "productName": "MIH Group AMS",
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/sql.js/dist/*.wasm"
+    ],
+    "files": [
+      "src/**/*",
+      "runtime/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "AMS-Desktop-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "MIH Group AMS",
+      "deleteAppDataOnUninstall": false
+    }
   }
 }
