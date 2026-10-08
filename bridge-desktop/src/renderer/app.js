@@ -1,4 +1,7 @@
 const ui = {
+  views: Array.from(document.querySelectorAll('.view')),
+  navButtons: Array.from(document.querySelectorAll('.nav-button')),
+  setupShortcut: document.querySelector('#setupShortcut'),
   settingsForm: document.querySelector('#settingsForm'),
   serverUrl: document.querySelector('#serverUrl'),
   bridgeKey: document.querySelector('#bridgeKey'),
@@ -8,9 +11,10 @@ const ui = {
   minimizeToTray: document.querySelector('#minimizeToTray'),
   statusPill: document.querySelector('#statusPill'),
   statusText: document.querySelector('#statusText'),
-  cloudStatus: document.querySelector('#cloudStatus'),
+  heroIcon: document.querySelector('#heroIcon'),
+  heroTitle: document.querySelector('#heroTitle'),
+  heroMessage: document.querySelector('#heroMessage'),
   serverDisplay: document.querySelector('#serverDisplay'),
-  lastConnected: document.querySelector('#lastConnected'),
   lastActivity: document.querySelector('#lastActivity'),
   statusError: document.querySelector('#statusError'),
   connectButton: document.querySelector('#connectButton'),
@@ -28,6 +32,21 @@ const ui = {
 };
 
 let toastTimer = null;
+
+function showView(name) {
+  for (const view of ui.views) {
+    view.classList.toggle('active', view.id === `view-${name}`);
+  }
+  for (const button of ui.navButtons) {
+    button.classList.toggle('active', button.dataset.view === name);
+  }
+}
+
+for (const button of ui.navButtons) {
+  button.addEventListener('click', () => showView(button.dataset.view));
+}
+
+ui.setupShortcut.addEventListener('click', () => showView('settings'));
 
 function showToast(message) {
   ui.toast.textContent = message;
@@ -67,12 +86,38 @@ function stateClass(state) {
   return 'idle';
 }
 
+function homeCopy(status) {
+  switch (status?.state) {
+    case 'connected':
+      return {
+        title: 'Bridge connected',
+        message: 'This PC is ready to relay supported AMS device requests to the office network.',
+      };
+    case 'connecting':
+      return { title: 'Connecting to AMS…', message: 'Establishing the secure bridge connection.' };
+    case 'reconnecting':
+      return { title: 'Reconnecting…', message: 'The bridge will recover automatically when the connection is available.' };
+    case 'authorization_error':
+      return { title: 'Bridge key rejected', message: 'Open Settings and check the AMS server and bridge key.' };
+    case 'configuration_error':
+      return { title: 'Setup required', message: 'Open Settings and configure the AMS server and bridge key.' };
+    case 'stopped':
+      return { title: 'Bridge stopped', message: 'AMS is still available, but live device requests cannot use this PC.' };
+    default:
+      return { title: 'Bridge not connected', message: 'Connect this PC to your hosted AMS to relay office device requests.' };
+  }
+}
+
 function renderStatus(status) {
   const label = stateLabel(status?.state);
+  const stateClassName = stateClass(status?.state);
+  const copy = homeCopy(status);
+
   ui.statusText.textContent = label;
-  ui.statusPill.className = `status-pill ${stateClass(status?.state)}`;
-  ui.cloudStatus.textContent = status?.connected ? 'Connected to AMS' : label;
-  ui.lastConnected.textContent = timeLabel(status?.lastConnectedAt);
+  ui.statusPill.className = `status-pill ${stateClassName}`;
+  ui.heroIcon.className = `hero-icon ${stateClassName}`;
+  ui.heroTitle.textContent = copy.title;
+  ui.heroMessage.textContent = copy.message;
   ui.lastActivity.textContent = timeLabel(status?.lastActivityAt);
 
   if (status?.lastError) {
@@ -124,6 +169,12 @@ async function loadInitialState() {
   renderStatus(status);
   ui.logs.replaceChildren();
   logs.forEach(renderLog);
+
+  if (!settings.serverUrl || !settings.hasToken || settings.credentialError) {
+    showView('settings');
+  } else {
+    showView('home');
+  }
 }
 
 ui.settingsForm.addEventListener('submit', async (event) => {
@@ -144,6 +195,7 @@ ui.settingsForm.addEventListener('submit', async (event) => {
     ui.bridgeKey.value = '';
     ui.bridgeKey.placeholder = 'Saved securely — enter only to replace';
     ui.keyHint.textContent = 'Bridge key saved with Windows protected storage.';
+    showView('home');
     showToast('Bridge settings saved.');
   } catch (error) {
     showToast(friendlyError(error));
