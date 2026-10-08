@@ -83,9 +83,26 @@ npm run desktop:dev
 
 ### Phase 2 — Core desktop API coverage
 
-Migrate Employees, Departments, Attendance editing/formatted Records, Holidays, Leaves, Reports, Settings writes and Device management through shared services + IPC.
+Status: implemented; pending local verification.
 
-No Web endpoints are removed.
+The current Desktop IPC adapter now covers every API call used by the routed AMS pages:
+
+- Departments: list/create/update/delete
+- Employees: list/create/update/archive/get/push-to-device
+- Records: raw list, daily summary/stats, formatted attendance, slot mapping, manual punch, edits/deletes, bulk mark/delete, day status, punctuality
+- Holidays: list/create/update/delete
+- Leaves: attendance-driven leave list and sandwich details
+- Reports: monthly summary plus Attendance/Formatted/Monthly Excel and CSV exports
+- Settings: read/write
+- Devices: list/create/update/delete, bridge status, test, connect/disconnect, status/info, pull/sync logs, auto-sync controls
+
+Report/download buffers are transported as bytes through IPC; no localhost download endpoint is introduced.
+
+No Web endpoint was removed or changed to Desktop-only behavior.
+
+Remaining Desktop-specific limitation after Phase 2:
+- Socket.IO is still intentionally disabled in Desktop. Live attendance/device events will move to IPC event subscriptions in Phase 4.
+- automatic device reconnect on Desktop startup is deferred to Phase 4; explicit Connect/Test/Pull actions are available now.
 
 ### Phase 3 — Desktop local data packaging
 
