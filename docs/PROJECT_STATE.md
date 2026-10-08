@@ -2024,3 +2024,65 @@ The existing Devices workspace is preserved. User intent is now stable: Connect 
 
 ### Next
 Phase D — employee and attendance-domain consistency.
+
+
+---
+
+## Phase D — Employee and attendance-domain consistency
+
+Implementation branch: `fix/phase-d-attendance-domain-consistency`  
+Base: `fix/phase-c-device-lifecycle-bridge-reliability`
+
+### Targeted audit findings
+- AUD-018 nullable employee fields cannot be cleared
+- AUD-019 Dashboard stats disagree with canonical attendance
+- AUD-020 future-hire eligibility
+- AUD-021 inconsistent attendance mutation validation
+- AUD-022 visible settings without enforced semantics
+- AUD-023 raw/report eligibility mismatch
+- AUD-024 attendance audit actor missing
+- relevant AUD-036 regression coverage
+
+### Implemented
+- employee updates now use explicit assignment semantics instead of `COALESCE`
+- nullable employee fields can be intentionally cleared, including device enroll/device ID, department, contact fields, hire date, and shift overrides
+- numeric shift overrides treat blank/null as a real clear operation
+- introduced canonical `effectiveJoinDate()`: hire date when present, otherwise employee creation date
+- daily summary eligibility no longer lets an earlier row-creation date override a future hire date
+- Dashboard present/absent/late/on-time counts now derive from the same canonical day summary used by Records
+- no-punch holidays/weekends are represented as `holiday`/`weekend`, not accidental `present`
+- manual attendance create/update and day-status corrections use strict centralized contracts
+- malformed/impossible dates, invalid check types, and unknown day statuses are rejected before repository writes
+- attendance repository no longer silently converts an invalid check type into check-in
+- attendance notes can be intentionally cleared
+- unsupported attendance-policy controls are hidden from Settings rather than pretending to enforce them:
+  - allow future attendance
+  - attendance cutoff
+  - rounding rule
+  - require check-out
+  - auto-approve overtime
+  - enable grace-period toggle
+  - max early check-in
+  - minimum check-in interval
+- policy is now explicit:
+  - raw Punch Records are stored evidence and remain visible even if a hire date later changes
+  - organized summaries/reports apply the effective join date
+- immutable attendance update/delete audits now store authenticated:
+  - actor user ID
+  - username
+  - session ID
+
+### Regression coverage added
+`backend/test/attendanceDomainConsistency.test.js` covers:
+- strict create/update attendance validation
+- invalid day-status rejection
+- effective join-date behavior
+- nullable employee field clearing
+- future-hire exclusion despite earlier row creation
+- authenticated actor persistence in attendance audit rows
+
+### Verification status
+Source review completed. Local automated execution remains deferred to the final consolidated verification pass.
+
+### Next
+Phase E — holiday, leave, sandwich, and export consistency.
