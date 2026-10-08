@@ -359,7 +359,33 @@ async function pullLogsFromDevice(deviceId) {
 
   const settings = getCachedSettings();
   const connector = await connectionManager.ensureConnected(deviceId, deviceConfig);
-  const logs = await connector.pullAttendanceLogsFresh();
+  const stateBeforePull = syncStateMap.get(deviceId);
+  const realtimeWasActive = !!stateBeforePull?.realtime;
+  let logs;
+
+  if (realtimeWasActive) {
+    // K40-safe explicit pull: close the managed streaming session first so the
+    // command pull is the only terminal session, then restore realtime.
+    stopAutoSync(deviceId);
+    await connectionManager.disconnect(deviceId);
+    try {
+      logs = await connector.pullAttendanceLogsFresh();
+    } finally {
+      if (Number(deviceConfig.auto_sync_enabled) === 1 && Number(deviceConfig.is_active) === 1) {
+        await connectionManager.connect(deviceId).catch((error) => {
+          console.warn(`[SyncService] Unable to restore device after Pull Logs device=${deviceId}: ${error.message}`);
+        });
+        if (connectionManager.getStatus(deviceId).online) {
+          await startAutoSync(deviceId, { skipInitialRecovery: true });
+        }
+      }
+    }
+  } else {
+    // No realtime stream is active, so the managed session can safely execute
+    // the command without opening a competing terminal session.
+    logs = await connector.pullAttendanceLogs();
+  }
+
   const processed = await processDeviceLogs(logs, deviceConfig, settings);
 
   if (processed.importedRecords.length > 0) {
@@ -474,10 +500,14 @@ async function ensureRealtimeStream(deviceId, deviceConfig, connector, syncState
 }
 
 
-async function startAutoSync(deviceId) {
+async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
   if (autoSyncIntervals.has(deviceId)) return;
+  const configured = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
+  if (!configured || Number(configured.is_active) !== 1 || Number(configured.auto_sync_enabled) !== 1) return;
+
   const settings = getCachedSettings();
-  const intervalMs = (parseInt(settings.sync_interval_seconds || '10', 10) || 10) * 1000;
+  const intervalSeconds = Math.max(60, parseInt(settings.sync_interval_seconds || '300', 10) || 300);
+  const intervalMs = intervalSeconds * 1000;
 
   const syncState = {
     lastSyncAt: null,
@@ -514,14 +544,29 @@ async function startAutoSync(deviceId) {
         return;
       }
 
-      if (syncState.realtimeConnector !== connector) {
-        await ensureRealtimeStream(deviceId, deviceConfig, connector, syncState);
+      if (Number(deviceConfig.auto_sync_enabled) !== 1 || Number(deviceConfig.is_active) !== 1) {
+        stopAutoSync(deviceId);
+        return;
+      }
+
+      // Realtime is the primary ingest path. Never open a second full-history
+      // command session while a healthy realtime stream is active.
+      if (syncState.realtime && syncState.realtimeConnector === connector) {
+        syncState.status = 'realtime';
+        return;
       }
 
       syncState.status = 'syncing';
-      emitEvent('device:status', { deviceId, deviceName: deviceConfig.name, status: 'syncing', lastSyncAt: syncState.lastSyncAt });
+      emitEvent('device:status', {
+        deviceId,
+        deviceName: deviceConfig.name,
+        status: 'syncing',
+        lastSyncAt: syncState.lastSyncAt,
+      });
 
-      const logs = await connector.pullAttendanceLogsFresh();
+      // When realtime is down/not-yet-started, use the managed connection for
+      // one recovery pull. There is no competing realtime packet stream here.
+      const logs = await connector.pullAttendanceLogs();
       const settings2 = getCachedSettings();
       const processed = await processDeviceLogs(logs, deviceConfig, settings2);
 
@@ -538,7 +583,8 @@ async function startAutoSync(deviceId) {
       syncState.lastSyncCount = processed.sync.imported;
       syncState.lastPollTime = now;
       syncState.lastDiagnostics = processed.sync;
-      db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?').run(now.toISOString().slice(0, 19).replace('T', ' '), deviceId).catch?.(() => {});
+      db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?')
+        .run(now.toISOString().slice(0, 19).replace('T', ' '), deviceId);
       saveDatabase();
 
       emitEvent('device:synced', {
@@ -549,6 +595,7 @@ async function startAutoSync(deviceId) {
         lastSyncAt: now,
       });
 
+      await ensureRealtimeStream(deviceId, deviceConfig, connector, syncState);
       syncState.status = syncState.realtime ? 'realtime' : 'polling';
     } catch (err) {
       syncState.status = syncState.realtime ? 'realtime' : 'error';
@@ -566,16 +613,16 @@ async function startAutoSync(deviceId) {
   autoSyncIntervals.set(deviceId, setInterval(doSync, intervalMs));
 
   const deviceConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
-  if (deviceConfig) {
+  if (skipInitialRecovery && deviceConfig) {
     try {
       const connector = await connectionManager.ensureConnected(deviceId, deviceConfig);
       await ensureRealtimeStream(deviceId, deviceConfig, connector, syncState);
     } catch (error) {
-      console.warn(`[SyncService] Initial realtime setup skipped device=${deviceId}: ${error.message}`);
+      console.warn(`[SyncService] Initial realtime restore skipped device=${deviceId}: ${error.message}`);
     }
+  } else {
+    await doSync();
   }
-
-  doSync();
 }
 
 function stopAutoSync(deviceId) {
@@ -594,7 +641,7 @@ function getAutoSyncStatus(deviceId) {
   const syncState = syncStateMap.get(deviceId);
   if (!syncState) return { active: false, deviceId, status: 'inactive', lastSyncAt: null, lastSyncCount: 0, lastPollTime: null };
   const settings = getCachedSettings();
-  const intervalMs = (parseInt(settings.sync_interval_seconds || '10', 10) || 10) * 1000;
+  const intervalMs = Math.max(60, parseInt(settings.sync_interval_seconds || '300', 10) || 300) * 1000;
   return {
     active: true,
     deviceId,
