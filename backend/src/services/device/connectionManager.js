@@ -1,6 +1,7 @@
 const { getDb } = require('../../config/database');
 function db() { return getDb(); }
 const { getOrCreateConnector, removeConnector } = require('./connectors/registry');
+const { getCachedSettings } = require('../settings');
 
 const HEARTBEAT_INTERVAL_MS = 30000;
 const RECONNECT_BASE_DELAY_MS = 2000;
@@ -99,8 +100,9 @@ class ConnectionManager {
 
     try {
       const connector = getOrCreateConnector(config);
-      const timeout = parseInt(config.connection_timeout_seconds || '8', 10) * 1000;
-      await connector.connect(timeout);
+      const runtimeSettings = getCachedSettings();
+      const timeout = Math.max(1000, (parseInt(runtimeSettings.connection_timeout_seconds || '8', 10) || 8) * 1000);
+      await connector.connect(timeout, 1);
       entry.connector = connector;
       entry.status = 'connected';
       entry.reconnectAttempts = 0;
@@ -251,6 +253,19 @@ class ConnectionManager {
   _scheduleReconnect(deviceId) {
     const entry = this.connections.get(deviceId);
     if (!entry || entry.reconnectTimer || this.shuttingDown) return;
+    const runtimeSettings = getCachedSettings();
+    const maxRetries = Math.max(0, parseInt(runtimeSettings.device_retry_attempts || '2', 10) || 0);
+    if (maxRetries === 0 || entry.reconnectAttempts >= maxRetries) {
+      entry.status = 'offline';
+      this._emit(STATUS_EVENT, {
+        deviceId,
+        deviceName: entry.config?.name || null,
+        status: 'offline',
+        error: entry.lastError || 'Reconnect attempts exhausted',
+        retryExhausted: true,
+      });
+      return;
+    }
     entry.reconnectAttempts += 1;
     const delay = Math.min(RECONNECT_BASE_DELAY_MS * Math.pow(2, entry.reconnectAttempts - 1), RECONNECT_MAX_DELAY_MS);
     entry.status = 'reconnecting';
@@ -262,8 +277,9 @@ class ConnectionManager {
       if (!e || this.shuttingDown) return;
       try {
         const connector = getOrCreateConnector(e.config);
-        const timeout = parseInt(e.config.connection_timeout_seconds || '8', 10) * 1000;
-        await connector.connect(timeout);
+        const runtimeSettings = getCachedSettings();
+        const timeout = Math.max(1000, (parseInt(runtimeSettings.connection_timeout_seconds || '8', 10) || 8) * 1000);
+        await connector.connect(timeout, 1);
         e.connector = connector;
         e.status = 'connected';
         e.reconnectAttempts = 0;
