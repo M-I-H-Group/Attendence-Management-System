@@ -17,3 +17,8 @@ backend/data/
 # AMS Bridge desktop build artifacts
 bridge-desktop/release/
 bridge-desktop/dist/
+
+
+# AMS Desktop build artifacts
+desktop/release/
+desktop/runtime/
