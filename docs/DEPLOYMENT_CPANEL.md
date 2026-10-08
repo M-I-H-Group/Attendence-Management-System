@@ -1,214 +1,213 @@
-# AMS Deployment: Local Wi-Fi and cPanel
+# AMS cPanel Deployment
 
-## Deployment modes
+This is the supported simple deployment path for the current AMS release.
 
-The application supports two device transports without changing attendance tables or attendance business rules.
+## Architecture
 
-### Direct mode
-
-Use direct mode when the Node backend runs on a computer/server that can directly reach the biometric terminal over the same reachable Wi-Fi/network.
-
-```env
-DEVICE_TRANSPORT=direct
-```
-
-Flow:
+The hosted AMS runs on cPanel. Biometric devices remain on the office LAN/Wi-Fi.
 
 ```text
-Browser -> AMS Node backend -> office Wi-Fi/router -> ZKTeco device
+Browser users
+     |
+     v
+Hosted AMS on cPanel
+     |
+     | secure WSS
+     v
+AMS Bridge Windows app
+     |
+     | office LAN / Wi-Fi
+     v
+ZKTeco device
 ```
 
-### Bridge mode
+Do not expose ZKTeco port 4370 to the public internet.
 
-Use bridge mode when the AMS backend is hosted remotely (for example on cPanel) and the biometric terminal remains on a private office Wi-Fi address such as `192.168.x.x`.
+## 1. Build one cPanel release ZIP
 
-```env
-DEVICE_TRANSPORT=bridge
-BRIDGE_TOKEN=<long-random-secret>
-BRIDGE_PATH=/device-bridge
+From the repository root on Windows:
+
+```powershell
+cd E:\AMS
+npm run release:cpanel
 ```
 
-Flow:
+The command:
+- runs the AMS verification gate
+- builds the production frontend
+- copies only production backend files
+- excludes `.env`, databases, `node_modules`, and Git metadata
+- includes `backend/app.js` for cPanel/Passenger startup
+- writes a deployment README and release manifest
+- creates a ZIP under `Documents\AMS-Releases`
+- leaves the local AMS database untouched
+
+If a Bridge installer already exists under `bridge-desktop\release`, it is automatically included as:
 
 ```text
-Browser
-   |
-   v
-cPanel / cloud AMS
-   ^
-   | authenticated outbound WebSocket (WSS)
-   |
-Office bridge process
-   |
-   v
-ZKTeco device on office Wi-Fi
+frontend/dist/downloads/AMS-Bridge-Setup.exe
 ```
 
-Do not expose the biometric device's port 4370 to the public internet.
+To build the Bridge installer first:
 
-## cPanel backend
+```powershell
+cd E:\AMS
+npm run bridge:installer
+npm run release:cpanel
+```
 
-Prerequisites:
+The installer download is then available from the hosted AMS at:
 
-- hosting provider enables Node.js / Passenger application support
-- supported Node.js version compatible with this project
-- HTTPS enabled for the public AMS domain
-- WebSocket upgrade/proxy support enabled by the provider
-- persistent writable storage available for `backend/data` if the current sql.js database is retained
+```text
+https://YOUR-AMS-DOMAIN/downloads/AMS-Bridge-Setup.exe
+```
 
-Recommended application root: the repository's `backend` directory.
+## 2. Upload to cPanel
+
+Upload the generated ZIP and extract it, for example:
+
+```text
+/home/CPANEL_USER/ams
+```
+
+Keep the live database outside that directory:
+
+```text
+/home/CPANEL_USER/ams-data/ams.db
+```
+
+This prevents future code uploads from replacing attendance data.
+
+## 3. cPanel Node application
+
+Recommended application root:
+
+```text
+/home/CPANEL_USER/ams/backend
+```
 
 Startup file:
 
 ```text
-src/server.js
+app.js
 ```
 
-The backend already uses:
+Production Node requirement:
 
-```js
-const PORT = process.env.PORT || 5001;
+```text
+>=22.12.0 <23
 ```
 
-so Passenger/cPanel can provide the runtime port.
+Install backend production dependencies:
 
-Production environment example:
+```bash
+cd /home/CPANEL_USER/ams/backend
+npm ci --omit=dev
+```
+
+The frontend is already built into the release ZIP. Do not run Vite in production.
+
+## 4. Production environment
+
+Use the included `backend/.env.production.example` as a reference, but configure real values through cPanel environment variables.
+
+Required baseline:
 
 ```env
 NODE_ENV=production
 FRONTEND_URL=https://ams.example.com
+SERVE_FRONTEND=true
+AMS_DB_PATH=/home/CPANEL_USER/ams-data/ams.db
 
-# Required on the first startup when the database has no auth user yet.
-AUTH_ADMIN_USERNAME=admin
-AUTH_ADMIN_PASSWORD=<strong-unique-password>
 AUTH_SESSION_HOURS=12
-
-# Typical Passenger / reverse-proxy deployment.
 TRUST_PROXY=1
 
 DEVICE_TRANSPORT=bridge
-BRIDGE_TOKEN=<long-random-secret>
 BRIDGE_PATH=/device-bridge
+BRIDGE_TOKEN=<long-random-secret>
 ```
 
-Production authentication cookies are `Secure`, so HTTPS is required. Never commit the real authentication password or bridge token. After the initial auth user has been created, `AUTH_ADMIN_PASSWORD` is not used to overwrite that user on later restarts. After the first successful authenticated startup, remove `AUTH_ADMIN_PASSWORD` from the persistent environment/configuration; the password hash is already stored in the AMS database.
+When the production database contains no authentication user yet, temporarily set:
 
-## Office bridge installation
+```env
+AUTH_ADMIN_USERNAME=admin
+AUTH_ADMIN_PASSWORD=<password-with-at-least-8-characters>
+```
 
-Use a Windows computer that stays on and can reach every configured biometric device.
+After the first successful authenticated startup, remove `AUTH_ADMIN_PASSWORD` from the persistent environment.
 
-From PowerShell:
+The Bridge key is different from the normal AMS login password. Keep the Bridge key long (24+ characters).
+
+## 5. Database
+
+For a new deployment:
+
+```bash
+mkdir -p /home/CPANEL_USER/ams-data
+```
+
+For a migration from the local system:
+1. stop the local backend
+2. make a fresh verified backup of `backend/data/ams.db`
+3. upload a copy to `/home/CPANEL_USER/ams-data/ams.db`
+4. keep the local backup
+
+The current sql.js persistence model is a single-writer design. Run one production AMS backend writer against this database.
+
+## 6. AMS Bridge Windows app
+
+Install `AMS-Bridge-Setup.exe` on one Windows PC that can reach the biometric terminal.
+
+The app has four simple sections:
+- **Home** — bridge connection status and connect/reconnect controls
+- **Device Test** — local non-destructive K40 reachability test
+- **Logs** — troubleshooting only
+- **Settings** — AMS URL, Bridge key, auto-connect, start with Windows
+
+Normal use should happen almost entirely on **Home**. Once configured, enable **Start AMS Bridge with Windows** and leave it in the tray.
+
+Use:
+
+```text
+AMS server: https://ams.example.com
+Bridge key: the same BRIDGE_TOKEN configured on cPanel
+```
+
+Remote users do not install the Bridge app.
+
+## 7. Required hosting capabilities
+
+Before production cutover, confirm the cPanel host provides:
+- Node.js 22
+- persistent writable home-directory storage
+- HTTPS
+- WebSocket upgrade/proxy support
+- one effective AMS database writer
+
+WebSockets are required by both browser Socket.IO and the AMS Bridge connection.
+
+## 8. Smoke test
+
+After deployment:
+
+1. open `https://YOUR-AMS-DOMAIN/api/health`
+2. log in through the AMS UI
+3. open Employees and Attendance
+4. open Devices
+5. confirm the page reports **Office Bridge offline** before the Bridge app connects
+6. install/start AMS Bridge on the office PC
+7. confirm Devices reports **Office Bridge connected**
+8. restart the cPanel application and confirm login/data remain available
+9. when K40 hardware is available, run Test Connection and then the hardware smoke tests
+
+## CLI fallback
+
+The command-line bridge remains available for development/troubleshooting:
 
 ```powershell
 cd E:\AMS\backend
-npm ci
-
-Copy-Item .env.bridge.example .env.bridge
-notepad .env.bridge
-```
-
-Set:
-
-```env
-AMS_BRIDGE_URL=wss://ams.example.com/device-bridge
-BRIDGE_TOKEN=<same-secret-as-cloud>
-```
-
-Then start:
-
-```powershell
 $env:BRIDGE_ENV_FILE=".env.bridge"
 npm run bridge
 ```
 
-Expected startup sequence:
-
-```text
-[BridgeAgent] connecting to wss://...
-[BridgeAgent] connected to AMS cloud bridge endpoint
-```
-
-The bridge connects outbound. No inbound router port-forward to the biometric device is required.
-
-## Local development
-
-Backend:
-
-```powershell
-cd E:\AMS\backend
-npm ci
-Copy-Item .env.example .env
-notepad .env
-npm run dev
-```
-
-For the first authenticated startup, set `AUTH_ADMIN_PASSWORD` in `.env` to a unique password of at least 12 characters. The default username is `admin` unless `AUTH_ADMIN_USERNAME` is changed.
-
-Frontend:
-
-```powershell
-cd E:\AMS\frontend
-npm ci
-npm run dev
-```
-
-Direct device mode is the default.
-
-## Bridge-mode local test
-
-Terminal 1:
-
-```powershell
-cd E:\AMS\backend
-$env:DEVICE_TRANSPORT="bridge"
-$env:BRIDGE_TOKEN="replace-with-a-long-test-token"
-npm run dev
-```
-
-Terminal 2:
-
-```powershell
-cd E:\AMS\backend
-$env:AMS_BRIDGE_URL="ws://localhost:5001/device-bridge"
-$env:BRIDGE_TOKEN="replace-with-a-long-test-token"
-npm run bridge
-```
-
-Then use **Test Connection** on the Devices page. The command should travel from the browser to the cloud-style backend, through the bridge process, and finally to the ZKTeco device.
-
-## Deployment verification checklist
-
-1. `GET /api/health` responds without authentication.
-2. A protected endpoint such as `GET /api/employees` returns HTTP 401 before login.
-3. Sign in through the AMS login screen.
-4. The protected API works after login using the HttpOnly session cookie.
-5. Socket.IO connects only after login and works over HTTPS.
-6. Sign out and confirm protected API requests return HTTP 401 again.
-7. Office bridge reports connected.
-8. Device **Test Connection** succeeds without importing attendance.
-9. Device Overview reads live metadata.
-10. Users & Mappings reads physical user ID, UID, name, privilege, card and mapping state.
-11. Pull attendance and verify existing attendance behavior remains unchanged.
-12. Run backend tests and frontend lint/build.
-
-## Authentication scope
-
-The AMS now has a login/session security baseline for the normal HTTP API and browser Socket.IO interface. The office bridge remains independently protected by `BRIDGE_TOKEN`.
-
-This project intentionally has no RBAC layer: every authenticated AMS user has the same application access. Deploy only where that access model is appropriate for the organization.
-
-
-### Emergency authentication password reset
-
-The password-reset command must only be run while the AMS backend is stopped. The current `sql.js` persistence model keeps the database in memory and writes the complete database file, so running a second writer beside the live server is unsafe.
-
-```powershell
-cd E:\AMS\backend
-$env:AUTH_RESET_USERNAME="admin"
-$env:AUTH_RESET_PASSWORD="<new-strong-password>"
-npm run auth:reset-password
-Remove-Item Env:AUTH_RESET_PASSWORD
-Remove-Item Env:AUTH_RESET_USERNAME
-```
-
-Restart the backend after the reset. Existing sessions are invalidated by the reset.
+The Windows desktop app and CLI share the same bridge runtime.
