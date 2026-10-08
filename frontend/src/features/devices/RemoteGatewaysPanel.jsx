@@ -96,16 +96,16 @@ export default function RemoteGatewaysPanel() {
     return result.result;
   }
 
-  async function loadRemoteDevices() {
+  async function loadRemoteDevices({ quiet = false } = {}) {
     setLoadingDevices(true);
-    setMessage(null);
+    if (!quiet) setMessage(null);
     try {
       const result = await remoteCommand('devices.list');
       setDevices(result?.devices || []);
-      setMessage({ type: 'success', text: 'Office device inventory refreshed.' });
+      if (!quiet) setMessage({ type: 'success', text: 'Office device inventory refreshed.' });
     } catch (error) {
       setDevices([]);
-      setMessage({ type: 'error', text: error.message || 'Unable to load office devices.' });
+      if (!quiet) setMessage({ type: 'error', text: error.message || 'Unable to load office devices.' });
     } finally {
       setLoadingDevices(false);
     }
@@ -123,29 +123,22 @@ export default function RemoteGatewaysPanel() {
     setMessage(null);
     try {
       const result = await remoteCommand(action, device.id);
+      let successText;
       if (action === 'device.test') {
         const test = result?.result || {};
-        setMessage({
-          type: 'success',
-          text: `${device.name}: handshake OK${test.latency_ms != null ? ` · ${test.latency_ms} ms` : ''}.`,
-        });
+        successText = `${device.name}: handshake OK${test.latency_ms != null ? ` · ${test.latency_ms} ms` : ''}.`;
       } else if (action === 'attendance.pull') {
         const summary = result?.result?.summary || {};
         const sync = result?.result?.sync || {};
-        setMessage({
-          type: 'success',
-          text: `${device.name}: pulled ${summary.totalRecords ?? sync.fetched ?? 0} record(s), imported ${sync.imported ?? 0}.`,
-        });
+        successText = `${device.name}: pulled ${summary.totalRecords ?? sync.fetched ?? 0} record(s), imported ${sync.imported ?? 0}.`;
       } else if (action === 'device.info') {
         const info = result?.info || {};
-        setMessage({
-          type: 'success',
-          text: `${device.name}: ${info.device_name || info.name || info.model || 'device info received'}.`,
-        });
+        successText = `${device.name}: ${info.device_name || info.name || info.model || 'device info received'}.`;
       } else {
-        setMessage({ type: 'success', text: `${device.name}: remote ${action.split('.')[1]} completed.` });
+        successText = `${device.name}: remote ${action.split('.')[1]} completed.`;
       }
-      await loadRemoteDevices();
+      await loadRemoteDevices({ quiet: true });
+      setMessage({ type: 'success', text: successText });
     } catch (error) {
       setMessage({ type: 'error', text: error.message || 'Remote device action failed.' });
     } finally {
