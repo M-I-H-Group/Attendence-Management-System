@@ -35,7 +35,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "artifactName": "AMS-Bridge-Setup-${version}.${ext}"
@@ -48,5 +50,8 @@
       "createStartMenuShortcut": true,
       "shortcutName": "AMS Bridge"
     }
+  },
+  "engines": {
+    "node": ">=22.12.0 <23"
   }
 }
