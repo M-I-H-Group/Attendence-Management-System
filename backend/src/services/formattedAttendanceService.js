@@ -620,8 +620,8 @@ function getFormattedAttendance({ from, to, employeeId, departmentId, sortBy, so
       manual_records: manual,
       total_employees: new Set(sorted.map((record) => record.employee_id)).size,
       date_range: {
-        from: sorted[0]?.date || from,
-        to: sorted[sorted.length - 1]?.date || to,
+        from,
+        to,
       },
     },
   };
