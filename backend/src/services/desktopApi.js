@@ -1,6 +1,9 @@
 const attendanceController = require('../controllers/attendanceController');
 const departmentController = require('../controllers/departmentController');
 const employeeController = require('../controllers/employeeController');
+const holidayController = require('../controllers/holidayController');
+const leaveController = require('../controllers/leaveController');
+const reportController = require('../controllers/reportController');
 const deviceController = require('../controllers/deviceController');
 const settingsController = require('../controllers/settingsController');
 const {
@@ -55,7 +58,8 @@ function makeControllerResponse(resolve) {
   const finish = (data = null) => {
     if (settled) return;
     settled = true;
-    resolve(response(statusCode, data, headers));
+    const payload = Buffer.isBuffer(data) ? new Uint8Array(data) : data;
+    resolve(response(statusCode, payload, headers));
   };
 
   return {
@@ -286,6 +290,42 @@ class DesktopApi {
       if (verb === 'DELETE') return invokeController(employeeController.deleteEmployee, routed);
     }
 
+    // Holidays
+    if (verb === 'GET' && path === '/holidays') {
+      return invokeController(holidayController.listHolidays, context);
+    }
+    if (verb === 'POST' && path === '/holidays') {
+      return invokeController(holidayController.createHoliday, context);
+    }
+    routeParams = matchPath(path, '/holidays/:id');
+    if (routeParams) {
+      const routed = { ...context, params: routeParams };
+      if (verb === 'PUT') return invokeController(holidayController.updateHoliday, routed);
+      if (verb === 'DELETE') return invokeController(holidayController.deleteHoliday, routed);
+    }
+
+    // Attendance-driven leave views
+    if (verb === 'GET' && path === '/leaves') {
+      return invokeController(leaveController.listLeaves, context);
+    }
+    if (verb === 'GET' && path === '/leaves/sandwich-details') {
+      return invokeController(leaveController.sandwichDetails, context);
+    }
+
+    // Reports and exports. Export controllers return text or Uint8Array over IPC.
+    if (verb === 'GET' && path === '/reports/monthly-summary') {
+      return invokeController(reportController.getMonthlySummary, context);
+    }
+    if (verb === 'GET' && path === '/reports/export-attendance') {
+      return invokeController(reportController.exportAttendance, context);
+    }
+    if (verb === 'GET' && path === '/reports/export-formatted-attendance') {
+      return invokeController(reportController.exportFormattedAttendance, context);
+    }
+    if (verb === 'GET' && path === '/reports/export-monthly') {
+      return invokeController(reportController.exportMonthlySummary, context);
+    }
+
     // Settings writes are needed by the formatted Records table.
     if (verb === 'PUT' && path === '/settings') {
       return invokeController(settingsController.updateSettings, context);
@@ -335,8 +375,61 @@ class DesktopApi {
     if (verb === 'GET' && path === '/settings') {
       return invokeController(settingsController.getSettings, context);
     }
+    // Device management. These remain local/direct in Desktop.
     if (verb === 'GET' && path === '/devices') {
       return invokeController(deviceController.listDevices, context);
+    }
+    if (verb === 'GET' && path === '/devices/bridge/status') {
+      return invokeController(deviceController.bridgeStatus, context);
+    }
+    if (verb === 'POST' && path === '/devices/test-connection') {
+      return invokeController(deviceController.testDeviceConnection, context);
+    }
+    if (verb === 'POST' && path === '/devices') {
+      return invokeController(deviceController.createDevice, context);
+    }
+
+    routeParams = matchPath(path, '/devices/:id/test-connection');
+    if (routeParams && verb === 'POST') {
+      return invokeController(deviceController.testSavedDeviceConnection, { ...context, params: routeParams });
+    }
+    routeParams = matchPath(path, '/devices/:id/connect');
+    if (routeParams && verb === 'POST') {
+      return invokeController(deviceController.connectDevice, { ...context, params: routeParams });
+    }
+    routeParams = matchPath(path, '/devices/:id/disconnect');
+    if (routeParams && verb === 'POST') {
+      return invokeController(deviceController.disconnectDevice, { ...context, params: routeParams });
+    }
+    routeParams = matchPath(path, '/devices/:id/pull-logs');
+    if (routeParams && verb === 'GET') {
+      return invokeController(deviceController.pullLogsFromDevice, { ...context, params: routeParams });
+    }
+    routeParams = matchPath(path, '/devices/:id/status');
+    if (routeParams && verb === 'GET') {
+      return invokeController(deviceController.deviceStatus, { ...context, params: routeParams });
+    }
+    routeParams = matchPath(path, '/devices/:id/info');
+    if (routeParams && verb === 'GET') {
+      return invokeController(deviceController.deviceInfo, { ...context, params: routeParams });
+    }
+    routeParams = matchPath(path, '/devices/:id/sync-to-db');
+    if (routeParams && verb === 'POST') {
+      return invokeController(deviceController.syncLogsToDatabase, { ...context, params: routeParams });
+    }
+    routeParams = matchPath(path, '/devices/:id/sync-status');
+    if (routeParams && verb === 'GET') {
+      return invokeController(deviceController.getAutoSyncStatus, { ...context, params: routeParams });
+    }
+    routeParams = matchPath(path, '/devices/:id/auto-sync');
+    if (routeParams && verb === 'POST') {
+      return invokeController(deviceController.toggleAutoSync, { ...context, params: routeParams });
+    }
+    routeParams = matchPath(path, '/devices/:id');
+    if (routeParams) {
+      const routed = { ...context, params: routeParams };
+      if (verb === 'PUT') return invokeController(deviceController.updateDevice, routed);
+      if (verb === 'DELETE') return invokeController(deviceController.deleteDevice, routed);
     }
 
     return response(501, {
