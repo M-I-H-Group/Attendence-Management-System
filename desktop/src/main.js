@@ -1,11 +1,19 @@
-const { app, BrowserWindow, ipcMain, protocol } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, protocol } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 
 const APP_NAME = 'AMS Desktop';
+const {
+  ensureDesktopDataLayout,
+  createDatabaseBackup,
+  queueDatabaseImport,
+  applyPendingDatabaseImport,
+} = require('./dataSafety');
+
 let mainWindow = null;
 let desktopApi = null;
+let desktopLayout = null;
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -23,8 +31,24 @@ function repoPath(...parts) {
   return path.resolve(__dirname, '..', '..', ...parts);
 }
 
+function appBundlePath(...parts) {
+  return app.isPackaged
+    ? path.join(app.getAppPath(), ...parts)
+    : repoPath(...parts);
+}
+
+function backendSrcPath(...parts) {
+  return app.isPackaged
+    ? appBundlePath('runtime', 'backend', 'src', ...parts)
+    : repoPath('backend', 'src', ...parts);
+}
+
+function requireBackend(...parts) {
+  return require(backendSrcPath(...parts));
+}
+
 function frontendDistPath() {
-  if (app.isPackaged) return path.join(process.resourcesPath, 'frontend-dist');
+  if (app.isPackaged) return appBundlePath('runtime', 'frontend');
   return repoPath('frontend', 'dist');
 }
 
@@ -37,17 +61,16 @@ function loadDesktopEnvironment() {
   dotenv.config({ path: repoPath('backend', '.env') });
 }
 
-function configureDatabasePath() {
-  if (process.env.AMS_DB_PATH) return;
-
+function configureDesktopStorage() {
   if (app.isPackaged) {
-    const dataDir = path.join(app.getPath('userData'), 'data');
-    fs.mkdirSync(dataDir, { recursive: true });
-    process.env.AMS_DB_PATH = path.join(dataDir, 'ams.db');
+    const stableUserData = path.join(app.getPath('appData'), 'MIH Group', 'AMS');
+    app.setPath('userData', stableUserData);
+    desktopLayout = ensureDesktopDataLayout(stableUserData);
+    process.env.AMS_DB_PATH = desktopLayout.dbPath;
     return;
   }
 
-  process.env.AMS_DB_PATH = repoPath('backend', 'data', 'ams.db');
+  process.env.AMS_DB_PATH = process.env.AMS_DB_PATH || repoPath('backend', 'data', 'ams.db');
 }
 
 function resolveFrontendFile(requestUrl) {
@@ -115,21 +138,49 @@ async function registerAppProtocol() {
 
 async function initializeRuntime() {
   loadDesktopEnvironment();
-  configureDatabasePath();
-  process.env.NODE_ENV = process.env.NODE_ENV || 'development';
+  configureDesktopStorage();
+  process.env.NODE_ENV = app.isPackaged ? 'production' : (process.env.NODE_ENV || 'development');
   process.env.DEVICE_TRANSPORT = 'direct';
 
-  const { initDatabase, testConnection } = require('../../backend/src/config/database');
-  const { runMigrations } = require('../../backend/src/services/migrations');
-  const { bootstrapInitialUser } = require('../../backend/src/services/authService');
-  const { warmUpSettings } = require('../../backend/src/services/settings');
-  const { DesktopApi } = require('../../backend/src/services/desktopApi');
+  if (desktopLayout) {
+    applyPendingDatabaseImport({
+      dbPath: desktopLayout.dbPath,
+      backupsDir: desktopLayout.backupsDir,
+      pendingImportPath: desktopLayout.pendingImportPath,
+    });
+    createDatabaseBackup({
+      dbPath: desktopLayout.dbPath,
+      backupsDir: desktopLayout.backupsDir,
+      force: false,
+      retain: 20,
+    });
+  }
+
+  const { initDatabase, getDb, testConnection } = requireBackend('config', 'database');
+  const { runMigrations } = requireBackend('services', 'migrations');
+  const {
+    ensureAuthSchema,
+    authUserCount,
+    bootstrapInitialUser,
+  } = requireBackend('services', 'authService');
+  const { warmUpSettings } = requireBackend('services', 'settings');
+  const { DesktopApi } = requireBackend('services', 'desktopApi');
 
   await initDatabase();
   if (!testConnection()) throw new Error('AMS Desktop could not open the local database.');
 
   runMigrations();
-  await bootstrapInitialUser();
+  ensureAuthSchema();
+
+  // Development can keep the existing .env bootstrap behavior. A packaged
+  // first run with no users is handled interactively by the Desktop login UI.
+  if (authUserCount() === 0 && process.env.AUTH_ADMIN_PASSWORD) {
+    await bootstrapInitialUser();
+  }
+
+  // Keep a direct reference alive so database initialization is complete before
+  // the first IPC request is accepted.
+  if (!getDb()) throw new Error('AMS Desktop database initialization did not complete.');
   warmUpSettings();
 
   desktopApi = new DesktopApi();
@@ -151,8 +202,49 @@ function registerIpc() {
     desktop: true,
     portless: true,
     databasePath: process.env.AMS_DB_PATH || null,
+    backupDirectory: desktopLayout?.backupsDir || null,
     deviceTransport: 'direct',
   }));
+
+  ipcMain.handle('ams:import-database', async () => {
+    if (!app.isPackaged || !desktopLayout) {
+      return { ok: false, error: 'Database import is available in the installed Desktop application.' };
+    }
+
+    const { authUserCount } = requireBackend('services', 'authService');
+    if (authUserCount() > 0) {
+      return { ok: false, error: 'Database import is only available during first-run setup.' };
+    }
+
+    const selection = await dialog.showOpenDialog(mainWindow, {
+      title: 'Import existing AMS database',
+      properties: ['openFile'],
+      filters: [
+        { name: 'AMS Database', extensions: ['db'] },
+        { name: 'All Files', extensions: ['*'] },
+      ],
+    });
+
+    if (selection.canceled || !selection.filePaths?.[0]) {
+      return { ok: false, canceled: true };
+    }
+
+    try {
+      queueDatabaseImport({
+        sourcePath: selection.filePaths[0],
+        pendingImportPath: desktopLayout.pendingImportPath,
+      });
+
+      setTimeout(() => {
+        app.relaunch();
+        app.exit(0);
+      }, 250);
+
+      return { ok: true, restarting: true };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Database import failed.' };
+    }
+  });
 }
 
 function createWindow() {
