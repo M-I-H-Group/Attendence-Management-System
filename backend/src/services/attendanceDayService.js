@@ -103,6 +103,42 @@ async function buildDaySummary(targetDate, department_id) {
     const hasCheckedIn = !!row.first_check_in;
     const isAbsent = !hasCheckedIn && !manualStatus;
 
+    if (isAbsent && isHoliday) {
+      return {
+        ...row,
+        check_ins: null,
+        check_outs: null,
+        ot_check_ins: null,
+        ot_check_outs: null,
+        sessions: [],
+        ot_sessions: [],
+        regular_hours: 0,
+        ot_hours: 0,
+        working_hours: 0,
+        status: 'holiday',
+        is_absent: false,
+        is_late: false,
+      };
+    }
+
+    if (isAbsent && isWeekendDay) {
+      return {
+        ...row,
+        check_ins: null,
+        check_outs: null,
+        ot_check_ins: null,
+        ot_check_outs: null,
+        sessions: [],
+        ot_sessions: [],
+        regular_hours: 0,
+        ot_hours: 0,
+        working_hours: 0,
+        status: 'weekend',
+        is_absent: false,
+        is_late: false,
+      };
+    }
+
     if (isAbsent && !isHoliday && !isWeekendDay) {
       return {
         ...row,
