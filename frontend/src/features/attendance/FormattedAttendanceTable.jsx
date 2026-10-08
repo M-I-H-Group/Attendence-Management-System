@@ -878,6 +878,7 @@ export default function FormattedAttendanceTable({
               type="date"
               value={addForm.date}
               onChange={(event) => setAddForm((current) => ({ ...current, date: event.target.value }))}
+              disabled={!!addModal.row}
               required
             />
             <Input
@@ -892,6 +893,7 @@ export default function FormattedAttendanceTable({
             label="Punch type *"
             value={addForm.check_type}
             onChange={(event) => setAddForm((current) => ({ ...current, check_type: event.target.value }))}
+            disabled={!!addModal.slot}
           >
             <option value="check_in">Check In</option>
             <option value="check_out">Check Out</option>
