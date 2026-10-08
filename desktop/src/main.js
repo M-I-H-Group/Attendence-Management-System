@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, protocol } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
+const { createRequire } = require('node:module');
 
 const APP_NAME = 'AMS Desktop';
 let mainWindow = null;
@@ -25,6 +26,15 @@ function repoPath(...parts) {
 function frontendDistPath() {
   if (app.isPackaged) return path.join(process.resourcesPath, 'frontend-dist');
   return repoPath('frontend', 'dist');
+}
+
+function loadDesktopEnvironment() {
+  if (app.isPackaged) return;
+
+  const backendPackage = repoPath('backend', 'package.json');
+  const backendRequire = createRequire(backendPackage);
+  const dotenv = backendRequire('dotenv');
+  dotenv.config({ path: repoPath('backend', '.env') });
 }
 
 function configureDatabasePath() {
@@ -104,6 +114,7 @@ async function registerAppProtocol() {
 }
 
 async function initializeRuntime() {
+  loadDesktopEnvironment();
   configureDatabasePath();
   process.env.NODE_ENV = process.env.NODE_ENV || 'development';
   process.env.DEVICE_TRANSPORT = 'direct';
