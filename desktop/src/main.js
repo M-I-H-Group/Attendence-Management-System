@@ -16,6 +16,12 @@ const {
 let mainWindow = null;
 let desktopApi = null;
 let desktopLayout = null;
+let connectionManager = null;
+let syncService = null;
+let unsubscribeConnectionEvents = null;
+let unsubscribeSyncEvents = null;
+let runtimeShutdownComplete = false;
+let runtimeShutdownStarted = false;
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -172,6 +178,8 @@ async function initializeRuntime() {
   } = requireBackend('services', 'authService');
   const { warmUpSettings } = requireBackend('services', 'settings');
   const { DesktopApi } = requireBackend('services', 'desktopApi');
+  connectionManager = requireBackend('services', 'device', 'connectionManager');
+  syncService = requireBackend('services', 'device', 'syncService');
 
   await initDatabase();
   if (!testConnection()) throw new Error('AMS Desktop could not open the local database.');
@@ -195,6 +203,13 @@ async function initializeRuntime() {
   }
 
   desktopApi = new DesktopApi();
+
+  const forwardEvent = (event, data) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send('ams:event', { event, data });
+  };
+  unsubscribeConnectionEvents = connectionManager.subscribeEvents(forwardEvent);
+  unsubscribeSyncEvents = syncService.subscribeEvents(forwardEvent);
 }
 
 function registerIpc() {
@@ -216,6 +231,10 @@ function registerIpc() {
     backupDirectory: desktopLayout?.backupsDir || null,
     deviceTransport: 'direct',
   }));
+
+  ipcMain.handle('ams:device-statuses', () => (
+    connectionManager?.getAllStatuses?.() || {}
+  ));
 
   ipcMain.handle('ams:import-database', async () => {
     if (!app.isPackaged || !desktopLayout) {
@@ -256,6 +275,48 @@ function registerIpc() {
       return { ok: false, error: error.message || 'Database import failed.' };
     }
   });
+}
+
+async function startDesktopDeviceRuntime() {
+  if (!connectionManager || !syncService) return;
+
+  const { getDb } = requireBackend('config', 'database');
+  const rows = getDb()
+    .prepare('SELECT id FROM device_configs WHERE is_active = 1 AND auto_sync_enabled = 1')
+    .all();
+
+  if (rows.length === 0) {
+    console.log('[AMS Desktop] No active devices configured for auto-connect.');
+    return;
+  }
+
+  console.log(`[AMS Desktop] Auto-connecting ${rows.length} configured device(s)...`);
+  for (const row of rows) {
+    connectionManager.connect(row.id)
+      .then(() => syncService.startAutoSync(row.id))
+      .catch((error) => {
+        console.warn(`[AMS Desktop] Auto-connect device=${row.id} failed: ${error.message}`);
+      });
+  }
+}
+
+async function shutdownRuntime() {
+  if (runtimeShutdownComplete || runtimeShutdownStarted) return;
+  runtimeShutdownStarted = true;
+
+  try { unsubscribeConnectionEvents?.(); } catch (_) {}
+  try { unsubscribeSyncEvents?.(); } catch (_) {}
+  unsubscribeConnectionEvents = null;
+  unsubscribeSyncEvents = null;
+
+  try { await syncService?.shutdown?.(); } catch (error) {
+    console.warn('[AMS Desktop] Sync shutdown failed:', error.message);
+  }
+  try { await connectionManager?.shutdown?.(); } catch (error) {
+    console.warn('[AMS Desktop] Device shutdown failed:', error.message);
+  }
+
+  runtimeShutdownComplete = true;
 }
 
 function createWindow() {
@@ -314,6 +375,7 @@ if (!gotLock) {
     registerIpc();
     await initializeRuntime();
     await createWindow();
+    await startDesktopDeviceRuntime();
   }).catch((error) => {
     console.error('[AMS Desktop] startup failed:', error);
     app.quit();
@@ -321,6 +383,12 @@ if (!gotLock) {
 
   app.on('activate', () => {
     if (mainWindow) mainWindow.show();
+  });
+
+  app.on('before-quit', (event) => {
+    if (runtimeShutdownComplete) return;
+    event.preventDefault();
+    shutdownRuntime().finally(() => app.quit());
   });
 
   app.on('window-all-closed', () => {
