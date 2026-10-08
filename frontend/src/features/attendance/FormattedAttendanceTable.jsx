@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import api from '../../services/api';
 import { adToBs, bsToAd } from '../../utils/bikramSambat';
 import BsDatePicker from '../../components/ui/BsDatePicker';
@@ -150,6 +150,7 @@ export default function FormattedAttendanceTable({
     notes: '',
   });
   const [editForm, setEditForm] = useState({
+    date: '',
     time: '',
     check_type: 'check_in',
     notes: '',
@@ -177,7 +178,7 @@ export default function FormattedAttendanceTable({
     });
   }, [initialFrom, initialTo, initialEmployeeId, initialDepartmentId]);
 
-  async function loadData({ silent = false } = {}) {
+  const loadData = useCallback(async ({ silent = false } = {}) => {
     if (!filters.from || !filters.to) return;
     try {
       if (!silent) setLoading(true);
@@ -205,15 +206,15 @@ export default function FormattedAttendanceTable({
     } finally {
       if (!silent) setLoading(false);
     }
-  }
+  }, [filters, sort, toast]);
 
   useEffect(() => {
     loadData();
-  }, [filters, sort]);
+  }, [loadData]);
 
   useEffect(() => {
     if (refreshToken) loadData({ silent: true });
-  }, [refreshToken]);
+  }, [refreshToken, loadData]);
 
   function applyFilters() {
     if (!draftFrom || !draftTo) {
@@ -320,6 +321,7 @@ export default function FormattedAttendanceTable({
   function startPunchEdit(punch) {
     setEditingPunch(punch);
     setEditForm({
+      date: String(punch.check_time || '').slice(0, 10) || manageRow?.date || '',
       time: timeInput(punch.check_time),
       check_type: punch.check_type,
       notes: punch.notes || '',
@@ -330,14 +332,14 @@ export default function FormattedAttendanceTable({
 
   async function savePunchEdit(event) {
     event.preventDefault();
-    if (!editingPunch || !manageRow || !editForm.time || !editForm.override_reason.trim()) {
-      toast.error('Time and audit reason are required.');
+    if (!editingPunch || !manageRow || !editForm.date || !editForm.time || !editForm.override_reason.trim()) {
+      toast.error('Date, time and audit reason are required.');
       return;
     }
     setSavingPunch(true);
     try {
       await api.put(`/attendance/${editingPunch.id}`, {
-        check_time: `${manageRow.date} ${editForm.time}:00`,
+        check_time: `${editForm.date} ${editForm.time}:00`,
         check_type: editForm.check_type,
         notes: editForm.notes || undefined,
         is_overtime: false,
@@ -916,7 +918,14 @@ export default function FormattedAttendanceTable({
                   <h4 className="text-sm font-semibold text-slate-900">Correct punch #{editingPunch.id}</h4>
                   <button type="button" onClick={() => setEditingPunch(null)} className="text-xs font-medium text-slate-500 hover:text-slate-800">Close editor</button>
                 </div>
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <Input
+                    label="Date *"
+                    type="date"
+                    value={editForm.date}
+                    onChange={(event) => setEditForm((current) => ({ ...current, date: event.target.value }))}
+                    required
+                  />
                   <Input
                     label="Time *"
                     type="time"
