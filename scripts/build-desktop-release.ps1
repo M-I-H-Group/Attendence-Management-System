@@ -35,7 +35,11 @@ function Ensure-ProjectDependencies {
   }
 
   $lockFile = Join-Path $ProjectPath 'package-lock.json'
-  if (Test-Path $lockFile) {
+  if ($ForceRefresh) {
+    Invoke-Step "Refreshing $ProjectName dependencies" {
+      npm --prefix $ProjectPath install
+    }
+  } elseif (Test-Path $lockFile) {
     Invoke-Step "Installing $ProjectName dependencies" {
       npm --prefix $ProjectPath ci
     }
