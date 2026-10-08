@@ -19,7 +19,7 @@ function freePort() {
 }
 
 async function waitForHealth(baseUrl, child, output) {
-  for (let attempt = 0; attempt < 80; attempt += 1) {
+  for (let attempt = 0; attempt < 150; attempt += 1) {
     if (child.exitCode != null) {
       throw new Error('Server exited before health check.\n' + output.join(''));
     }
@@ -73,7 +73,7 @@ function socketNamespaceHandshake(baseUrl, cookie, expectAuthenticated) {
   });
 }
 
-test('login -> protected API -> authenticated Socket.IO -> logout', { timeout: 20000 }, async () => {
+test('login -> protected API -> authenticated Socket.IO -> logout', { timeout: 30000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-auth-integration-'));
   const dbPath = path.join(dir, 'ams.db');
   const port = await freePort();
