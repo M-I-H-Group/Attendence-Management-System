@@ -22,11 +22,13 @@
 const { getDb } = require('../config/database');
 function db() { return getDb(); }
 const { getCachedSettings, getSandwichPolicy, getWeekendDays } = require('./settings');
+const { holidayDatesInRange } = require('./holidayCalendar');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Normalize a Date / mysql date / string into a local "YYYY-MM-DD" key.
 function toDateKey(value) {
+  if (value == null || value === '') return null;
   if (value instanceof Date) {
     const y = value.getFullYear();
     const m = String(value.getMonth() + 1).padStart(2, '0');
@@ -167,8 +169,7 @@ async function computeForPeriod({ startDate, endDate }) {
   const padStart = addDays(startDate, -40);
   const padEnd = addDays(endDate, 40);
 
-  const holidays = db().prepare('SELECT date FROM holidays WHERE date >= ? AND date <= ?').all(padStart, padEnd);
-  const holidaySet = new Set(holidays.map(h => toDateKey(h.date)));
+  const holidaySet = holidayDatesInRange(padStart, padEnd);
 
   const leaveRows = db().prepare(
     `SELECT employee_id, start_date, end_date FROM leave_requests WHERE status = 'approved' AND start_date <= ? AND end_date >= ?`
@@ -219,8 +220,7 @@ async function computeSandwichImpactForRequest({ employeeId, startDate, endDate 
   const padStart = addDays(startDate, -40);
   const padEnd = addDays(endDate, 40);
 
-  const holidays = db().prepare('SELECT date FROM holidays WHERE date >= ? AND date <= ?').all(padStart, padEnd);
-  const holidaySet = new Set(holidays.map(h => toDateKey(h.date)));
+  const holidaySet = holidayDatesInRange(padStart, padEnd);
 
   const leaveRows = db().prepare(
     `SELECT start_date, end_date FROM leave_requests WHERE status = 'approved' AND employee_id = ? AND start_date <= ? AND end_date >= ?`
