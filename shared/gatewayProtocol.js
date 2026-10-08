@@ -1,0 +1,137 @@
+const crypto = require('node:crypto');
+
+const REMOTE_ACTIONS = Object.freeze([
+  'device.status',
+  'device.test',
+  'device.connect',
+  'device.disconnect',
+  'device.info',
+  'attendance.pull',
+  'users.list',
+  'users.sync',
+]);
+
+const REMOTE_ACTION_SET = new Set(REMOTE_ACTIONS);
+const DEFAULT_MAX_AGE_MS = 2 * 60 * 1000;
+const DEFAULT_FUTURE_SKEW_MS = 30 * 1000;
+
+function stableValue(value) {
+  if (Array.isArray(value)) return value.map(stableValue);
+  if (value && typeof value === 'object' && !Buffer.isBuffer(value)) {
+    return Object.keys(value).sort().reduce((result, key) => {
+      result[key] = stableValue(value[key]);
+      return result;
+    }, {});
+  }
+  return value;
+}
+
+function stableStringify(value) {
+  return JSON.stringify(stableValue(value));
+}
+
+function hashPayload(payload) {
+  return crypto.createHash('sha256')
+    .update(stableStringify(payload ?? null))
+    .digest('base64url');
+}
+
+function canonicalEnvelope(envelope = {}) {
+  return stableStringify({
+    type: String(envelope.type || ''),
+    actor_id: String(envelope.actorId || ''),
+    gateway_id: String(envelope.gatewayId || ''),
+    request_id: String(envelope.requestId || ''),
+    action: String(envelope.action || ''),
+    timestamp: Number(envelope.timestamp || 0),
+    nonce: String(envelope.nonce || ''),
+    payload_hash: hashPayload(envelope.payload ?? null),
+  });
+}
+
+function signEnvelope(privateKeyPem, envelope) {
+  const key = crypto.createPrivateKey(privateKeyPem);
+  return crypto.sign(null, Buffer.from(canonicalEnvelope(envelope)), key).toString('base64url');
+}
+
+function verifyEnvelope(publicKeyPem, envelope, signature) {
+  try {
+    if (!signature) return false;
+    const key = crypto.createPublicKey(publicKeyPem);
+    return crypto.verify(
+      null,
+      Buffer.from(canonicalEnvelope(envelope)),
+      key,
+      Buffer.from(String(signature), 'base64url')
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
+function createSignedEnvelope({
+  type,
+  actorId,
+  gatewayId = '',
+  requestId = '',
+  action = '',
+  payload = null,
+  privateKeyPem,
+  timestamp = Date.now(),
+  nonce = crypto.randomBytes(18).toString('base64url'),
+} = {}) {
+  const envelope = {
+    type: String(type || ''),
+    actorId: String(actorId || ''),
+    gatewayId: String(gatewayId || ''),
+    requestId: String(requestId || ''),
+    action: String(action || ''),
+    payload,
+    timestamp: Number(timestamp),
+    nonce: String(nonce),
+  };
+  return { ...envelope, signature: signEnvelope(privateKeyPem, envelope) };
+}
+
+function assertFreshEnvelope(envelope, {
+  now = Date.now(),
+  maxAgeMs = DEFAULT_MAX_AGE_MS,
+  futureSkewMs = DEFAULT_FUTURE_SKEW_MS,
+} = {}) {
+  const timestamp = Number(envelope?.timestamp);
+  const nonce = String(envelope?.nonce || '');
+
+  if (!Number.isFinite(timestamp) || timestamp <= 0) {
+    throw new Error('Signed gateway message is missing a valid timestamp.');
+  }
+  if (!/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) {
+    throw new Error('Signed gateway message is missing a valid nonce.');
+  }
+  if (timestamp < now - maxAgeMs) throw new Error('Signed gateway message has expired.');
+  if (timestamp > now + futureSkewMs) throw new Error('Signed gateway message timestamp is too far in the future.');
+  return true;
+}
+
+function assertAllowedRemoteAction(action) {
+  const value = String(action || '');
+  if (!REMOTE_ACTION_SET.has(value)) {
+    const error = new Error('Remote device command is not allowed.');
+    error.code = 'REMOTE_ACTION_NOT_ALLOWED';
+    throw error;
+  }
+  return value;
+}
+
+module.exports = {
+  REMOTE_ACTIONS,
+  DEFAULT_MAX_AGE_MS,
+  DEFAULT_FUTURE_SKEW_MS,
+  stableStringify,
+  hashPayload,
+  canonicalEnvelope,
+  signEnvelope,
+  verifyEnvelope,
+  createSignedEnvelope,
+  assertFreshEnvelope,
+  assertAllowedRemoteAction,
+};
