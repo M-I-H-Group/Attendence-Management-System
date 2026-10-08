@@ -1959,3 +1959,68 @@ No redesign. Existing Devices workspace is preserved. Pull Logs now shows truthf
 
 ### Next
 Phase C — device lifecycle and K40/bridge reliability.
+
+
+---
+
+## Phase C — Device lifecycle and K40/bridge reliability
+
+Implementation branch: `fix/phase-c-device-lifecycle-bridge-reliability`  
+Base: `fix/phase-b-iot-contract-realtime`
+
+### Targeted audit findings
+- AUD-010 aggressive full-history polling
+- AUD-011 Disconnect reconnecting itself
+- AUD-012 non-persisted auto-sync preference
+- AUD-013 stale connector after IP/port edit
+- AUD-014 bridge command/realtime isolation gap
+- AUD-015 second-session K40 risk
+- AUD-016 device settings mismatch
+- relevant AUD-036 regression coverage
+
+### Implemented
+- added persistent `device_configs.auto_sync_enabled`
+- Connect persists auto-sync enabled; Disconnect persists it disabled
+- startup auto-connects only active devices whose persisted auto-sync preference is enabled
+- disabling auto-sync survives restart
+- Disconnect stops realtime/background sync before closing the managed connector
+- changing device IP/port performs a controlled stop/disconnect, updates configuration, then reconnects/restarts managed sync when appropriate
+- deactivating a device also disables persisted auto-sync
+- recovery polling default changed from 10 seconds to 300 seconds with a 60-second minimum
+- realtime is the primary ingest path; healthy realtime no longer opens a second full-history recovery session on every timer tick
+- recovery full-history pull occurs only when realtime is unavailable/not established
+- explicit Pull Logs temporarily suspends the managed realtime connection, performs the command pull as the only terminal session, then restores managed realtime when configured
+- Connection Manager now uses the real Settings values for connection timeout and retry attempts
+- reconnect attempts are bounded by `device_retry_attempts`
+- direct adapter accepts the manager-provided timeout/attempt policy instead of running its own nested retry loop
+- removed the duplicate/unwired `auto_sync_interval_minutes` control from Settings metadata
+- bridge heartbeat now checks bridge-managed connection state without issuing a normal ZKTeco command through the realtime socket
+- bridge metadata, user management, log pulls, clear-log, and other commands temporarily take exclusive ownership of the terminal and restore persistent realtime afterward
+- bridge device info derives attendance count from `getInfo()` capacity metadata rather than the K40-fragile `getAttendanceSize()`
+- bridge restart intentionally does not restore the old session; Connection Manager is expected to establish a fresh session
+
+### Regression coverage added
+`backend/test/deviceLifecycle.test.js` covers:
+- persisted auto-sync enable/disable state
+- disabled auto-sync cannot start a background sync loop
+- manager-provided connection timeout/single-attempt policy reaches the direct adapter
+
+Existing direct-mode command-isolation tests remain in `backend/test/deviceInfo.test.js`.
+
+### Hardware verification deferred
+Real K40 checks remain required later for:
+- Connect → realtime
+- explicit Pull Logs while realtime is active
+- recovery after temporary terminal/network outage
+- Disconnect remaining disconnected
+- IP/port edit followed by reconnect
+- bridge-mode metadata/users/Pull Logs during realtime
+- restart/clear-log behavior
+
+No claim of hardware success is made without those tests.
+
+### UX impact
+The existing Devices workspace is preserved. User intent is now stable: Connect opts the device into managed syncing; Disconnect opts it out until explicitly connected again.
+
+### Next
+Phase D — employee and attendance-domain consistency.
