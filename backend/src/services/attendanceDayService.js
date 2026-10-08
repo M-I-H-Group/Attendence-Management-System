@@ -8,6 +8,7 @@ const {
 } = require('./settings');
 const { classifyPunctuality } = require('./punctuality');
 const { pairPunchSessions, normalizePunchSequence } = require('./punchSession');
+const { isHolidayDate } = require('./holidayCalendar');
 
 function db() {
   return getDb();
@@ -69,8 +70,7 @@ async function buildDaySummary(targetDate, department_id) {
   const globalSettings = getCachedSettings();
   const rows = attendanceRepository.dailySummary({ date: targetDate, department_id });
 
-  const holidayRow = db().prepare('SELECT id FROM holidays WHERE date = ? LIMIT 1').get(targetDate);
-  const isHoliday = !!holidayRow;
+  const isHoliday = isHolidayDate(targetDate);
   const isWeekendDay = isWeekend(globalSettings, new Date(targetDate + 'T00:00:00').getDay());
 
   const dayStatusRows = db()
