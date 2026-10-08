@@ -471,6 +471,32 @@ async function shutdown(signal) {
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 
+function listenHttpServer() {
+  return new Promise((resolve, reject) => {
+    const onListening = () => {
+      server.off('error', onError);
+      resolve();
+    };
+
+    const onError = (error) => {
+      server.off('listening', onListening);
+      if (error?.code === 'EADDRINUSE') {
+        const friendly = new Error(
+          `Port ${PORT} is already in use. Another AMS backend (or another app) is already running. Stop that process or set a different PORT.`
+        );
+        friendly.code = 'EADDRINUSE';
+        reject(friendly);
+        return;
+      }
+      reject(error);
+    };
+
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(PORT);
+  });
+}
+
 async function startServer() {
   await initDatabase();
   const dbConnected = testConnection();
@@ -478,17 +504,18 @@ async function startServer() {
     runMigrations();
     await bootstrapInitialUser();
     warmUpSettings();
-    startDailySandwichSync();
   } else {
     console.warn('Starting server without database connection');
   }
 
-  server.listen(PORT, () => {
-    console.log(`Server running on http://localhost:${PORT}`);
-    console.log(`Health check: http://localhost:${PORT}/api/health`);
-    console.log('Company: MIH Group Pvt Ltd');
-    autoConnectDevices();
-  });
+  await listenHttpServer();
+
+  console.log(`Server running on http://localhost:${PORT}`);
+  console.log(`Health check: http://localhost:${PORT}/api/health`);
+  console.log('Company: MIH Group Pvt Ltd');
+
+  if (dbConnected) startDailySandwichSync();
+  autoConnectDevices();
 }
 
 let sandwichSyncRunning = false;
