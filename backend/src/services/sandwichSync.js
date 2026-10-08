@@ -1,7 +1,7 @@
 const { getDb } = require('../config/database');
 function db() { return getDb(); }
 const leaveRepository = require('../repositories/leaveRepository');
-const { getCachedSettings, getSandwichPolicy, getWeekendDays } = require('./settings');
+const { getCachedSettings, getSandwichPolicy, getWeekendDays, todayInTimezone } = require('./settings');
 const { isPresentLike, isAwayLike } = require('./dayStatus');
 const { computeSandwichUnpaidDays, addDays, toDateKey, dayOfWeek } = require('./sandwichPolicy');
 const { holidayDatesInRange } = require('./holidayCalendar');
@@ -19,7 +19,7 @@ async function computeEmployeeSandwich(employeeId, { anchorStart, anchorEnd } = 
   if (!policy.enabled) return { winStart: null, winEnd: null, sandwichRows: [], absenceRows: [] };
 
   const weekendDays = getWeekendDays(settings);
-  const todayStr = toDateKey(new Date());
+  const todayStr = todayInTimezone(settings.timezone);
 
   const leaveRows = db().prepare(
     `SELECT start_date, end_date FROM leave_requests WHERE employee_id = ? AND status = 'approved' AND auto_generated = 0`
@@ -148,7 +148,8 @@ async function syncAffectedEmployees(startDate, endDate) {
 }
 
 async function resyncPunchedEmployees(records) {
-  const today = toDateKey(new Date());
+  const settings = getCachedSettings();
+  const today = todayInTimezone(settings.timezone);
   const affected = new Map();
   for (const rec of records) {
     const employeeId = Array.isArray(rec) ? rec[0] : rec.employee_id;
