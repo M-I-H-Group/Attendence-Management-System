@@ -30,6 +30,8 @@ function timestampForFile(date = new Date()) {
     pad(date.getHours()),
     pad(date.getMinutes()),
     pad(date.getSeconds()),
+    '-',
+    String(date.getMilliseconds()).padStart(3, '0'),
   ].join('');
 }
 
@@ -51,7 +53,7 @@ function isSqliteDatabase(filePath) {
 function listBackups(backupsDir) {
   if (!fs.existsSync(backupsDir)) return [];
   return fs.readdirSync(backupsDir)
-    .filter((name) => /^ams-\d{8}-\d{6}\.db$/.test(name))
+    .filter((name) => /^ams-\d{8}-\d{6}(?:-\d{3})?(?:-\d+)?\.db$/.test(name))
     .map((name) => {
       const fullPath = path.join(backupsDir, name);
       return { name, fullPath, stat: fs.statSync(fullPath) };
@@ -86,7 +88,13 @@ function createDatabaseBackup({
     }
   }
 
-  const target = path.join(backupsDir, `ams-${timestampForFile(now)}.db`);
+  const stem = `ams-${timestampForFile(now)}`;
+  let target = path.join(backupsDir, `${stem}.db`);
+  let collision = 1;
+  while (fs.existsSync(target)) {
+    target = path.join(backupsDir, `${stem}-${collision}.db`);
+    collision += 1;
+  }
   const temp = `${target}.tmp`;
   fs.copyFileSync(dbPath, temp);
   fs.renameSync(temp, target);
