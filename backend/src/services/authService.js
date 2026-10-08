@@ -126,6 +126,14 @@ function ensureAuthSchema() {
 
     CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
     CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at);
+
+    CREATE TABLE IF NOT EXISTS auth_login_attempts (
+      client_key TEXT PRIMARY KEY,
+      failures INTEGER NOT NULL DEFAULT 0,
+      started_at INTEGER NOT NULL,
+      blocked_until INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
   `);
 }
 
@@ -274,6 +282,41 @@ async function bootstrapInitialUser() {
   };
 }
 
+function getLoginAttempt(clientKey) {
+  return getDb().prepare(
+    'SELECT client_key, failures, started_at, blocked_until FROM auth_login_attempts WHERE client_key = ?'
+  ).get(String(clientKey || 'unknown')) || null;
+}
+
+function saveLoginAttempt(clientKey, { failures, startedAt, blockedUntil }) {
+  getDb().prepare(`
+    INSERT INTO auth_login_attempts (client_key, failures, started_at, blocked_until, updated_at)
+    VALUES (?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(client_key) DO UPDATE SET
+      failures = excluded.failures,
+      started_at = excluded.started_at,
+      blocked_until = excluded.blocked_until,
+      updated_at = datetime('now')
+  `).run(
+    String(clientKey || 'unknown'),
+    Number(failures || 0),
+    Number(startedAt || Date.now()),
+    Number(blockedUntil || 0)
+  );
+}
+
+function clearLoginAttempt(clientKey) {
+  return getDb().prepare(
+    'DELETE FROM auth_login_attempts WHERE client_key = ?'
+  ).run(String(clientKey || 'unknown')).changes;
+}
+
+function cleanupLoginAttempts(beforeMs) {
+  return getDb().prepare(
+    'DELETE FROM auth_login_attempts WHERE blocked_until <= ? AND started_at <= ?'
+  ).run(Date.now(), Number(beforeMs)).changes;
+}
+
 function parseCookieHeader(header) {
   const cookies = {};
   const source = String(header || '');
@@ -348,4 +391,8 @@ module.exports = {
   buildSessionCookie,
   buildClearSessionCookie,
   sessionTtlSeconds,
+  getLoginAttempt,
+  saveLoginAttempt,
+  clearLoginAttempt,
+  cleanupLoginAttempts,
 };
