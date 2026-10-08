@@ -82,6 +82,42 @@ function maxReportDays() {
   return Number.isFinite(configured) ? Math.min(Math.max(configured, 31), 3660) : 366;
 }
 
+function maxReportRows() {
+  const configured = Number.parseInt(process.env.REPORT_MAX_ROWS || '100000', 10);
+  return Number.isFinite(configured) ? Math.min(Math.max(configured, 1000), 1000000) : 100000;
+}
+
+function validateReportVolume(startDate, endDate, { department_id, employee_id } = {}) {
+  let sql = `
+    SELECT COUNT(*) AS count
+      FROM attendance_records ar
+      JOIN employees e ON e.id = ar.employee_id
+     WHERE ar.check_time >= ?
+       AND ar.check_time < ?
+  `;
+  const params = [startDate + ' 00:00:00', nextDay(endDate) + ' 00:00:00'];
+  if (department_id) {
+    sql += ' AND e.department_id = ?';
+    params.push(department_id);
+  }
+  if (employee_id) {
+    sql += ' AND ar.employee_id = ?';
+    params.push(employee_id);
+  }
+
+  const totalRows = Number(db().prepare(sql).get(...params)?.count || 0);
+  const maxRows = maxReportRows();
+  if (totalRows > maxRows) {
+    return {
+      valid: false,
+      error: `Report contains ${totalRows} punch rows, above the ${maxRows}-row safety limit. Narrow the range or filters and retry.`,
+      totalRows,
+      maxRows,
+    };
+  }
+  return { valid: true, totalRows, maxRows };
+}
+
 function validateReportRange(startDate, endDate) {
   const span = daySpan(startDate, endDate);
   if (span == null) return { valid: false, error: 'A valid report date range is required.' };
@@ -187,6 +223,8 @@ async function getMonthlySummary(req, res) {
 
     const rangeCheck = validateReportRange(startDate, endDate);
     if (!rangeCheck.valid) return res.status(400).json({ error: rangeCheck.error });
+    const volumeCheck = validateReportVolume(startDate, endDate, { department_id });
+    if (!volumeCheck.valid) return res.status(413).json({ error: volumeCheck.error });
 
     const period = await buildAttendancePeriod({
       startDate,
@@ -365,6 +403,8 @@ async function exportAttendance(req, res) {
 
     const rangeCheck = validateReportRange(effectiveStartDate, effectiveEndDate);
     if (!rangeCheck.valid) return res.status(400).json({ error: rangeCheck.error });
+    const volumeCheck = validateReportVolume(effectiveStartDate, effectiveEndDate, { department_id, employee_id });
+    if (!volumeCheck.valid) return res.status(413).json({ error: volumeCheck.error });
 
     const globalSettings = getCachedSettings();
 
@@ -897,4 +937,11 @@ async function exportMonthlySummary(req, res) {
   }
 }
 
-module.exports = { getMonthlySummary, exportAttendance, exportMonthlySummary, resolveExportRange, validateReportRange };
+module.exports = {
+  getMonthlySummary,
+  exportAttendance,
+  exportMonthlySummary,
+  resolveExportRange,
+  validateReportRange,
+  validateReportVolume,
+};
