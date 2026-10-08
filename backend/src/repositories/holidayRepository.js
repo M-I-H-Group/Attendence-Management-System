@@ -19,6 +19,17 @@ function findById(id) {
   return db().prepare('SELECT * FROM holidays WHERE id = ?').get(id) || null;
 }
 
+function findExactDuplicate(name, date, excludeId = null) {
+  let sql = 'SELECT id FROM holidays WHERE lower(trim(name)) = lower(trim(?)) AND date = ?';
+  const params = [name, date];
+  if (excludeId) {
+    sql += ' AND id <> ?';
+    params.push(excludeId);
+  }
+  sql += ' LIMIT 1';
+  return db().prepare(sql).get(...params) || null;
+}
+
 function create({ name, date, description, is_recurring }) {
   const result = db().prepare('INSERT INTO holidays (name, date, description, is_recurring) VALUES (?, ?, ?, ?)').run(
     name, date, description || null, is_recurring ? 1 : 0
@@ -43,4 +54,4 @@ function remove(id) {
   db().prepare('DELETE FROM holidays WHERE id = ?').run(id);
 }
 
-module.exports = { list, findById, create, update, remove };
+module.exports = { list, findById, findExactDuplicate, create, update, remove };
