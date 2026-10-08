@@ -23,6 +23,7 @@ export default function RemoteAccessSettings() {
   const [saving, setSaving] = useState(false);
   const [pairingBusy, setPairingBusy] = useState(false);
   const [claimBusy, setClaimBusy] = useState(false);
+  const [revokingClient, setRevokingClient] = useState('');
   const [relayUrl, setRelayUrl] = useState('');
   const [gatewayEnabled, setGatewayEnabled] = useState(false);
   const [gateway, setGateway] = useState(null);
@@ -115,6 +116,22 @@ export default function RemoteAccessSettings() {
     }
   }
 
+  async function revokeClient(clientId) {
+    if (!window.confirm('Revoke this remote Desktop from the office Gateway?')) return;
+    setRevokingClient(clientId);
+    setMessage(null);
+    try {
+      const result = await window.amsDesktop.revokeGatewayClient(clientId);
+      if (!result?.ok) throw new Error(result?.error || 'Unable to revoke remote access.');
+      await loadStatus();
+      setMessage({ type: 'success', text: 'Remote Desktop access revoked.' });
+    } catch (error) {
+      setMessage({ type: 'error', text: error.message || 'Unable to revoke remote access.' });
+    } finally {
+      setRevokingClient('');
+    }
+  }
+
   async function claimPairingCode() {
     setClaimBusy(true);
     setMessage(null);
@@ -132,6 +149,7 @@ export default function RemoteAccessSettings() {
   }
 
   const pairedGateways = remote?.gateways || [];
+  const authorizedClients = gateway?.authorized_clients || [];
 
   return (
     <Card
@@ -249,6 +267,38 @@ export default function RemoteAccessSettings() {
                 </Button>
               </div>
             </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 p-4">
+            <p className="text-sm font-semibold text-slate-900">Authorized remote Desktops</p>
+            <p className="mt-1 text-xs leading-5 text-slate-500">
+              These installations can use the biometric-device command allowlist through this office Gateway.
+            </p>
+            {authorizedClients.length === 0 ? (
+              <p className="mt-3 text-xs text-slate-500">No remote Desktop is currently authorized for this Gateway.</p>
+            ) : (
+              <div className="mt-3 space-y-2">
+                {authorizedClients.map((client) => (
+                  <div key={client.clientId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="font-mono text-xs text-slate-600">{shortId(client.clientId)}</span>
+                      <Badge variant={client.online ? 'green' : 'gray'} dot={client.online}>
+                        {client.online ? 'Online' : 'Offline'}
+                      </Badge>
+                    </div>
+                    <Button
+                      size="xs"
+                      variant="danger"
+                      loading={revokingClient === client.clientId}
+                      disabled={!!revokingClient || !gateway?.connected}
+                      onClick={() => revokeClient(client.clientId)}
+                    >
+                      Revoke
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="rounded-xl border border-slate-200 p-4">
