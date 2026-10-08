@@ -251,6 +251,14 @@ class RemoteGatewayClient extends EventEmitter {
       return;
     }
 
+    if (message.type === 'gateway.revoked') {
+      const gatewayId = String(message.gatewayId || '');
+      this.gateways = this.gateways.filter((gateway) => gateway.gatewayId !== gatewayId);
+      this.emit('gateways', this.gateways);
+      this.emit('status', this.getStatus());
+      return;
+    }
+
     if (message.type === 'command.result') {
       const pending = this.pending.get(String(message.requestId || ''));
       if (!pending) return;
