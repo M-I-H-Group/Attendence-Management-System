@@ -58,8 +58,11 @@ if ($nodeVersion -notmatch '^v22\.') {
 
 $branch = (git branch --show-current).Trim()
 $commit = (git rev-parse --short HEAD).Trim()
+$desktopPackage = Get-Content (Join-Path $repoRoot 'desktop\package.json') -Raw | ConvertFrom-Json
+$desktopVersion = [string]$desktopPackage.version
 Write-Host "Git branch: $branch"
 Write-Host "Git commit: $commit"
+Write-Host "Desktop version: $desktopVersion"
 
 Ensure-ProjectDependencies -ProjectName 'backend' -ProjectPath (Join-Path $repoRoot 'backend')
 Ensure-ProjectDependencies -ProjectName 'frontend' -ProjectPath (Join-Path $repoRoot 'frontend')
@@ -99,7 +102,7 @@ $file = Get-Item $destination
 $manifestPath = "$destination.manifest.json"
 $manifest = [ordered]@{
   product = 'MIH Group Attendance Management System Desktop'
-  version = '0.1.0'
+  version = $desktopVersion
   branch = $branch
   commit = $commit
   created_at = (Get-Date).ToString('o')
