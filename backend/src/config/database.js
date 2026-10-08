@@ -55,6 +55,11 @@ class DatabaseWrapper {
   constructor(sqlDb) {
     this._db = sqlDb;
     this._dirty = false;
+    this._transactionDepth = 0;
+  }
+
+  _persistIfCommitted() {
+    if (this._transactionDepth === 0) this.save();
   }
 
   prepare(sql) {
@@ -98,6 +103,7 @@ class DatabaseWrapper {
             }
           } catch (_) {}
           this._dirty = true;
+          this._persistIfCommitted();
           return { changes, lastInsertRowid };
         } catch (err) {
           throw err;
@@ -107,8 +113,26 @@ class DatabaseWrapper {
   }
 
   exec(sql) {
+    const statement = String(sql || '').trim();
+    const isBegin = /^BEGIN(?:\s|;|$)/i.test(statement);
+    const isCommit = /^COMMIT(?:\s|;|$)/i.test(statement);
+    const isRollback = /^ROLLBACK(?:\s|;|$)/i.test(statement);
+
     this._db.run(sql);
     this._dirty = true;
+
+    if (isBegin) {
+      this._transactionDepth += 1;
+      return;
+    }
+
+    if (isCommit || isRollback) {
+      this._transactionDepth = Math.max(0, this._transactionDepth - 1);
+      this._persistIfCommitted();
+      return;
+    }
+
+    this._persistIfCommitted();
   }
 
   pragma(str) {
