@@ -1,0 +1,380 @@
+const crypto = require('node:crypto');
+const path = require('node:path');
+const { WebSocketServer, WebSocket } = require('ws');
+const { RelayStore } = require('./store');
+const protocol = require('../../shared/gatewayProtocol');
+
+const PAIRING_TTL_MS = 10 * 60 * 1000;
+const COMMAND_TIMEOUT_MS = 30 * 1000;
+const MAX_PAIRING_FAILURES = 5;
+
+class RelayServer {
+  constructor({
+    host = '127.0.0.1',
+    port = 8787,
+    storePath = path.resolve(__dirname, '../data/relay-store.json'),
+    logger = console,
+  } = {}) {
+    this.host = host;
+    this.port = Number(port);
+    this.store = new RelayStore(storePath);
+    this.logger = logger;
+    this.wss = null;
+    this.gateways = new Map();
+    this.clients = new Map();
+    this.pairingCodes = new Map();
+    this.pendingCommands = new Map();
+    this.replayNonces = new Map();
+  }
+
+  async start() {
+    if (this.wss) return this.address();
+    this.wss = new WebSocketServer({ host: this.host, port: this.port });
+    this.wss.on('connection', (ws) => this._handleConnection(ws));
+    await new Promise((resolve, reject) => {
+      this.wss.once('listening', resolve);
+      this.wss.once('error', reject);
+    });
+    return this.address();
+  }
+
+  address() {
+    const value = this.wss?.address?.();
+    if (!value || typeof value === 'string') return value;
+    return { host: value.address, port: value.port };
+  }
+
+  _send(ws, message) {
+    if (ws?.readyState !== WebSocket.OPEN) return false;
+    ws.send(JSON.stringify(message));
+    return true;
+  }
+
+  _close(ws, code, reason) {
+    try { ws.close(code, reason); } catch (_) {}
+  }
+
+  _handleConnection(ws) {
+    const context = {
+      role: null,
+      id: null,
+      pairingFailures: 0,
+    };
+
+    ws.on('message', (raw) => {
+      this._handleMessage(ws, context, raw).catch((error) => {
+        this.logger.warn?.('[Relay] Message rejected:', error.message);
+        this._send(ws, {
+          type: 'error',
+          code: error.code || 'RELAY_MESSAGE_REJECTED',
+          error: error.message || 'Relay request rejected.',
+        });
+      });
+    });
+
+    ws.on('close', () => {
+      if (context.role === 'gateway' && this.gateways.get(context.id) === ws) {
+        this.gateways.delete(context.id);
+        this._notifyGatewayPresence(context.id, false);
+      }
+      if (context.role === 'client' && this.clients.get(context.id) === ws) {
+        this.clients.delete(context.id);
+      }
+      for (const [requestId, pending] of this.pendingCommands) {
+        if (pending.gatewaySocket === ws || pending.clientSocket === ws) {
+          clearTimeout(pending.timer);
+          this.pendingCommands.delete(requestId);
+          if (pending.clientSocket !== ws) {
+            this._send(pending.clientSocket, {
+              type: 'command.result',
+              requestId,
+              ok: false,
+              error: 'Remote connection closed before the command completed.',
+              code: 'REMOTE_CONNECTION_CLOSED',
+            });
+          }
+        }
+      }
+    });
+  }
+
+  _checkReplay(actorId, nonce, timestamp) {
+    const now = Date.now();
+    const bucket = this.replayNonces.get(actorId) || new Map();
+    for (const [key, seenAt] of bucket) {
+      if (now - seenAt > protocol.DEFAULT_MAX_AGE_MS) bucket.delete(key);
+    }
+    if (bucket.has(nonce)) {
+      const error = new Error('Signed message nonce was already used.');
+      error.code = 'REPLAY_DETECTED';
+      throw error;
+    }
+    bucket.set(nonce, Number(timestamp));
+    this.replayNonces.set(actorId, bucket);
+  }
+
+  _verifySignedMessage(role, id, message, publicKeyOverride = null) {
+    protocol.assertFreshEnvelope(message);
+    const publicKey = publicKeyOverride || this.store.publicKey(role, id);
+    if (!publicKey || !protocol.verifyEnvelope(publicKey, message, message.signature)) {
+      const error = new Error('Signed relay message could not be verified.');
+      error.code = 'INVALID_SIGNATURE';
+      throw error;
+    }
+    this._checkReplay(id, String(message.nonce), Number(message.timestamp));
+  }
+
+  async _handleHello(ws, context, message, role) {
+    const expectedType = role + '.hello';
+    if (message.type !== expectedType) return false;
+
+    const actorId = String(message.actorId || '');
+    const publicKey = String(message.payload?.publicKey || '');
+    if (!/^inst_[A-Za-z0-9_-]{20,80}$/.test(actorId) || !publicKey.includes('BEGIN PUBLIC KEY')) {
+      throw new Error('Invalid installation identity.');
+    }
+
+    this._verifySignedMessage(role, actorId, message, publicKey);
+    this.store.registerIdentity(role, actorId, publicKey);
+    context.role = role;
+    context.id = actorId;
+
+    if (role === 'gateway') {
+      const previous = this.gateways.get(actorId);
+      if (previous && previous !== ws) this._close(previous, 4001, 'Gateway connection replaced');
+      this.gateways.set(actorId, ws);
+      this._notifyGatewayPresence(actorId, true);
+      this._send(ws, { type: 'gateway.ready', gatewayId: actorId });
+    } else {
+      const previous = this.clients.get(actorId);
+      if (previous && previous !== ws) this._close(previous, 4001, 'Client connection replaced');
+      this.clients.set(actorId, ws);
+      this._send(ws, { type: 'client.ready', clientId: actorId });
+    }
+    return true;
+  }
+
+  _requireAuthenticated(context) {
+    if (!context.role || !context.id) {
+      const error = new Error('Relay connection is not authenticated.');
+      error.code = 'RELAY_AUTH_REQUIRED';
+      throw error;
+    }
+  }
+
+  _verifyContextMessage(context, message) {
+    this._requireAuthenticated(context);
+    if (String(message.actorId || '') !== context.id) {
+      const error = new Error('Signed message actor does not match the connection identity.');
+      error.code = 'ACTOR_MISMATCH';
+      throw error;
+    }
+    this._verifySignedMessage(context.role, context.id, message);
+  }
+
+  _newPairingCode(gatewayId) {
+    this._prunePairingCodes();
+    let code;
+    do {
+      code = String(crypto.randomInt(10000000, 100000000));
+    } while (this.pairingCodes.has(code));
+
+    const expiresAt = Date.now() + PAIRING_TTL_MS;
+    this.pairingCodes.set(code, { gatewayId, expiresAt });
+    return { code, expiresAt };
+  }
+
+  _prunePairingCodes() {
+    const now = Date.now();
+    for (const [code, entry] of this.pairingCodes) {
+      if (entry.expiresAt <= now) this.pairingCodes.delete(code);
+    }
+  }
+
+  _notifyGatewayPresence(gatewayId, online) {
+    for (const clientId of this.store.state.authorizations[gatewayId] || []) {
+      const client = this.clients.get(clientId);
+      this._send(client, {
+        type: 'gateway.presence',
+        gatewayId,
+        online,
+      });
+    }
+  }
+
+  async _handleMessage(ws, context, raw) {
+    let message;
+    try { message = JSON.parse(String(raw)); } catch (_) {
+      throw new Error('Relay message must be valid JSON.');
+    }
+
+    if (!context.role) {
+      if (await this._handleHello(ws, context, message, 'gateway')) return;
+      if (await this._handleHello(ws, context, message, 'client')) return;
+      throw new Error('The first relay message must authenticate this installation.');
+    }
+
+    this._verifyContextMessage(context, message);
+
+    if (message.type === 'pairing.create') {
+      if (context.role !== 'gateway') throw new Error('Only a gateway can create a pairing code.');
+      const pairing = this._newPairingCode(context.id);
+      this._send(ws, {
+        type: 'pairing.code',
+        code: pairing.code,
+        expiresAt: new Date(pairing.expiresAt).toISOString(),
+      });
+      return;
+    }
+
+    if (message.type === 'pairing.claim') {
+      if (context.role !== 'client') throw new Error('Only a remote client can claim a pairing code.');
+      this._prunePairingCodes();
+      const code = String(message.payload?.code || '').trim();
+      const pairing = this.pairingCodes.get(code);
+      if (!pairing) {
+        context.pairingFailures += 1;
+        if (context.pairingFailures >= MAX_PAIRING_FAILURES) {
+          this._close(ws, 4008, 'Too many invalid pairing attempts');
+        }
+        const error = new Error('Pairing code is invalid or expired.');
+        error.code = 'INVALID_PAIRING_CODE';
+        throw error;
+      }
+      this.pairingCodes.delete(code);
+      context.pairingFailures = 0;
+      this.store.authorize(pairing.gatewayId, context.id);
+      this._send(ws, {
+        type: 'pairing.accepted',
+        gatewayId: pairing.gatewayId,
+        online: this.gateways.has(pairing.gatewayId),
+      });
+      this._notifyGatewayPresence(pairing.gatewayId, this.gateways.has(pairing.gatewayId));
+      return;
+    }
+
+    if (message.type === 'gateway.list') {
+      if (context.role !== 'client') throw new Error('Only a remote client can list paired gateways.');
+      const gateways = this.store.gatewaysForClient(context.id).map((gatewayId) => ({
+        gatewayId,
+        online: this.gateways.has(gatewayId),
+      }));
+      this._send(ws, { type: 'gateway.list.result', gateways });
+      return;
+    }
+
+    if (message.type === 'command.request') {
+      if (context.role !== 'client') throw new Error('Only a remote client can send a device command.');
+      const gatewayId = String(message.gatewayId || '');
+      const requestId = String(message.requestId || '');
+      const action = protocol.assertAllowedRemoteAction(message.action);
+      if (!requestId) throw new Error('Remote command request ID is required.');
+      if (!this.store.isAuthorized(gatewayId, context.id)) {
+        const error = new Error('This client is not authorized for that gateway.');
+        error.code = 'GATEWAY_NOT_AUTHORIZED';
+        throw error;
+      }
+      if (this.pendingCommands.has(requestId)) throw new Error('Remote command request ID is already in use.');
+
+      const gatewaySocket = this.gateways.get(gatewayId);
+      if (!gatewaySocket || gatewaySocket.readyState !== WebSocket.OPEN) {
+        const error = new Error('The selected office gateway is offline.');
+        error.code = 'GATEWAY_OFFLINE';
+        throw error;
+      }
+
+      const timer = setTimeout(() => {
+        const pending = this.pendingCommands.get(requestId);
+        if (!pending) return;
+        this.pendingCommands.delete(requestId);
+        this._send(pending.clientSocket, {
+          type: 'command.result',
+          requestId,
+          ok: false,
+          error: 'Remote device command timed out.',
+          code: 'REMOTE_COMMAND_TIMEOUT',
+        });
+      }, COMMAND_TIMEOUT_MS);
+      timer.unref?.();
+
+      this.pendingCommands.set(requestId, {
+        clientSocket: ws,
+        gatewaySocket,
+        clientId: context.id,
+        gatewayId,
+        action,
+        timer,
+      });
+
+      this._send(gatewaySocket, {
+        type: 'command.forward',
+        requestId,
+        clientId: context.id,
+        action,
+        deviceId: Number(message.payload?.deviceId || 0),
+        payload: message.payload?.payload || {},
+      });
+      return;
+    }
+
+    if (message.type === 'command.response') {
+      if (context.role !== 'gateway') throw new Error('Only a gateway can return a device command response.');
+      const requestId = String(message.requestId || '');
+      const pending = this.pendingCommands.get(requestId);
+      if (!pending || pending.gatewayId !== context.id || pending.gatewaySocket !== ws) return;
+      clearTimeout(pending.timer);
+      this.pendingCommands.delete(requestId);
+
+      const response = message.payload || {};
+      this._send(pending.clientSocket, {
+        type: 'command.result',
+        requestId,
+        ok: response.ok === true,
+        result: response.result ?? null,
+        error: response.error || null,
+        code: response.code || null,
+      });
+      return;
+    }
+
+    throw new Error('Unsupported relay message type.');
+  }
+
+  async stop() {
+    for (const pending of this.pendingCommands.values()) clearTimeout(pending.timer);
+    this.pendingCommands.clear();
+    this.pairingCodes.clear();
+    this.gateways.clear();
+    this.clients.clear();
+
+    const wss = this.wss;
+    this.wss = null;
+    if (!wss) return;
+    for (const client of wss.clients) {
+      try { client.close(1001, 'Relay shutting down'); } catch (_) {}
+    }
+    await new Promise((resolve) => wss.close(() => resolve()));
+  }
+}
+
+if (require.main === module) {
+  const port = Number(process.env.PORT || 8787);
+  const host = process.env.HOST || '127.0.0.1';
+  const storePath = process.env.AMS_RELAY_STORE || path.resolve(__dirname, '../data/relay-store.json');
+  const relay = new RelayServer({ host, port, storePath });
+  relay.start()
+    .then((address) => {
+      console.log(`AMS Device Relay listening on ws://${address.host}:${address.port}`);
+      console.log('Put TLS/WSS in front of this service for internet deployment.');
+    })
+    .catch((error) => {
+      console.error('Relay startup failed:', error.message);
+      process.exitCode = 1;
+    });
+
+  const shutdown = () => relay.stop().finally(() => process.exit(0));
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+module.exports = { RelayServer };
