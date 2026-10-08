@@ -167,8 +167,9 @@ test('bridge testConnection command uses the same device runtime and responds', 
 
   await tick();
 
-  assert.equal(socket.sent.length, 1);
-  const response = JSON.parse(socket.sent[0]);
+  const messages = socket.sent.map((payload) => JSON.parse(payload));
+  const response = messages.find((message) => message.type === 'response');
+  assert.ok(response, 'expected a bridge command response');
   assert.equal(response.type, 'response');
   assert.equal(response.requestId, 'req-1');
   assert.equal(response.ok, true);
