@@ -727,6 +727,9 @@ async function exportMonthlySummary(req, res) {
       department_id,
       format,
       data,
+      view,
+      sort_by,
+      sort_dir,
       startDate: queryStartDate,
       endDate: queryEndDate,
     } = req.query;
@@ -765,7 +768,49 @@ async function exportMonthlySummary(req, res) {
       department_id,
     });
 
-    const summaryData = period.summary.map((row) => ({
+    const reportView = ['details', 'summary', 'raw'].includes(view) ? view : 'details';
+    const sortField = ['employee', 'date', 'department', 'status', 'hours'].includes(sort_by)
+      ? sort_by
+      : 'employee';
+    const sortDirection = sort_dir === 'desc' ? -1 : 1;
+
+    const sortReportRows = (rows, rowType) => [...rows].sort((left, right) => {
+      const valueFor = (row) => {
+        if (sortField === 'employee') return String(row.emp_name || '').toLowerCase();
+        if (sortField === 'date') return row.date || '';
+        if (sortField === 'department') return String(row.department_name || '').toLowerCase();
+        if (sortField === 'status') return String(row.status_label || row.category || '').toLowerCase();
+        if (sortField === 'hours') {
+          if (rowType === 'summary') return Number(row.total_hours || 0);
+          if (rowType === 'daily') return Number(row.row?.working_hours || 0);
+          return 0;
+        }
+        return '';
+      };
+
+      const a = valueFor(left);
+      const b = valueFor(right);
+      let result;
+      if (typeof a === 'number' && typeof b === 'number') result = a - b;
+      else result = String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+
+      if (result === 0 && sortField !== 'employee') {
+        result = String(left.emp_name || '').localeCompare(String(right.emp_name || ''), undefined, {
+          numeric: true,
+          sensitivity: 'base',
+        });
+      }
+      if (result === 0 && rowType !== 'summary' && sortField !== 'date') {
+        result = String(left.date || '').localeCompare(String(right.date || ''));
+      }
+      return result * sortDirection;
+    });
+
+    const sortedSummaryRows = sortReportRows(period.summary, 'summary');
+    const sortedDailyRows = sortReportRows(period.daily_breakdown, 'daily');
+    const sortedRawRows = sortReportRows(period.raw_punch_log, 'raw');
+
+    const summaryData = sortedSummaryRows.map((row) => ({
       'Employee ID': row.emp_code,
       'Name': row.emp_name,
       'Department': row.department_name || '',
@@ -788,7 +833,7 @@ async function exportMonthlySummary(req, res) {
       'Attendance %': row.attendance_rate,
     }));
 
-    const dailyData = period.daily_breakdown.map((entry) => {
+    const dailyData = sortedDailyRows.map((entry) => {
       const row = entry.row;
       const regular = sessionTimes(row?.sessions || []);
       const overtime = sessionTimes(row?.ot_sessions || []);
@@ -811,7 +856,7 @@ async function exportMonthlySummary(req, res) {
       };
     });
 
-    const rawLogData = period.raw_punch_log.map((record) => ({
+    const rawLogData = sortedRawRows.map((record) => ({
       'Date': exportDate(record.date, settings),
       'Employee ID': record.emp_code,
       'Name': record.emp_name,
@@ -866,8 +911,18 @@ async function exportMonthlySummary(req, res) {
     };
 
     if (exportFormat === 'csv') {
-      const headers = exportData === 'raw' ? rawHeaders : summaryHeaders;
-      const rows = exportData === 'raw' ? rawLogData : summaryData;
+      let headers;
+      let rows;
+      if (exportData === 'raw' || reportView === 'raw') {
+        headers = rawHeaders;
+        rows = rawLogData;
+      } else if (reportView === 'details') {
+        headers = dailyHeaders;
+        rows = dailyData;
+      } else {
+        headers = summaryHeaders;
+        rows = summaryData;
+      }
       const csv = '\uFEFF' + toCsv(headers, rows);
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', 'attachment; filename=' + filename + '.csv');
