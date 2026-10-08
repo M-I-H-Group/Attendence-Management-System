@@ -30,3 +30,26 @@ test('monthly reports are wired to the shared attendance period service', () => 
   assert.equal(source.includes("require('../services/attendancePeriodService')"), true);
   assert.equal((source.match(/buildAttendancePeriod\(/g) || []).length >= 2, true);
 });
+
+
+test('report detail sorting keeps employee name and date order deterministic', () => {
+  const { sortReportRows } = require('../src/controllers/reportController');
+  const rows = [
+    { emp_name: 'Zara', date: '2026-10-02', row: { working_hours: 7 } },
+    { emp_name: 'Aman', date: '2026-10-03', row: { working_hours: 8 } },
+    { emp_name: 'Aman', date: '2026-10-01', row: { working_hours: 6 } },
+  ];
+
+  const byEmployee = sortReportRows(rows, { field: 'employee', direction: 'asc', rowType: 'daily' });
+  assert.deepEqual(
+    byEmployee.map((row) => [row.emp_name, row.date]),
+    [
+      ['Aman', '2026-10-01'],
+      ['Aman', '2026-10-03'],
+      ['Zara', '2026-10-02'],
+    ]
+  );
+
+  const byHoursDesc = sortReportRows(rows, { field: 'hours', direction: 'desc', rowType: 'daily' });
+  assert.deepEqual(byHoursDesc.map((row) => row.row.working_hours), [8, 7, 6]);
+});
