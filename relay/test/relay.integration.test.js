@@ -1,0 +1,196 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const WebSocket = require('ws');
+const { RelayServer } = require('../src/server');
+const protocol = require('../../shared/gatewayProtocol');
+
+function tempRoot() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'ams-relay-test-'));
+}
+
+function keys() {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  return {
+    publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }),
+    privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+  };
+}
+
+function openSocket(url) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    ws.once('open', () => resolve(ws));
+    ws.once('error', reject);
+  });
+}
+
+function nextMessage(ws, predicate, timeoutMs = 3000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      ws.off('message', onMessage);
+      reject(new Error('Timed out waiting for relay message.'));
+    }, timeoutMs);
+
+    const onMessage = (raw) => {
+      let message;
+      try { message = JSON.parse(String(raw)); } catch (_) { return; }
+      if (!predicate(message)) return;
+      clearTimeout(timer);
+      ws.off('message', onMessage);
+      resolve(message);
+    };
+
+    ws.on('message', onMessage);
+  });
+}
+
+function signed(privateKeyPem, type, actorId, extra = {}) {
+  return protocol.createSignedEnvelope({
+    type,
+    actorId,
+    gatewayId: extra.gatewayId || '',
+    requestId: extra.requestId || '',
+    action: extra.action || '',
+    payload: extra.payload ?? null,
+    privateKeyPem,
+  });
+}
+
+test('relay pairs installations, enforces allowlist, routes commands, and blocks replay', async () => {
+  const root = tempRoot();
+  const relay = new RelayServer({
+    host: '127.0.0.1',
+    port: 0,
+    storePath: path.join(root, 'relay-store.json'),
+    logger: { warn() {} },
+  });
+  let gatewaySocket;
+  let clientSocket;
+
+  try {
+    const address = await relay.start();
+    const url = `ws://127.0.0.1:${address.port}`;
+    const gatewayId = 'inst_' + 'g'.repeat(24);
+    const clientId = 'inst_' + 'c'.repeat(24);
+    const gatewayKeys = keys();
+    const clientKeys = keys();
+
+    gatewaySocket = await openSocket(url);
+    const gatewayReady = nextMessage(gatewaySocket, (message) => message.type === 'gateway.ready');
+    gatewaySocket.send(JSON.stringify(signed(
+      gatewayKeys.privateKeyPem,
+      'gateway.hello',
+      gatewayId,
+      { payload: { publicKey: gatewayKeys.publicKeyPem } }
+    )));
+    assert.equal((await gatewayReady).gatewayId, gatewayId);
+
+    clientSocket = await openSocket(url);
+    const clientReady = nextMessage(clientSocket, (message) => message.type === 'client.ready');
+    clientSocket.send(JSON.stringify(signed(
+      clientKeys.privateKeyPem,
+      'client.hello',
+      clientId,
+      { payload: { publicKey: clientKeys.publicKeyPem } }
+    )));
+    assert.equal((await clientReady).clientId, clientId);
+
+    const pairingCodeMessage = nextMessage(gatewaySocket, (message) => message.type === 'pairing.code');
+    gatewaySocket.send(JSON.stringify(signed(
+      gatewayKeys.privateKeyPem,
+      'pairing.create',
+      gatewayId
+    )));
+    const pairing = await pairingCodeMessage;
+    assert.match(pairing.code, /^\d{8}$/);
+
+    const pairingAccepted = nextMessage(clientSocket, (message) => message.type === 'pairing.accepted');
+    clientSocket.send(JSON.stringify(signed(
+      clientKeys.privateKeyPem,
+      'pairing.claim',
+      clientId,
+      { payload: { code: pairing.code } }
+    )));
+    const accepted = await pairingAccepted;
+    assert.equal(accepted.gatewayId, gatewayId);
+    assert.equal(relay.store.isAuthorized(gatewayId, clientId), true);
+
+    const requestId = crypto.randomUUID();
+    const forwarded = nextMessage(gatewaySocket, (message) => (
+      message.type === 'command.forward' && message.requestId === requestId
+    ));
+    const clientResult = nextMessage(clientSocket, (message) => (
+      message.type === 'command.result' && message.requestId === requestId
+    ));
+
+    clientSocket.send(JSON.stringify(signed(
+      clientKeys.privateKeyPem,
+      'command.request',
+      clientId,
+      {
+        gatewayId,
+        requestId,
+        action: 'devices.list',
+        payload: { deviceId: 0, payload: {} },
+      }
+    )));
+
+    const command = await forwarded;
+    assert.equal(command.action, 'devices.list');
+    assert.equal(command.clientId, clientId);
+
+    gatewaySocket.send(JSON.stringify(signed(
+      gatewayKeys.privateKeyPem,
+      'command.response',
+      gatewayId,
+      {
+        requestId,
+        action: 'devices.list',
+        payload: {
+          ok: true,
+          result: { devices: [{ id: 1, name: 'Office K40' }] },
+        },
+      }
+    )));
+
+    const result = await clientResult;
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.result.devices, [{ id: 1, name: 'Office K40' }]);
+
+    const rejectedAction = nextMessage(clientSocket, (message) => (
+      message.type === 'error' && message.code === 'REMOTE_ACTION_NOT_ALLOWED'
+    ));
+    clientSocket.send(JSON.stringify(signed(
+      clientKeys.privateKeyPem,
+      'command.request',
+      clientId,
+      {
+        gatewayId,
+        requestId: crypto.randomUUID(),
+        action: 'os.exec',
+        payload: { deviceId: 0, payload: { command: 'whoami' } },
+      }
+    )));
+    await rejectedAction;
+
+    const listMessage = signed(clientKeys.privateKeyPem, 'gateway.list', clientId);
+    const firstList = nextMessage(clientSocket, (message) => message.type === 'gateway.list.result');
+    clientSocket.send(JSON.stringify(listMessage));
+    await firstList;
+
+    const replayRejected = nextMessage(clientSocket, (message) => (
+      message.type === 'error' && message.code === 'REPLAY_DETECTED'
+    ));
+    clientSocket.send(JSON.stringify(listMessage));
+    await replayRejected;
+  } finally {
+    try { gatewaySocket?.close(); } catch (_) {}
+    try { clientSocket?.close(); } catch (_) {}
+    await relay.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
