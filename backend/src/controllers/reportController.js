@@ -87,6 +87,45 @@ function maxReportRows() {
   return Number.isFinite(configured) ? Math.min(Math.max(configured, 1000), 1000000) : 100000;
 }
 
+function sortReportRows(rows, { field = 'employee', direction = 'asc', rowType = 'daily' } = {}) {
+  const sortField = ['employee', 'date', 'department', 'status', 'hours'].includes(field)
+    ? field
+    : 'employee';
+  const sortDirection = direction === 'desc' ? -1 : 1;
+
+  return [...rows].sort((left, right) => {
+    const valueFor = (row) => {
+      if (sortField === 'employee') return String(row.emp_name || '').toLowerCase();
+      if (sortField === 'date') return row.date || '';
+      if (sortField === 'department') return String(row.department_name || '').toLowerCase();
+      if (sortField === 'status') return String(row.status_label || row.category || '').toLowerCase();
+      if (sortField === 'hours') {
+        if (rowType === 'summary') return Number(row.total_hours || 0);
+        if (rowType === 'daily') return Number(row.row?.working_hours || 0);
+        return 0;
+      }
+      return '';
+    };
+
+    const a = valueFor(left);
+    const b = valueFor(right);
+    let result;
+    if (typeof a === 'number' && typeof b === 'number') result = a - b;
+    else result = String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+
+    if (result === 0 && sortField !== 'employee') {
+      result = String(left.emp_name || '').localeCompare(String(right.emp_name || ''), undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      });
+    }
+    if (result === 0 && rowType !== 'summary' && sortField !== 'date') {
+      result = String(left.date || '').localeCompare(String(right.date || ''));
+    }
+    return result * sortDirection;
+  });
+}
+
 function validateReportVolume(startDate, endDate, { department_id, employee_id } = {}) {
   let sql = `
     SELECT COUNT(*) AS count
@@ -769,46 +808,11 @@ async function exportMonthlySummary(req, res) {
     });
 
     const reportView = ['details', 'summary', 'raw'].includes(view) ? view : 'details';
-    const sortField = ['employee', 'date', 'department', 'status', 'hours'].includes(sort_by)
-      ? sort_by
-      : 'employee';
-    const sortDirection = sort_dir === 'desc' ? -1 : 1;
+    const sortOptions = { field: sort_by, direction: sort_dir };
 
-    const sortReportRows = (rows, rowType) => [...rows].sort((left, right) => {
-      const valueFor = (row) => {
-        if (sortField === 'employee') return String(row.emp_name || '').toLowerCase();
-        if (sortField === 'date') return row.date || '';
-        if (sortField === 'department') return String(row.department_name || '').toLowerCase();
-        if (sortField === 'status') return String(row.status_label || row.category || '').toLowerCase();
-        if (sortField === 'hours') {
-          if (rowType === 'summary') return Number(row.total_hours || 0);
-          if (rowType === 'daily') return Number(row.row?.working_hours || 0);
-          return 0;
-        }
-        return '';
-      };
-
-      const a = valueFor(left);
-      const b = valueFor(right);
-      let result;
-      if (typeof a === 'number' && typeof b === 'number') result = a - b;
-      else result = String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
-
-      if (result === 0 && sortField !== 'employee') {
-        result = String(left.emp_name || '').localeCompare(String(right.emp_name || ''), undefined, {
-          numeric: true,
-          sensitivity: 'base',
-        });
-      }
-      if (result === 0 && rowType !== 'summary' && sortField !== 'date') {
-        result = String(left.date || '').localeCompare(String(right.date || ''));
-      }
-      return result * sortDirection;
-    });
-
-    const sortedSummaryRows = sortReportRows(period.summary, 'summary');
-    const sortedDailyRows = sortReportRows(period.daily_breakdown, 'daily');
-    const sortedRawRows = sortReportRows(period.raw_punch_log, 'raw');
+    const sortedSummaryRows = sortReportRows(period.summary, { ...sortOptions, rowType: 'summary' });
+    const sortedDailyRows = sortReportRows(period.daily_breakdown, { ...sortOptions, rowType: 'daily' });
+    const sortedRawRows = sortReportRows(period.raw_punch_log, { ...sortOptions, rowType: 'raw' });
 
     const summaryData = sortedSummaryRows.map((row) => ({
       'Employee ID': row.emp_code,
@@ -1013,4 +1017,5 @@ module.exports = {
   resolveExportRange,
   validateReportRange,
   validateReportVolume,
+  sortReportRows,
 };
