@@ -71,6 +71,19 @@ class RelayStore {
     return (this.state.authorizations[gatewayId] || []).includes(clientId);
   }
 
+  clientsForGateway(gatewayId) {
+    return [...(this.state.authorizations[gatewayId] || [])];
+  }
+
+  revoke(gatewayId, clientId) {
+    const current = this.state.authorizations[gatewayId] || [];
+    const next = current.filter((value) => value !== clientId);
+    if (next.length === current.length) return false;
+    this.state.authorizations[gatewayId] = next;
+    this._save();
+    return true;
+  }
+
   gatewaysForClient(clientId) {
     return Object.entries(this.state.authorizations)
       .filter(([, clients]) => clients.includes(clientId))
