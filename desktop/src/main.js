@@ -7,6 +7,8 @@ const APP_NAME = 'AMS Desktop';
 const {
   ensureDesktopDataLayout,
   createDatabaseBackup,
+  needsVersionBackup,
+  recordDesktopVersion,
   queueDatabaseImport,
   applyPendingDatabaseImport,
 } = require('./dataSafety');
@@ -148,10 +150,11 @@ async function initializeRuntime() {
       backupsDir: desktopLayout.backupsDir,
       pendingImportPath: desktopLayout.pendingImportPath,
     });
+
     createDatabaseBackup({
       dbPath: desktopLayout.dbPath,
       backupsDir: desktopLayout.backupsDir,
-      force: false,
+      force: needsVersionBackup(desktopLayout.versionStatePath, app.getVersion()),
       retain: 20,
     });
   }
@@ -182,6 +185,10 @@ async function initializeRuntime() {
   // the first IPC request is accepted.
   if (!getDb()) throw new Error('AMS Desktop database initialization did not complete.');
   warmUpSettings();
+
+  if (desktopLayout) {
+    recordDesktopVersion(desktopLayout.versionStatePath, app.getVersion());
+  }
 
   desktopApi = new DesktopApi();
 }
