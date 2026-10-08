@@ -100,6 +100,7 @@ class ZKTecoDevice {
           const m = mapZkState(r.state);
           return {
             enrollId: r.user_id,
+            deviceRecordId: r.uid ?? null,
             verifyMode: r.type,
             inOutMode: r.state,
             checkTime: r.record_time,
@@ -134,6 +135,7 @@ class ZKTecoDevice {
           const m = mapZkState(data.state);
           const event = {
             enrollId: String(data.user_id),
+            deviceRecordId: data.uid ?? null,
             verifyMode: data.type,
             inOutMode: data.state,
             checkTime: data.record_time,
