@@ -2,11 +2,33 @@ const { getDb } = require('../config/database');
 function db() { return getDb(); }
 const deviceRepository = require('../repositories/deviceRepository');
 const connectionManager = require('../services/device/connectionManager');
+const bridgeHub = require('../services/device/bridgeHub');
 const { getCachedSettings } = require('../services/settings');
 const { startAutoSync, stopAutoSync, getAutoSyncStatus } = require('../services/device/syncService');
 const { parseId, isValidIp } = require('../utils/validate');
 const { testConnection, normalizePort, getDeviceInformation, managedConnectionTestResult } = require('../services/device/deviceDiagnostics');
 
+
+
+function bridgeStatus(req, res) {
+  const transport = String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase();
+  if (transport !== 'bridge') {
+    return res.json({
+      bridge: {
+        required: false,
+        connected: null,
+        transport,
+      },
+    });
+  }
+
+  return res.json({
+    bridge: {
+      required: true,
+      ...bridgeHub.getStatus(),
+    },
+  });
+}
 
 async function testDeviceConnection(req, res) {
   try {
@@ -274,6 +296,7 @@ async function toggleAutoSync(req, res) {
 }
 
 module.exports = {
+  bridgeStatus,
   listDevices, createDevice, updateDevice, deleteDevice,
   testDeviceConnection, testSavedDeviceConnection,
   connectDevice, disconnectDevice, deviceStatus, deviceInfo,
