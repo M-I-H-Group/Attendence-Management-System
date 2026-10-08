@@ -333,12 +333,12 @@ async function exportAttendance(req, res) {
         e.first_name || ' ' || e.last_name AS emp_name,
         d.name AS department_name,
         e.designation,
+        e.hire_date, e.created_at,
         e.shift_start, e.shift_end, e.late_threshold_minutes
       FROM attendance_records ar
       JOIN employees e ON ar.employee_id = e.id
       LEFT JOIN departments d ON e.department_id = d.id
       WHERE ar.check_time >= ? AND ar.check_time <= ?
-        AND DATE(ar.check_time) >= COALESCE(e.hire_date, DATE(e.created_at))
     `;
     const rawParams = [effectiveStart, effectiveEnd];
     const selfId = await selfEmployeeId(req);
@@ -354,6 +354,10 @@ async function exportAttendance(req, res) {
     for (const rec of allRecords) {
       const d = new Date(rec.check_time);
       const dateKey = dateToStr(d);
+      const joinDate = effectiveJoinDate(rec);
+      // Raw exports preserve every stored punch. Organized summaries apply the
+      // employee eligibility rule and therefore ignore pre-join evidence.
+      if (joinDate && dateKey < joinDate) continue;
       const key = `${rec.employee_id}|${dateKey}`;
       if (!groups[key]) {
         groups[key] = {
