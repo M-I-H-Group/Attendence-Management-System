@@ -2378,3 +2378,31 @@ Local migration requirement:
 - restore the old tracked copy on the old branch only to allow a clean checkout
 - switch to Phase F
 - copy the backed-up live database back to `backend/data/ams.db`; it will then remain ignored/untracked
+
+
+## AMS Bridge Desktop — development branch
+
+Branch: `feature/ams-bridge-desktop-design`
+
+This work is intentionally isolated from the Phase A-F deployment branch.
+
+Implemented development slice:
+- reusable `BridgeRuntime` extracted from the existing CLI bridge
+- CLI bridge retained as a fallback and moved onto the shared runtime
+- Electron Windows companion scaffold under `bridge-desktop/`
+- protected bridge-key persistence through Electron `safeStorage`
+- tray/minimize behavior and start-with-Windows option
+- connect/reconnect/disconnect status controls
+- local non-destructive K40 diagnostic
+- secret-redacted desktop logs
+- protocol hello metadata (protocol/app version, machine name, platform)
+- authenticated `GET /api/devices/bridge/status`
+- bridge-mode-only status banner on the Devices page
+- bridge runtime and bridge-hub metadata tests
+
+Verification state:
+- source changes are committed on the feature branch
+- backend + frontend + desktop checks have NOT yet been executed locally for this branch
+- Windows installer has NOT yet been produced
+- real K40 validation remains deferred until hardware is available
+- do not merge this feature branch into the Phase F release branch until the new tests and desktop build pass
