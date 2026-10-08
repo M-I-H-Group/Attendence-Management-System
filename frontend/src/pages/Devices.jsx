@@ -413,9 +413,18 @@ export default function Devices() {
               </p>
             </div>
           </div>
-          <Badge variant={bridgeStatus.connected ? 'green' : 'yellow'} dot={bridgeStatus.connected}>
-            {bridgeStatus.connected ? 'Bridge online' : 'Bridge required'}
-          </Badge>
+          <div className="flex items-center gap-2">
+            <a
+              href="/downloads/AMS-Bridge-Setup.exe"
+              className="btn-secondary btn-sm"
+              download
+            >
+              Download AMS Bridge
+            </a>
+            <Badge variant={bridgeStatus.connected ? 'green' : 'yellow'} dot={bridgeStatus.connected}>
+              {bridgeStatus.connected ? 'Bridge online' : 'Bridge required'}
+            </Badge>
+          </div>
         </div>
       )}
 
