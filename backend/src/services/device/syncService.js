@@ -8,6 +8,7 @@ const { buildAttendanceEventDto } = require('../attendanceEventDto');
 const { resyncPunchedEmployees } = require('../sandwichSync');
 
 const deviceLocks = new Map();
+const eventListeners = new Set();
 let io = null;
 
 function createMutex() {
@@ -33,8 +34,18 @@ async function withDeviceLock(deviceId, fn) {
 function setSocketIO(socketIO) { io = socketIO; }
 
 function emitEvent(event, data) {
-  if (!io) return;
-  io.to('company').emit(event, data);
+  if (io) io.to('company').emit(event, data);
+  for (const listener of eventListeners) {
+    try { listener(event, data); } catch (error) {
+      console.error('[SyncService] Event listener failed:', error.message);
+    }
+  }
+}
+
+function subscribeEvents(listener) {
+  if (typeof listener !== 'function') throw new Error('Sync event listener must be a function.');
+  eventListeners.add(listener);
+  return () => eventListeners.delete(listener);
 }
 
 function isKnownDeviceState(record) {
@@ -671,7 +682,7 @@ async function shutdown() {
 }
 
 module.exports = {
-  setSocketIO, emitEvent, pullLogsFromDevice, syncLogsToDatabase,
+  setSocketIO, subscribeEvents, emitEvent, pullLogsFromDevice, syncLogsToDatabase,
   importAttendanceFromDevice, startAutoSync, stopAutoSync,
   getAutoSyncStatus, restartAutoSync, shutdown,
   // Exported for isolated contract/integration regression tests.
