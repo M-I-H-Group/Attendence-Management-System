@@ -17,7 +17,11 @@
     "bridge:check": "npm --prefix bridge-desktop run check",
     "bridge:installer": "npm --prefix bridge-desktop run dist:win",
     "release:cpanel": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-cpanel-release.ps1 -BuildBridgeInstaller",
-    "release:cpanel:web-only": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-cpanel-release.ps1"
+    "release:cpanel:web-only": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-cpanel-release.ps1",
+    "desktop:install": "npm --prefix desktop install",
+    "desktop:check": "npm --prefix desktop run check",
+    "desktop:dev": "npm run build && npm --prefix desktop start",
+    "verify:desktop": "npm run verify && npm run desktop:check"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"
