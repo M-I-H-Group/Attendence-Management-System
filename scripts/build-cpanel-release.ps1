@@ -35,6 +35,36 @@ $commit = (git rev-parse --short HEAD).Trim()
 Write-Host "Git branch: $branch"
 Write-Host "Git commit: $commit"
 
+function Ensure-ProjectDependencies {
+  param(
+    [Parameter(Mandatory = $true)][string]$ProjectName,
+    [Parameter(Mandatory = $true)][string]$ProjectPath
+  )
+
+  $nodeModules = Join-Path $ProjectPath 'node_modules'
+  if (Test-Path $nodeModules) {
+    return
+  }
+
+  $lockFile = Join-Path $ProjectPath 'package-lock.json'
+  if (Test-Path $lockFile) {
+    Invoke-Step "Installing $ProjectName dependencies" {
+      npm --prefix $ProjectPath ci
+    }
+  } else {
+    Invoke-Step "Installing $ProjectName dependencies" {
+      npm --prefix $ProjectPath install
+    }
+  }
+}
+
+Ensure-ProjectDependencies -ProjectName 'backend' -ProjectPath (Join-Path $repoRoot 'backend')
+Ensure-ProjectDependencies -ProjectName 'frontend' -ProjectPath (Join-Path $repoRoot 'frontend')
+
+if ($BuildBridgeInstaller) {
+  Ensure-ProjectDependencies -ProjectName 'AMS Bridge' -ProjectPath (Join-Path $repoRoot 'bridge-desktop')
+}
+
 if (-not $SkipVerify) {
   Invoke-Step "Running AMS verification" {
     npm run verify
