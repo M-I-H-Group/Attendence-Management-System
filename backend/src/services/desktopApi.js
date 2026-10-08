@@ -1,0 +1,263 @@
+const attendanceController = require('../controllers/attendanceController');
+const deviceController = require('../controllers/deviceController');
+const settingsController = require('../controllers/settingsController');
+const {
+  PASSWORD_MAX_LENGTH,
+  normalizeUsername,
+  findUserByUsername,
+  verifyPassword,
+  publicUser,
+  createSession,
+  getSessionByToken,
+  destroySession,
+  markLogin,
+  getLoginAttempt,
+  saveLoginAttempt,
+  clearLoginAttempt,
+  cleanupLoginAttempts,
+} = require('./authService');
+
+function desktopLimiterConfig() {
+  const maxAttempts = Math.min(Math.max(Number.parseInt(process.env.AUTH_LOGIN_MAX_ATTEMPTS || '5', 10) || 5, 3), 20);
+  const windowMinutes = Math.min(Math.max(Number.parseInt(process.env.AUTH_LOGIN_WINDOW_MINUTES || '15', 10) || 15, 1), 120);
+  return { maxAttempts, windowMs: windowMinutes * 60 * 1000 };
+}
+
+function response(status = 200, data = null, headers = {}) {
+  return { status, data, headers };
+}
+
+function makeControllerResponse(resolve) {
+  let statusCode = 200;
+  const headers = {};
+  let settled = false;
+
+  const finish = (data = null) => {
+    if (settled) return;
+    settled = true;
+    resolve(response(statusCode, data, headers));
+  };
+
+  return {
+    status(code) {
+      statusCode = Number(code) || 200;
+      return this;
+    },
+    setHeader(name, value) {
+      headers[String(name).toLowerCase()] = value;
+      return this;
+    },
+    json(data) {
+      finish(data);
+      return this;
+    },
+    send(data) {
+      finish(data);
+      return this;
+    },
+    end() {
+      finish(null);
+      return this;
+    },
+  };
+}
+
+async function invokeController(handler, {
+  query = {},
+  params = {},
+  body = {},
+  user = null,
+  auth = null,
+} = {}) {
+  return new Promise((resolve) => {
+    const req = {
+      query,
+      params,
+      body,
+      user,
+      auth,
+      ip: 'desktop',
+      socket: { remoteAddress: 'desktop' },
+      get(name) {
+        if (String(name).toLowerCase() === 'user-agent') return 'AMS Desktop';
+        return undefined;
+      },
+    };
+
+    const res = makeControllerResponse(resolve);
+    const next = (error) => {
+      if (!error) return;
+      resolve(response(error.statusCode || 500, {
+        error: error.message || 'Internal desktop API error',
+      }));
+    };
+
+    Promise.resolve(handler(req, res, next)).catch(next);
+  });
+}
+
+function desktopAttemptState(key, now = Date.now()) {
+  const config = desktopLimiterConfig();
+  const current = getLoginAttempt(key);
+
+  if (current && Number(current.blocked_until) > now) {
+    return {
+      failures: Number(current.failures),
+      startedAt: Number(current.started_at),
+      blockedUntil: Number(current.blocked_until),
+    };
+  }
+
+  if (!current || now - Number(current.started_at) >= config.windowMs || Number(current.blocked_until) > 0) {
+    const fresh = { failures: 0, startedAt: now, blockedUntil: 0 };
+    saveLoginAttempt(key, fresh);
+    return fresh;
+  }
+
+  return {
+    failures: Number(current.failures),
+    startedAt: Number(current.started_at),
+    blockedUntil: Number(current.blocked_until),
+  };
+}
+
+function desktopBlockedForMs(key, now = Date.now()) {
+  const state = desktopAttemptState(key, now);
+  return Math.max(0, state.blockedUntil - now);
+}
+
+function desktopRecordFailure(key, now = Date.now()) {
+  const config = desktopLimiterConfig();
+  const state = desktopAttemptState(key, now);
+  state.failures += 1;
+  if (state.failures >= config.maxAttempts) state.blockedUntil = now + config.windowMs;
+  saveLoginAttempt(key, state);
+  return state;
+}
+
+class DesktopApi {
+  constructor() {
+    this.sessionToken = null;
+  }
+
+  currentSession() {
+    return this.sessionToken ? getSessionByToken(this.sessionToken) : null;
+  }
+
+  async login(body = {}) {
+    const username = normalizeUsername(body.username);
+    const password = typeof body.password === 'string' ? body.password : '';
+
+    if (!username || !password || password.length > PASSWORD_MAX_LENGTH) {
+      return response(400, { error: 'Username and password are required.' });
+    }
+
+    const attemptKey = 'desktop-login';
+    cleanupLoginAttempts(Date.now() - desktopLimiterConfig().windowMs * 2);
+    const blocked = desktopBlockedForMs(attemptKey);
+    if (blocked > 0) {
+      return response(429, {
+        error: 'Too many failed sign-in attempts. Try again later.',
+        code: 'AUTH_RATE_LIMITED',
+        retry_after_seconds: Math.max(1, Math.ceil(blocked / 1000)),
+      });
+    }
+
+    const user = findUserByUsername(username);
+    const passwordOk = await verifyPassword(password, user?.password_hash || '');
+    if (!user || Number(user.is_active) !== 1 || !passwordOk) {
+      desktopRecordFailure(attemptKey);
+      return response(401, {
+        error: 'Invalid username or password.',
+        code: 'INVALID_CREDENTIALS',
+      });
+    }
+
+    clearLoginAttempt(attemptKey);
+    markLogin(user.id);
+    const session = createSession(user.id, {
+      ipAddress: 'desktop',
+      userAgent: 'AMS Desktop',
+    });
+    this.sessionToken = session.token;
+
+    return response(200, {
+      user: publicUser(user),
+      session: { expires_at: session.expiresAt },
+    });
+  }
+
+  me() {
+    const session = this.currentSession();
+    if (!session) {
+      this.sessionToken = null;
+      return response(401, { error: 'Authentication required.', code: 'AUTH_REQUIRED' });
+    }
+    return response(200, {
+      user: session.user,
+      session: { expires_at: session.expiresAt },
+    });
+  }
+
+  logout() {
+    if (this.sessionToken) destroySession(this.sessionToken);
+    this.sessionToken = null;
+    return response(204, null);
+  }
+
+  async request({ method = 'GET', url = '', params = {}, data = {} } = {}) {
+    const verb = String(method || 'GET').toUpperCase();
+    const path = String(url || '').split('?')[0];
+
+    if (verb === 'POST' && path === '/auth/login') return this.login(data);
+    if (verb === 'GET' && path === '/auth/me') return this.me();
+    if (verb === 'POST' && path === '/auth/logout') return this.logout();
+    if (verb === 'GET' && path === '/health') {
+      return response(200, { status: 'ok', runtime: 'desktop-portless' });
+    }
+
+    const session = this.currentSession();
+    if (!session) {
+      this.sessionToken = null;
+      return response(401, { error: 'Authentication required.', code: 'AUTH_REQUIRED' });
+    }
+
+    const context = {
+      query: params || {},
+      body: data || {},
+      user: session.user,
+      auth: {
+        sessionId: session.sessionId,
+        expiresAt: session.expiresAt,
+      },
+    };
+
+    if (verb === 'GET' && path === '/attendance/stats') {
+      return invokeController(attendanceController.getDailyStats, context);
+    }
+    if (verb === 'GET' && path === '/attendance/summary') {
+      return invokeController(attendanceController.getDailySummary, context);
+    }
+    if (verb === 'GET' && path === '/attendance') {
+      return invokeController(attendanceController.listAttendance, context);
+    }
+    if (verb === 'GET' && path === '/settings') {
+      return invokeController(settingsController.getSettings, context);
+    }
+    if (verb === 'GET' && path === '/devices') {
+      return invokeController(deviceController.listDevices, context);
+    }
+
+    return response(501, {
+      error: 'This AMS feature has not been migrated to the portless Desktop transport yet.',
+      code: 'DESKTOP_API_NOT_IMPLEMENTED',
+      method: verb,
+      path,
+    });
+  }
+}
+
+module.exports = {
+  DesktopApi,
+  invokeController,
+};
