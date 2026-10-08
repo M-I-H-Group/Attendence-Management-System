@@ -39,10 +39,10 @@ if (-not $SkipVerify) {
   Invoke-Step "Running AMS verification" {
     npm run verify
   }
-}
-
-Invoke-Step "Building production frontend" {
-  npm --prefix frontend run build
+} else {
+  Invoke-Step "Building production frontend" {
+    npm --prefix frontend run build
+  }
 }
 
 if ($BuildBridgeInstaller) {
