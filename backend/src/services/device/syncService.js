@@ -2,7 +2,9 @@ const { getDb, saveDatabase } = require('../../config/database');
 function db() { return getDb(); }
 const connectionManager = require('./connectionManager');
 const deviceEventRepository = require('../../repositories/deviceEventRepository');
-const { getCachedSettings, getTimezoneOffset } = require('../settings');
+const attendanceRepository = require('../../repositories/attendanceRepository');
+const { getCachedSettings, getTimezoneOffset, getDuplicatePunchGapMs } = require('../settings');
+const { buildAttendanceEventDto } = require('../attendanceEventDto');
 const { resyncPunchedEmployees } = require('../sandwichSync');
 
 const deviceLocks = new Map();
@@ -44,7 +46,105 @@ function isKnownDeviceState(record) {
   return Number.isInteger(numericState) && numericState >= 0 && numericState <= 5;
 }
 
-async function syncSingleRecord(record, deviceConfig, timezone) {
+function deviceInfoPayload(deviceConfig) {
+  return {
+    id: deviceConfig.id,
+    name: deviceConfig.name,
+    ip: deviceConfig.ip_address,
+    model: deviceConfig.model || null,
+  };
+}
+
+function employeeForDeviceLog(outcome) {
+  if (outcome?.employee) return outcome.employee;
+  const dto = outcome?.record;
+  if (!dto) return null;
+  return {
+    id: dto.employee_id,
+    employee_id: dto.emp_code,
+    first_name: dto.emp_name,
+    last_name: '',
+  };
+}
+
+function buildDeviceLogRecord(raw, normalizedCheckTime, outcome = {}) {
+  const employee = employeeForDeviceLog(outcome);
+  const employeeName = employee
+    ? String(`${employee.first_name || ''} ${employee.last_name || ''}`).trim()
+    : null;
+
+  return {
+    ...raw,
+    enrollId: raw?.enrollId != null ? String(raw.enrollId) : '',
+    checkTime: raw?.checkTime,
+    normalizedCheckTime,
+    checkType: raw?.checkType || null,
+    isOvertime: !!raw?.isOvertime,
+    employeeId: employee?.id ?? null,
+    employeeCode: employee?.employee_id ?? outcome?.record?.emp_code ?? null,
+    employeeName: employeeName || outcome?.record?.emp_name || null,
+    ingestStatus: outcome.status || 'pending',
+    ingestKey: outcome.ingestKey || null,
+    attendanceRecordId: outcome.record?.id ?? outcome.attendanceRecordId ?? null,
+    diagnostic: outcome.error || null,
+  };
+}
+
+function buildEmployeeSummary(records) {
+  const grouped = new Map();
+  for (const record of records) {
+    const enrollId = String(record.enrollId || '');
+    if (!grouped.has(enrollId)) {
+      grouped.set(enrollId, {
+        enrollId,
+        employeeName: record.employeeName || null,
+        employeeCode: record.employeeCode || null,
+        total: 0,
+        checkIns: 0,
+        checkOuts: 0,
+        unknownStates: 0,
+        uniqueDays: 0,
+        firstDate: null,
+        lastDate: null,
+        _days: new Set(),
+      });
+    }
+    const row = grouped.get(enrollId);
+    row.total += 1;
+    if (record.checkType === 'check_in') row.checkIns += 1;
+    else if (record.checkType === 'check_out') row.checkOuts += 1;
+    else row.unknownStates += 1;
+
+    const date = String(record.normalizedCheckTime || record.checkTime || '').slice(0, 10);
+    if (date) {
+      row._days.add(date);
+      if (!row.firstDate || date < row.firstDate) row.firstDate = date;
+      if (!row.lastDate || date > row.lastDate) row.lastDate = date;
+    }
+    if (!row.employeeName && record.employeeName) row.employeeName = record.employeeName;
+    if (!row.employeeCode && record.employeeCode) row.employeeCode = record.employeeCode;
+  }
+
+  return Array.from(grouped.values())
+    .map((row) => {
+      const result = { ...row, uniqueDays: row._days.size };
+      delete result._days;
+      return result;
+    })
+    .sort((a, b) => String(a.enrollId).localeCompare(String(b.enrollId), undefined, { numeric: true }));
+}
+
+function buildLogSummary(records) {
+  return {
+    totalRecords: records.length,
+    totalEmployees: new Set(records.map((record) => String(record.enrollId || ''))).size,
+    totalCheckIns: records.filter((record) => record.checkType === 'check_in').length,
+    totalCheckOuts: records.filter((record) => record.checkType === 'check_out').length,
+    totalUnknownStates: records.filter((record) => !record.checkType).length,
+  };
+}
+
+async function syncSingleRecord(record, deviceConfig, timezone, settings = getCachedSettings()) {
   const offsetMinutes = getTimezoneOffset(timezone || 'Asia/Kathmandu', record.checkTime);
   const pad = n => String(n).padStart(2, '0');
   const toSqliteDate = (dt) => {
@@ -61,19 +161,35 @@ async function syncSingleRecord(record, deviceConfig, timezone) {
 
   const sqliteDate = toSqliteDate(record.checkTime);
   const staged = deviceEventRepository.stage(record, deviceConfig, sqliteDate);
+  const baseOutcome = {
+    ingestKey: staged.ingest_key,
+    normalizedCheckTime: sqliteDate,
+  };
 
-  if (!staged.is_new && ['imported', 'duplicate', 'unknown_state'].includes(staged.ingest_status)) {
-    return null;
+  if (!staged.is_new && staged.ingest_status === 'imported') {
+    const existing = staged.attendance_record_id
+      ? attendanceRepository.findById(staged.attendance_record_id)
+      : null;
+    const dto = existing ? buildAttendanceEventDto(existing, deviceInfoPayload(deviceConfig)) : null;
+    return { ...baseOutcome, status: 'duplicate', record: dto, attendanceRecordId: staged.attendance_record_id || null };
+  }
+  if (!staged.is_new && staged.ingest_status === 'duplicate') {
+    return { ...baseOutcome, status: 'duplicate', attendanceRecordId: staged.attendance_record_id || null };
+  }
+  if (!staged.is_new && staged.ingest_status === 'unknown_state') {
+    return { ...baseOutcome, status: 'unknown_state', error: staged.error_message || null };
   }
 
-  if (!isKnownDeviceState(record)) {
-    deviceEventRepository.markStatus(staged.ingest_key, 'unknown_state', {
-      errorMessage: `Unsupported ZKTeco punch state: ${record?.inOutMode ?? record?.state ?? 'unknown'}`,
-    });
-    return null;
+  if (!isKnownDeviceState(record) || !['check_in', 'check_out'].includes(record.checkType)) {
+    const message = `Unsupported ZKTeco punch state: ${record?.inOutMode ?? record?.state ?? 'unknown'}`;
+    deviceEventRepository.markStatus(staged.ingest_key, 'unknown_state', { errorMessage: message });
+    return { ...baseOutcome, status: 'unknown_state', error: message };
   }
 
-  const mappedEmp = deviceConfig?.id
+  // Device punches are resolved only through the per-device mapping table.
+  // A global enroll-ID fallback is intentionally avoided because the same
+  // enroll ID can represent different people on different terminals.
+  const emp = deviceConfig?.id
     ? db().prepare(
         `SELECT e.id, e.first_name, e.last_name, e.employee_id, e.device_enroll_id
            FROM device_user_mapping dum
@@ -86,95 +202,86 @@ async function syncSingleRecord(record, deviceConfig, timezone) {
       ).get(deviceConfig.id, String(record.enrollId))
     : null;
 
-  const emp = mappedEmp || db().prepare(
-    `SELECT id, first_name, last_name, employee_id, device_enroll_id
-       FROM employees
-      WHERE archived_at IS NULL
-        AND is_active = 1
-        AND (device_enroll_id = ? OR employee_id = ?)
-      LIMIT 1`
-  ).get(record.enrollId, record.enrollId);
-
   if (!emp) {
-    deviceEventRepository.markStatus(staged.ingest_key, 'unmatched', {
-      errorMessage: `No active employee mapping for enroll ID ${record.enrollId}`,
-    });
-    return null;
+    const message = `No active device mapping for enroll ID ${record.enrollId}`;
+    deviceEventRepository.markStatus(staged.ingest_key, 'unmatched', { errorMessage: message });
+    return { ...baseOutcome, status: 'unmatched', error: message };
   }
 
   const incomingType = record.checkType;
   const incomingOvertime = record.isOvertime ? 1 : 0;
 
-  const dup = db().prepare(
+  const exact = db().prepare(
     'SELECT id FROM attendance_records WHERE employee_id = ? AND check_time = ? AND check_type = ? AND is_overtime = ? LIMIT 1'
   ).get(emp.id, sqliteDate, incomingType, incomingOvertime);
-  if (dup) {
+  if (exact) {
     deviceEventRepository.markStatus(staged.ingest_key, 'duplicate', {
       employeeId: emp.id,
-      attendanceRecordId: dup.id,
+      attendanceRecordId: exact.id,
       checkType: incomingType,
       isOvertime: incomingOvertime,
     });
-    return null;
+    return { ...baseOutcome, status: 'duplicate', employee: emp, attendanceRecordId: exact.id };
   }
 
-  const cooldownMin = 1;
-  const checkTimestamp = new Date(sqliteDate).getTime();
-  const windowStart = Number.isFinite(checkTimestamp)
-    ? new Date(checkTimestamp - cooldownMin * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ')
-    : sqliteDate;
-  const nearDup = db().prepare(
-    'SELECT id FROM attendance_records WHERE employee_id = ? AND check_time >= ? AND check_time <= ? AND check_type = ? LIMIT 1'
-  ).get(emp.id, windowStart, sqliteDate, incomingType);
-  if (nearDup) {
-    deviceEventRepository.markStatus(staged.ingest_key, 'duplicate', {
-      employeeId: emp.id,
-      attendanceRecordId: nearDup.id,
-      checkType: incomingType,
-      isOvertime: incomingOvertime,
-    });
-    return null;
+  const duplicateGapMs = getDuplicatePunchGapMs(settings);
+  if (duplicateGapMs > 0) {
+    const checkTimestamp = new Date(sqliteDate).getTime();
+    const windowStart = Number.isFinite(checkTimestamp)
+      ? new Date(checkTimestamp - duplicateGapMs).toISOString().slice(0, 19).replace('T', ' ')
+      : sqliteDate;
+    const nearDuplicate = db().prepare(
+      'SELECT id FROM attendance_records WHERE employee_id = ? AND check_time >= ? AND check_time <= ? AND check_type = ? LIMIT 1'
+    ).get(emp.id, windowStart, sqliteDate, incomingType);
+    if (nearDuplicate) {
+      deviceEventRepository.markStatus(staged.ingest_key, 'duplicate', {
+        employeeId: emp.id,
+        attendanceRecordId: nearDuplicate.id,
+        checkType: incomingType,
+        isOvertime: incomingOvertime,
+      });
+      return { ...baseOutcome, status: 'duplicate', employee: emp, attendanceRecordId: nearDuplicate.id };
+    }
   }
-
-  const empName = `${emp.first_name} ${emp.last_name}`;
-  const otLabel = incomingOvertime ? ' (overtime)' : '';
 
   try {
-    const checkType = incomingType === 'check_in' ? 'check_in' : 'check_out';
+    const deviceSerial = record.deviceSerial || record.serialNumber || null;
     const insertResult = db().prepare(
-      'INSERT INTO attendance_records (employee_id, check_time, check_type, is_overtime, device_ip, device_sn, ingest_key, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      `INSERT INTO attendance_records (
+        employee_id, check_time, check_type, is_overtime,
+        device_id, device_ip, device_model, device_serial, device_sn,
+        ingest_key, source
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'device')`
     ).run(
       emp.id,
       sqliteDate,
-      checkType,
+      incomingType,
       incomingOvertime,
+      deviceConfig.id || null,
       deviceConfig.ip_address || null,
-      deviceConfig.id ? String(deviceConfig.id) : null,
-      staged.ingest_key,
-      'device'
+      deviceConfig.model || null,
+      deviceSerial,
+      deviceSerial,
+      staged.ingest_key
     );
 
     deviceEventRepository.markStatus(staged.ingest_key, 'imported', {
       employeeId: emp.id,
       attendanceRecordId: insertResult.lastInsertRowid,
-      checkType,
+      checkType: incomingType,
       isOvertime: incomingOvertime,
     });
 
+    const stored = attendanceRepository.findById(insertResult.lastInsertRowid);
     return {
-      employee_name: empName,
-      employee_code: emp.employee_id,
-      employee_id: emp.id,
-      check_time: sqliteDate,
-      check_type: checkType,
-      is_overtime: incomingOvertime,
-      device_name: deviceConfig.name,
-      device_ip: deviceConfig.ip_address,
-      id: emp.id,
-      message: `Recorded ${checkType}${otLabel} for ${empName}`,
+      ...baseOutcome,
+      status: 'imported',
+      employee: emp,
+      record: buildAttendanceEventDto(stored, deviceInfoPayload(deviceConfig)),
+      attendanceRecordId: insertResult.lastInsertRowid,
     };
-  } catch (err) {
-    if (String(err.message || '').includes('UNIQUE')) {
+  } catch (error) {
+    if (String(error.message || '').includes('UNIQUE')) {
       const existing = db().prepare('SELECT id FROM attendance_records WHERE ingest_key = ? LIMIT 1').get(staged.ingest_key);
       if (existing) {
         deviceEventRepository.markStatus(staged.ingest_key, 'imported', {
@@ -183,19 +290,67 @@ async function syncSingleRecord(record, deviceConfig, timezone) {
           checkType: incomingType,
           isOvertime: incomingOvertime,
         });
-        return null;
+        return { ...baseOutcome, status: 'duplicate', employee: emp, attendanceRecordId: existing.id };
       }
     }
 
     deviceEventRepository.markStatus(staged.ingest_key, 'error', {
       employeeId: emp.id,
-      errorMessage: err.message,
+      errorMessage: error.message,
       checkType: incomingType,
       isOvertime: incomingOvertime,
     });
-    console.error(`[SyncService] Failed to insert attendance for ${empName}:`, err.message);
-    return null;
+    console.error(`[SyncService] Failed to insert attendance for ${emp.first_name} ${emp.last_name}:`, error.message);
+    return { ...baseOutcome, status: 'error', employee: emp, error: error.message };
   }
+}
+
+async function processDeviceLogs(logs, deviceConfig, settings, { emitAttendance = true } = {}) {
+  const timezone = settings.timezone || 'Asia/Kathmandu';
+  const sync = {
+    fetched: logs.length,
+    imported: 0,
+    duplicate: 0,
+    skipped: 0,
+    unmatched: 0,
+    unknown_state: 0,
+    errors: 0,
+  };
+  const importedRecords = [];
+  const records = [];
+
+  for (const log of logs) {
+    const outcome = await syncSingleRecord(log, deviceConfig, timezone, settings);
+    if (outcome.status === 'imported') {
+      sync.imported += 1;
+      importedRecords.push(outcome.record);
+      if (emitAttendance) {
+        emitEvent('attendance:new', {
+          record: outcome.record,
+          deviceInfo: deviceInfoPayload(deviceConfig),
+        });
+      }
+    } else if (outcome.status === 'duplicate') {
+      sync.duplicate += 1;
+      sync.skipped += 1;
+    } else if (outcome.status === 'unmatched') {
+      sync.unmatched += 1;
+    } else if (outcome.status === 'unknown_state') {
+      sync.unknown_state += 1;
+    } else if (outcome.status === 'error') {
+      sync.errors += 1;
+    }
+
+    records.push(buildDeviceLogRecord(log, outcome.normalizedCheckTime, outcome));
+  }
+
+  return {
+    records,
+    importedRecords,
+    summary: buildLogSummary(records),
+    employeeSummary: buildEmployeeSummary(records),
+    sync,
+  };
 }
 
 async function pullLogsFromDevice(deviceId) {
@@ -203,27 +358,29 @@ async function pullLogsFromDevice(deviceId) {
   if (!deviceConfig) return { success: false, error: 'Device not found' };
 
   const settings = getCachedSettings();
-  const timezone = settings.timezone || 'Asia/Kathmandu';
   const connector = await connectionManager.ensureConnected(deviceId, deviceConfig);
-
   const logs = await connector.pullAttendanceLogsFresh();
-  let imported = 0;
-  const importedRecords = [];
+  const processed = await processDeviceLogs(logs, deviceConfig, settings);
 
-  for (const log of logs) {
-    const result = await syncSingleRecord(log, deviceConfig, timezone);
-    if (result) { imported++; importedRecords.push(result); emitEvent('attendance:new', { record: result, deviceInfo: { id: deviceId, name: deviceConfig.name, ip: deviceConfig.ip_address } }); }
-  }
-
-  if (importedRecords.length > 0) {
-    try { await resyncPunchedEmployees(importedRecords); } catch (err) { console.error(`[SyncService] Sandwich resync failed:`, err.message); }
+  if (processed.importedRecords.length > 0) {
+    try {
+      await resyncPunchedEmployees(processed.importedRecords);
+    } catch (error) {
+      console.error('[SyncService] Sandwich resync failed:', error.message);
+    }
   }
 
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
   db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?').run(now, deviceId);
   saveDatabase();
 
-  return { success: true, totalRecords: logs.length, importedRecords: imported, records: importedRecords };
+  return {
+    success: true,
+    records: processed.records,
+    summary: processed.summary,
+    employeeSummary: processed.employeeSummary,
+    sync: processed.sync,
+  };
 }
 
 async function syncLogsToDatabase(deviceId) {
