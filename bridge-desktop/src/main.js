@@ -9,6 +9,7 @@ const {
   shell,
 } = require('electron');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const { BridgeRuntime } = require('../../backend/src/services/device/bridgeRuntime');
@@ -210,6 +211,11 @@ function createRuntime() {
   runtime = new BridgeRuntime({
     url: settings.serverUrl ? bridgeUrlFor(settings.serverUrl) : 'ws://localhost/device-bridge',
     token: settings.token || '',
+    metadata: {
+      appVersion: app.getVersion(),
+      machineName: os.hostname(),
+      platform: process.platform,
+    },
   });
 
   runtime.on('status', broadcastStatus);
