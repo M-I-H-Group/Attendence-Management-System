@@ -1,0 +1,966 @@
+import { useEffect, useMemo, useState } from 'react';
+import api from '../../services/api';
+import { adToBs, bsToAd } from '../../utils/bikramSambat';
+import BsDatePicker from '../../components/ui/BsDatePicker';
+import Button from '../../components/ui/Button';
+import Modal from '../../components/ui/Modal';
+import { Input, Select, Textarea } from '../../components/ui/Input';
+import EmptyState from '../../components/ui/EmptyState';
+import { LoadingScreen } from '../../components/ui/Spinner';
+import { useToast } from '../../context/ToastContext';
+
+const SLOT_META = {
+  check_in: { label: 'CHECK-IN', type: 'IN', optionKey: 'in' },
+  out1: { label: 'OUT 1', type: 'OUT', optionKey: 'out' },
+  in2: { label: 'IN 2', type: 'IN', optionKey: 'in' },
+  out2: { label: 'OUT 2', type: 'OUT', optionKey: 'out' },
+};
+
+const SORTABLE_COLUMNS = [
+  ['employee', 'EMPLOYEE'],
+  ['date', 'DATE (AD)'],
+  ['date_bs', 'NEPALI DATE (BS)'],
+  ['day', 'DAY'],
+  ['check_in', 'CHECK-IN'],
+  ['out1', 'OUT 1'],
+  ['in2', 'IN 2'],
+  ['out2', 'OUT 2'],
+  ['d1', 'D1'],
+  ['d2', 'D2'],
+  ['d3', 'D3'],
+  ['e', 'E'],
+  ['working_hour_excl', 'WORKING HOUR (EXCL. LUNCH)'],
+  ['working_hour_incl', 'TOTAL WORKING HOUR (INCL. LUNCH)'],
+  ['total_diff', 'TOTAL DIFF'],
+];
+
+function isoToDisplay(date) {
+  if (!date) return '—';
+  const [year, month, day] = date.split('-');
+  return `${day}/${month}/${year}`;
+}
+
+function signedTone(value) {
+  if (!value || value === '—') return 'text-slate-400';
+  if (String(value).startsWith('-')) return 'text-red-600';
+  if (String(value).startsWith('0h')) return 'text-slate-400';
+  return 'text-emerald-600';
+}
+
+function timeInput(value) {
+  const match = String(value || '').match(/[ T](\d{2}:\d{2})/);
+  return match ? match[1] : '';
+}
+
+function sortIndicator(sort, field) {
+  if (sort.field !== field) return '↕';
+  return sort.direction === 'asc' ? '↑' : '↓';
+}
+
+function TableHead({ field, label, sort, onSort, className = '' }) {
+  return (
+    <th className={`border-b border-r border-slate-200 bg-slate-50 px-3 py-3 text-center text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500 ${className}`}>
+      <button
+        type="button"
+        onClick={() => onSort(field)}
+        className={`inline-flex items-center gap-1 whitespace-nowrap hover:text-blue-700 ${sort.field === field ? 'text-blue-700' : ''}`}
+      >
+        {label}
+        <span className={sort.field === field ? 'text-blue-500' : 'text-slate-300'}>{sortIndicator(sort, field)}</span>
+      </button>
+    </th>
+  );
+}
+
+function SlotSelect({ record, slot, saving, onChange }) {
+  const meta = SLOT_META[slot];
+  const selected = record.selection_values?.[slot] ?? -1;
+  const autoId = record.auto_selected_slots?.[slot] || 0;
+  const autoTime = record[slot] || '—';
+  const options = record.punch_options?.[meta.optionKey] || [];
+
+  return (
+    <div className="flex min-w-[178px] items-center justify-center gap-1.5">
+      <span className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-extrabold ${
+        meta.type === 'IN' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-600'
+      }`}>
+        {meta.type}
+      </span>
+      <select
+        value={selected === -1 ? '__auto__' : String(selected)}
+        disabled={saving}
+        onChange={(event) => onChange(slot, event.target.value)}
+        className={`min-w-[142px] rounded-lg border px-2.5 py-2 font-mono text-xs font-semibold outline-none transition-colors focus:ring-2 focus:ring-blue-100 disabled:opacity-60 ${
+          selected === 0
+            ? 'border-amber-300 bg-amber-50 text-amber-800'
+            : record.selection_manual
+              ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+              : 'border-slate-200 bg-white text-slate-700'
+        }`}
+        aria-label={`${meta.label} selection for ${record.employee_name} on ${record.date}`}
+      >
+        <option value="__auto__">{autoId ? `Auto · ${autoTime}` : 'Auto · —'}</option>
+        <option value="0">0 · Not used</option>
+        {options.map((option) => (
+          <option key={option.id} value={option.id}>{option.label}</option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+export default function FormattedAttendanceTable({
+  initialFrom,
+  initialTo,
+  initialEmployeeId = '',
+  initialDepartmentId = '',
+  employees = [],
+  departments = [],
+  onAttendanceChanged,
+  onSettingsChanged,
+}) {
+  const toast = useToast();
+  const [draftFrom, setDraftFrom] = useState(initialFrom || '');
+  const [draftTo, setDraftTo] = useState(initialTo || '');
+  const [draftEmployee, setDraftEmployee] = useState(initialEmployeeId || '');
+  const [draftDepartment, setDraftDepartment] = useState(initialDepartmentId || '');
+  const [filters, setFilters] = useState({
+    from: initialFrom || '',
+    to: initialTo || '',
+    employeeId: initialEmployeeId || '',
+    departmentId: initialDepartmentId || '',
+  });
+  const [payload, setPayload] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [tableTab, setTableTab] = useState('table');
+  const [sort, setSort] = useState({ field: 'employee', direction: 'asc' });
+  const [savingRow, setSavingRow] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [addModal, setAddModal] = useState({ open: false, row: null, slot: null });
+  const [manageRow, setManageRow] = useState(null);
+  const [editingPunch, setEditingPunch] = useState(null);
+  const [savingPunch, setSavingPunch] = useState(false);
+  const [addForm, setAddForm] = useState({
+    employee_id: '',
+    date: '',
+    time: '',
+    check_type: 'check_in',
+    notes: '',
+  });
+  const [editForm, setEditForm] = useState({
+    time: '',
+    check_type: 'check_in',
+    notes: '',
+    override_reason: '',
+  });
+  const [deleteReason, setDeleteReason] = useState('');
+  const [settingsForm, setSettingsForm] = useState({
+    shift_start: '09:00',
+    shift_end: '17:00',
+    standard_lunch_minutes: '30',
+    formatted_correction_window_minutes: '10',
+  });
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  useEffect(() => {
+    setDraftFrom(initialFrom || '');
+    setDraftTo(initialTo || '');
+    setDraftEmployee(initialEmployeeId || '');
+    setDraftDepartment(initialDepartmentId || '');
+    setFilters({
+      from: initialFrom || '',
+      to: initialTo || '',
+      employeeId: initialEmployeeId || '',
+      departmentId: initialDepartmentId || '',
+    });
+  }, [initialFrom, initialTo, initialEmployeeId, initialDepartmentId]);
+
+  async function loadData({ silent = false } = {}) {
+    if (!filters.from || !filters.to) return;
+    try {
+      if (!silent) setLoading(true);
+      const params = {
+        from: filters.from,
+        to: filters.to,
+        sort_by: sort.field,
+        sort_dir: sort.direction,
+      };
+      if (filters.employeeId) params.employee_id = filters.employeeId;
+      if (filters.departmentId) params.department_id = filters.departmentId;
+      const response = await api.get('/attendance/formatted', { params });
+      setPayload(response.data);
+      const current = response.data.settings || {};
+      setSettingsForm((previous) => ({
+        ...previous,
+        shift_start: current.shift_start || previous.shift_start,
+        shift_end: current.shift_end || previous.shift_end,
+        standard_lunch_minutes: String(current.standard_lunch_minutes ?? previous.standard_lunch_minutes),
+        formatted_correction_window_minutes: String(current.correction_window_minutes ?? previous.formatted_correction_window_minutes),
+      }));
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Could not load formatted attendance.');
+      if (!silent) setPayload(null);
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadData();
+  }, [filters, sort]);
+
+  function applyFilters() {
+    if (!draftFrom || !draftTo) {
+      toast.error('Choose both From and To dates.');
+      return;
+    }
+    if (draftFrom > draftTo) {
+      toast.error('From date must be before or equal to To date.');
+      return;
+    }
+    setFilters({
+      from: draftFrom,
+      to: draftTo,
+      employeeId: draftEmployee,
+      departmentId: draftDepartment,
+    });
+  }
+
+  function resetFilters() {
+    setDraftFrom(initialFrom || '');
+    setDraftTo(initialTo || '');
+    setDraftEmployee('');
+    setDraftDepartment('');
+    setFilters({
+      from: initialFrom || '',
+      to: initialTo || '',
+      employeeId: '',
+      departmentId: '',
+    });
+    setSort({ field: 'employee', direction: 'asc' });
+  }
+
+  function toggleSort(field) {
+    setSort((current) => ({
+      field,
+      direction: current.field === field && current.direction === 'asc' ? 'desc' : 'asc',
+    }));
+  }
+
+  async function saveSlot(record, slot, value) {
+    const rowKey = `${record.employee_id}|${record.date}`;
+    setSavingRow(rowKey);
+    try {
+      const values = { ...record.selection_values, [slot]: value };
+      await api.put('/attendance/formatted/selection', {
+        employee_id: record.employee_id,
+        date: record.date,
+        check_in: values.check_in ?? -1,
+        out1: values.out1 ?? -1,
+        in2: values.in2 ?? -1,
+        out2: values.out2 ?? -1,
+      });
+      toast.success('Attendance mapping saved.');
+      await loadData({ silent: true });
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Could not save attendance mapping.');
+      await loadData({ silent: true });
+    } finally {
+      setSavingRow('');
+    }
+  }
+
+  function openAddPunch(row = null, slot = null) {
+    const type = slot && SLOT_META[slot]?.type === 'OUT' ? 'check_out' : 'check_in';
+    const fallbackTime = type === 'check_out'
+      ? (row?.shift_end || payload?.settings?.shift_end || '17:00')
+      : (row?.shift_start || payload?.settings?.shift_start || '09:00');
+
+    setAddForm({
+      employee_id: row ? String(row.employee_id) : (filters.employeeId || ''),
+      date: row?.date || filters.to || filters.from,
+      time: fallbackTime,
+      check_type: type,
+      notes: '',
+    });
+    setAddModal({ open: true, row, slot });
+  }
+
+  async function addPunch(event) {
+    event.preventDefault();
+    if (!addForm.employee_id || !addForm.date || !addForm.time) {
+      toast.error('Employee, date and time are required.');
+      return;
+    }
+    setSavingPunch(true);
+    try {
+      await api.post('/attendance', {
+        employee_id: Number(addForm.employee_id),
+        check_time: `${addForm.date} ${addForm.time}:00`,
+        check_type: addForm.check_type,
+        is_overtime: false,
+        notes: addForm.notes.trim() || 'Manual attendance entry from formatted Records table',
+      });
+      setAddModal({ open: false, row: null, slot: null });
+      toast.success('Attendance punch added.');
+      await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Could not add attendance punch.');
+    } finally {
+      setSavingPunch(false);
+    }
+  }
+
+  function startPunchEdit(punch) {
+    setEditingPunch(punch);
+    setEditForm({
+      time: timeInput(punch.check_time),
+      check_type: punch.check_type,
+      notes: punch.notes || '',
+      override_reason: '',
+    });
+    setDeleteReason('');
+  }
+
+  async function savePunchEdit(event) {
+    event.preventDefault();
+    if (!editingPunch || !manageRow || !editForm.time || !editForm.override_reason.trim()) {
+      toast.error('Time and audit reason are required.');
+      return;
+    }
+    setSavingPunch(true);
+    try {
+      await api.put(`/attendance/${editingPunch.id}`, {
+        check_time: `${manageRow.date} ${editForm.time}:00`,
+        check_type: editForm.check_type,
+        notes: editForm.notes || undefined,
+        is_overtime: false,
+        override_reason: editForm.override_reason.trim(),
+      });
+      setEditingPunch(null);
+      toast.success('Attendance punch corrected.');
+      await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
+      const fresh = await api.get('/attendance/formatted', {
+        params: {
+          from: manageRow.date,
+          to: manageRow.date,
+          employee_id: manageRow.employee_id,
+        },
+      });
+      setManageRow(fresh.data.records?.[0] || null);
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Could not update attendance punch.');
+    } finally {
+      setSavingPunch(false);
+    }
+  }
+
+  async function deletePunch() {
+    if (!editingPunch || !deleteReason.trim()) {
+      toast.error('A deletion reason is required.');
+      return;
+    }
+    setSavingPunch(true);
+    try {
+      await api.delete(`/attendance/${editingPunch.id}`, {
+        data: { override_reason: deleteReason.trim() },
+      });
+      setEditingPunch(null);
+      toast.success('Attendance punch deleted.');
+      await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
+      setManageRow(null);
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Could not delete attendance punch.');
+    } finally {
+      setSavingPunch(false);
+    }
+  }
+
+  async function saveSettings(event) {
+    event.preventDefault();
+    setSavingSettings(true);
+    try {
+      const response = await api.put('/settings', {
+        shift_start: settingsForm.shift_start,
+        shift_end: settingsForm.shift_end,
+        standard_lunch_minutes: String(Math.max(0, Number(settingsForm.standard_lunch_minutes) || 0)),
+        formatted_correction_window_minutes: String(Math.max(0, Number(settingsForm.formatted_correction_window_minutes) || 0)),
+      });
+      toast.success('Attendance table settings saved.');
+      onSettingsChanged?.(response.data.settings);
+      await loadData({ silent: true });
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Could not save attendance table settings.');
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function exportTable(format) {
+    setExporting(true);
+    setExportMenuOpen(false);
+    try {
+      const params = {
+        startDate: filters.from,
+        endDate: filters.to,
+        format,
+        sort_by: sort.field,
+        sort_dir: sort.direction,
+      };
+      if (filters.employeeId) params.employee_id = filters.employeeId;
+      if (filters.departmentId) params.department_id = filters.departmentId;
+      const response = await api.get('/reports/export-formatted-attendance', {
+        params,
+        responseType: 'blob',
+      });
+      const blob = new Blob([response.data], {
+        type: format === 'csv'
+          ? 'text/csv'
+          : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `attendance_table_${filters.from}_to_${filters.to}.${format === 'csv' ? 'csv' : 'xlsx'}`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      toast.success(`${format.toUpperCase()} attendance table downloaded.`);
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Attendance table export failed.');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  const rows = payload?.records || [];
+  const summary = payload?.summary || {};
+  const total = payload?.total_row || {};
+  const exceptions = payload?.exceptions || [];
+
+  const sortedEmployees = useMemo(() => [...employees].sort((left, right) => {
+    const leftName = `${left.first_name || ''} ${left.last_name || ''}`.trim();
+    const rightName = `${right.first_name || ''} ${right.last_name || ''}`.trim();
+    return leftName.localeCompare(rightName, undefined, { numeric: true, sensitivity: 'base' });
+  }), [employees]);
+
+  return (
+    <div className="space-y-4">
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="grid gap-3 p-5 md:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_1fr_1.2fr_auto]">
+          <div>
+            <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">From (AD)</label>
+            <input
+              type="date"
+              value={draftFrom}
+              onChange={(event) => setDraftFrom(event.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-400"
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">To (AD)</label>
+            <input
+              type="date"
+              value={draftTo}
+              onChange={(event) => setDraftTo(event.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-400"
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">From (BS)</label>
+            <BsDatePicker
+              value={draftFrom ? adToBs(draftFrom) : ''}
+              onChange={(value) => setDraftFrom(bsToAd(value))}
+              className="w-full"
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">To (BS)</label>
+            <BsDatePicker
+              value={draftTo ? adToBs(draftTo) : ''}
+              onChange={(value) => setDraftTo(bsToAd(value))}
+              className="w-full"
+            />
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
+            <div>
+              <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">Employee</label>
+              <select
+                value={draftEmployee}
+                onChange={(event) => setDraftEmployee(event.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 outline-none focus:border-blue-400"
+              >
+                <option value="">All employees</option>
+                {sortedEmployees.map((employee) => (
+                  <option key={employee.id} value={employee.id}>
+                    {employee.first_name} {employee.last_name} ({employee.employee_id})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">Department</label>
+              <select
+                value={draftDepartment}
+                onChange={(event) => setDraftDepartment(event.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 outline-none focus:border-blue-400"
+              >
+                <option value="">All departments</option>
+                {departments.map((department) => (
+                  <option key={department.id} value={department.id}>{department.name}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="flex min-w-36 flex-col justify-end gap-2">
+            <Button onClick={applyFilters}>🔍 Apply</Button>
+            <Button variant="secondary" onClick={resetFilters}>↺ Reset</Button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5">
+          <div className="flex flex-wrap">
+            {[
+              ['table', 'Attendance Table'],
+              ['settings', 'Settings'],
+              ['exceptions', 'Exceptions / Anomalies'],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTableTab(key)}
+                className={`border-b-2 px-4 py-3 text-sm font-semibold transition-colors ${
+                  tableTab === key
+                    ? 'border-blue-600 text-blue-700'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                {label}
+                {key === 'exceptions' && exceptions.length > 0 && (
+                  <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-700">{exceptions.length}</span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 py-2">
+            <Button size="sm" variant="secondary" onClick={() => openAddPunch()}>
+              + Add Missing Punch
+            </Button>
+            <div className="relative">
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setExportMenuOpen((open) => !open)}
+                loading={exporting}
+              >
+                Export ▾
+              </Button>
+              {exportMenuOpen && !exporting && (
+                <div className="absolute right-0 z-30 mt-2 w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+                  <button type="button" onClick={() => exportTable('xlsx')} className="w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-50">
+                    <span className="block text-sm font-semibold text-slate-900">Excel (.xlsx) · Recommended</span>
+                    <span className="mt-0.5 block text-xs text-slate-500">Formatted and sorted exactly like this attendance table.</span>
+                  </button>
+                  <button type="button" onClick={() => exportTable('csv')} className="w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-50">
+                    <span className="block text-sm font-semibold text-slate-900">CSV (.csv)</span>
+                    <span className="mt-0.5 block text-xs text-slate-500">Plain sorted table data for other systems.</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {tableTab === 'table' && (
+        <>
+          <div className="rounded-xl border border-slate-200 bg-white">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-slate-200 px-5 py-3 text-sm text-slate-500">
+              <span><strong className="text-slate-900">{summary.total_records || 0}</strong> records</span>
+              <span><strong className="text-slate-900">{summary.complete_records || 0}</strong> complete</span>
+              <span className="text-orange-600"><strong>{summary.incomplete_records || 0}</strong> incomplete</span>
+              <span><strong className="text-slate-900">{summary.half_days || 0}</strong> half-days</span>
+              <span><strong className="text-slate-900">{summary.manual_records || 0}</strong> manual mappings</span>
+              <span><strong className="text-slate-900">{summary.total_employees || 0}</strong> employees</span>
+              <span>Range: <strong className="text-slate-900">{summary.date_range?.from || filters.from} → {summary.date_range?.to || filters.to}</strong></span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 bg-slate-50 px-5 py-3 text-xs text-slate-500">
+              <span><strong className="text-emerald-700">● IN fields</strong> show only IN logs.</span>
+              <span><strong className="text-red-600">● OUT fields</strong> show only OUT logs.</span>
+              <span><strong className="text-slate-700">0</strong> = explicitly unused slot.</span>
+              <span><strong className="text-slate-700">Auto</strong> = device-derived mapping.</span>
+              <span>Select <strong>0 + 0 + In 2 + Out 2</strong> for a second-half-day record.</span>
+            </div>
+          </div>
+
+          {loading ? (
+            <div className="card"><LoadingScreen message="Loading formatted attendance..." /></div>
+          ) : rows.length === 0 ? (
+            <div className="card">
+              <EmptyState
+                title="No formatted attendance rows"
+                message="No regular attendance punches were found in this range. Use Add Missing Punch to create a manual entry."
+              />
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+              <div className="overflow-x-auto">
+                <table className="min-w-[2140px] w-full border-collapse">
+                  <thead>
+                    <tr>
+                      {SORTABLE_COLUMNS.slice(0, 4).map(([field, label]) => (
+                        <TableHead
+                          key={field}
+                          field={field}
+                          label={label}
+                          sort={sort}
+                          onSort={toggleSort}
+                          className={field === 'employee' ? 'sticky left-0 z-20 min-w-[230px]' : ''}
+                        />
+                      ))}
+                      {SORTABLE_COLUMNS.slice(4).map(([field, label]) => (
+                        <TableHead key={field} field={field} label={label} sort={sort} onSort={toggleSort} />
+                      ))}
+                      <th className="border-b border-slate-200 bg-slate-50 px-3 py-3 text-right text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500">ACTIONS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((record) => {
+                      const rowKey = `${record.employee_id}|${record.date}`;
+                      const saving = savingRow === rowKey;
+                      const rowTone = record.incomplete
+                        ? 'bg-amber-100/70'
+                        : record.selection_manual
+                          ? 'bg-indigo-50/60'
+                          : 'bg-white';
+
+                      return (
+                        <tr key={rowKey} className={`${rowTone} hover:bg-blue-50/40`}>
+                          <td className="sticky left-0 z-10 border-b border-r border-slate-200 bg-inherit px-4 py-3">
+                            <div className="flex items-center gap-3">
+                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-600">
+                                {(record.employee_name || '?')[0]?.toUpperCase()}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-semibold text-slate-900">{record.employee_name}</p>
+                                <p className="mt-0.5 font-mono text-[10px] text-slate-400">
+                                  ID {record.emp_code}{record.department_name ? <span className="font-sans"> · {record.department_name}</span> : null}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="border-b border-r border-slate-200 px-3 py-3 text-center">
+                            <p className="font-mono text-xs font-semibold text-slate-700">{isoToDisplay(record.date)}</p>
+                            <span className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              record.incomplete ? 'bg-amber-50 text-amber-700' : 'bg-blue-50 text-blue-700'
+                            }`}>
+                              {record.selection_note}
+                            </span>
+                          </td>
+                          <td className="border-b border-r border-slate-200 px-3 py-3 text-center font-mono text-xs font-semibold text-slate-700">{record.date_bs}</td>
+                          <td className="border-b border-r border-slate-200 px-3 py-3 text-center text-xs text-slate-600">{record.day}</td>
+
+                          {['check_in', 'out1', 'in2', 'out2'].map((slot) => (
+                            <td key={slot} className="border-b border-r border-slate-200 px-2 py-2 text-center">
+                              <SlotSelect
+                                record={record}
+                                slot={slot}
+                                saving={saving}
+                                onChange={(changedSlot, value) => saveSlot(record, changedSlot, value)}
+                              />
+                            </td>
+                          ))}
+
+                          {[
+                            ['d1', record.d1],
+                            ['d2', record.d2],
+                            ['d3', record.d3],
+                            ['e', record.e],
+                            ['working_hour_excl', record.working_hour_excl],
+                            ['working_hour_incl', record.working_hour_incl],
+                            ['total_diff', record.total_diff],
+                          ].map(([key, value]) => (
+                            <td key={key} className={`border-b border-r border-slate-200 px-3 py-3 text-center font-mono text-xs font-bold ${record.incomplete ? 'text-slate-400' : signedTone(value)}`}>
+                              {record.incomplete ? '—' : (value || '—')}
+                            </td>
+                          ))}
+
+                          <td className="border-b border-slate-200 px-3 py-3 text-right">
+                            <div className="flex justify-end gap-2">
+                              <Button size="xs" variant="ghost" onClick={() => openAddPunch(record)}>
+                                + Punch
+                              </Button>
+                              <Button size="xs" variant="secondary" onClick={() => setManageRow(record)}>
+                                Manage
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-slate-900 text-white">
+                      <td colSpan="8" className="px-4 py-3 text-sm font-bold">TOTAL</td>
+                      {[total.d1, total.d2, total.d3, total.e, total.working_hour_excl, total.working_hour_incl, total.total_diff].map((value, index) => (
+                        <td key={index} className={`border-l border-slate-700 px-3 py-3 text-center font-mono text-xs font-bold ${signedTone(value).replace('text-slate-400', 'text-slate-200')}`}>
+                          {value || '—'}
+                        </td>
+                      ))}
+                      <td />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {tableTab === 'settings' && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-5">
+            <h3 className="text-base font-semibold text-slate-950">Attendance table calculation settings</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              D1/D2/D3/E use these global defaults. Employee-specific shift start/end values still take priority for that employee.
+            </p>
+          </div>
+          <form onSubmit={saveSettings} className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <Input
+              label="Standard Check-in"
+              type="time"
+              value={settingsForm.shift_start}
+              onChange={(event) => setSettingsForm((current) => ({ ...current, shift_start: event.target.value }))}
+            />
+            <Input
+              label="Standard Check-out"
+              type="time"
+              value={settingsForm.shift_end}
+              onChange={(event) => setSettingsForm((current) => ({ ...current, shift_end: event.target.value }))}
+            />
+            <Input
+              label="Standard Lunch (minutes)"
+              type="number"
+              min="0"
+              max="240"
+              value={settingsForm.standard_lunch_minutes}
+              onChange={(event) => setSettingsForm((current) => ({ ...current, standard_lunch_minutes: event.target.value }))}
+            />
+            <Input
+              label="Auto-mapping correction window (minutes)"
+              type="number"
+              min="0"
+              max="60"
+              value={settingsForm.formatted_correction_window_minutes}
+              onChange={(event) => setSettingsForm((current) => ({ ...current, formatted_correction_window_minutes: event.target.value }))}
+            />
+            <div className="md:col-span-2 xl:col-span-4 flex justify-end">
+              <Button type="submit" loading={savingSettings}>Save Settings</Button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {tableTab === 'exceptions' && (
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          {exceptions.length === 0 ? (
+            <EmptyState title="No attendance anomalies" message="The automatic four-slot mapping found no anomalies in this range." />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="table min-w-[900px]">
+                <thead>
+                  <tr>
+                    <th className="th">Date</th>
+                    <th className="th">Employee</th>
+                    <th className="th">Time</th>
+                    <th className="th">Type</th>
+                    <th className="th">Slot</th>
+                    <th className="th">Reason</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {exceptions.map((exception, index) => (
+                    <tr key={`${exception.employee_id}-${exception.date}-${exception.timestamp}-${index}`} className="tr-hover">
+                      <td className="td font-mono text-xs">{exception.date}<span className="block text-[10px] text-slate-400">{exception.date_bs}</span></td>
+                      <td className="td"><span className="font-medium text-slate-800">{exception.employee_name}</span><span className="ml-2 font-mono text-[10px] text-slate-400">{exception.emp_code}</span></td>
+                      <td className="td font-mono text-xs">{timeInput(exception.timestamp) || '—'}</td>
+                      <td className="td text-xs">{exception.type || '—'}</td>
+                      <td className="td font-mono text-xs">{exception.slot || '—'}</td>
+                      <td className="td text-sm text-slate-600">{exception.reason}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      <Modal
+        open={addModal.open}
+        title="Add missing attendance punch"
+        subtitle={addModal.row ? `${addModal.row.employee_name} · ${addModal.row.date}` : 'Create a punch that was not logged by the device'}
+        onClose={() => !savingPunch && setAddModal({ open: false, row: null, slot: null })}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setAddModal({ open: false, row: null, slot: null })} disabled={savingPunch}>Cancel</Button>
+            <Button type="submit" form="formattedAddPunch" loading={savingPunch}>Add Punch</Button>
+          </>
+        }
+      >
+        <form id="formattedAddPunch" onSubmit={addPunch} className="space-y-4">
+          <Select
+            label="Employee *"
+            value={addForm.employee_id}
+            onChange={(event) => setAddForm((current) => ({ ...current, employee_id: event.target.value }))}
+            disabled={!!addModal.row}
+            required
+          >
+            <option value="">Select employee</option>
+            {sortedEmployees.map((employee) => (
+              <option key={employee.id} value={employee.id}>
+                {employee.first_name} {employee.last_name} ({employee.employee_id})
+              </option>
+            ))}
+          </Select>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input
+              label="Date *"
+              type="date"
+              value={addForm.date}
+              onChange={(event) => setAddForm((current) => ({ ...current, date: event.target.value }))}
+              required
+            />
+            <Input
+              label="Time *"
+              type="time"
+              value={addForm.time}
+              onChange={(event) => setAddForm((current) => ({ ...current, time: event.target.value }))}
+              required
+            />
+          </div>
+          <Select
+            label="Punch type *"
+            value={addForm.check_type}
+            onChange={(event) => setAddForm((current) => ({ ...current, check_type: event.target.value }))}
+          >
+            <option value="check_in">Check In</option>
+            <option value="check_out">Check Out</option>
+          </Select>
+          <Textarea
+            label="Reason / notes"
+            rows={3}
+            value={addForm.notes}
+            onChange={(event) => setAddForm((current) => ({ ...current, notes: event.target.value }))}
+            placeholder="Example: Employee forgot to check out; confirmed with supervisor."
+          />
+        </form>
+      </Modal>
+
+      <Modal
+        open={!!manageRow}
+        title="Manage attendance punches"
+        subtitle={manageRow ? `${manageRow.employee_name} · ${manageRow.emp_code} · ${manageRow.date}` : ''}
+        onClose={() => {
+          if (!savingPunch) {
+            setManageRow(null);
+            setEditingPunch(null);
+          }
+        }}
+        width="max-w-3xl"
+      >
+        {manageRow && (
+          <div className="space-y-5">
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-slate-500">Edit a wrong time/type, or add a punch that the device missed.</p>
+              <Button size="sm" onClick={() => openAddPunch(manageRow)}>+ Add Punch</Button>
+            </div>
+
+            <div className="overflow-hidden rounded-xl border border-slate-200">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th className="th">Time</th>
+                    <th className="th">Type</th>
+                    <th className="th">Source</th>
+                    <th className="th">Notes</th>
+                    <th className="th text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(manageRow.punches || []).map((punch) => (
+                    <tr key={punch.id} className="tr-hover">
+                      <td className="td font-mono text-xs">{punch.time}</td>
+                      <td className="td"><span className={punch.check_type === 'check_in' ? 'badge-green' : 'badge-blue'}>{punch.check_type === 'check_in' ? 'Check In' : 'Check Out'}</span></td>
+                      <td className="td text-xs text-slate-500">{punch.verification_type} · {punch.source}</td>
+                      <td className="td text-xs text-slate-500">{punch.notes || '—'}</td>
+                      <td className="td text-right"><Button size="xs" variant="secondary" onClick={() => startPunchEdit(punch)}>Edit</Button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {editingPunch && (
+              <form onSubmit={savePunchEdit} className="space-y-4 rounded-xl border border-blue-100 bg-blue-50/50 p-4">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-semibold text-slate-900">Correct punch #{editingPunch.id}</h4>
+                  <button type="button" onClick={() => setEditingPunch(null)} className="text-xs font-medium text-slate-500 hover:text-slate-800">Close editor</button>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Input
+                    label="Time *"
+                    type="time"
+                    value={editForm.time}
+                    onChange={(event) => setEditForm((current) => ({ ...current, time: event.target.value }))}
+                    required
+                  />
+                  <Select
+                    label="Punch type *"
+                    value={editForm.check_type}
+                    onChange={(event) => setEditForm((current) => ({ ...current, check_type: event.target.value }))}
+                  >
+                    <option value="check_in">Check In</option>
+                    <option value="check_out">Check Out</option>
+                  </Select>
+                </div>
+                <Textarea
+                  label="Notes"
+                  rows={2}
+                  value={editForm.notes}
+                  onChange={(event) => setEditForm((current) => ({ ...current, notes: event.target.value }))}
+                />
+                <Textarea
+                  label="Audit reason *"
+                  rows={2}
+                  value={editForm.override_reason}
+                  onChange={(event) => setEditForm((current) => ({ ...current, override_reason: event.target.value }))}
+                  placeholder="Why is this device/manual punch being corrected?"
+                  required
+                />
+                <div className="flex flex-wrap items-end justify-between gap-3 border-t border-blue-100 pt-3">
+                  <div className="min-w-64 flex-1">
+                    <Input
+                      label="Deletion reason"
+                      value={deleteReason}
+                      onChange={(event) => setDeleteReason(event.target.value)}
+                      placeholder="Required only if deleting this punch"
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <Button type="button" variant="danger" onClick={deletePunch} disabled={savingPunch}>Delete Punch</Button>
+                    <Button type="submit" loading={savingPunch}>Save Correction</Button>
+                  </div>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
