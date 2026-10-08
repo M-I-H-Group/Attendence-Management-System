@@ -53,6 +53,21 @@ export default function Attendance() {
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [expandedEmp, setExpandedEmp] = useState(null);
   const [exportData, setExportData] = useState('both');
+  const [recordPage, setRecordPage] = useState(1);
+  const [recordPagination, setRecordPagination] = useState({
+    page: 1,
+    page_size: 250,
+    total: 0,
+    total_pages: 1,
+    has_previous: false,
+    has_next: false,
+  });
+  const [recordCounts, setRecordCounts] = useState({
+    total: 0,
+    employees: 0,
+    check_ins: 0,
+    check_outs: 0,
+  });
 
   const [addForm, setAddForm] = useState({
     employee_id: '', check_time: '', check_type: 'check_in', notes: '', is_overtime: false,
@@ -187,7 +202,11 @@ export default function Attendance() {
     }
     try {
       setLoading(true);
-      const params = {};
+      const isRawRecordView = recordView === 'records';
+      const params = {
+        page: isRawRecordView ? recordPage : 1,
+        page_size: isRawRecordView ? 250 : 5000,
+      };
       if (period === 'day' && range.from) params.date = range.from;
       else {
         if (range.from) params.from = range.from;
@@ -196,7 +215,21 @@ export default function Attendance() {
       if (filterEmp) params.employee_id = filterEmp;
       if (filterDept) params.department_id = filterDept;
       const res = await api.get('/attendance', { params });
-      setRecords(res.data.records);
+      setRecords(res.data.records || []);
+      setRecordPagination(res.data.pagination || {
+        page: params.page,
+        page_size: params.page_size,
+        total: (res.data.records || []).length,
+        total_pages: 1,
+        has_previous: false,
+        has_next: false,
+      });
+      setRecordCounts(res.data.counts || {
+        total: (res.data.records || []).length,
+        employees: new Set((res.data.records || []).map((record) => record.employee_id)).size,
+        check_ins: (res.data.records || []).filter((record) => record.check_type === 'check_in').length,
+        check_outs: (res.data.records || []).filter((record) => record.check_type === 'check_out').length,
+      });
     } catch (err) {
       console.error(err);
     } finally {
@@ -222,7 +255,7 @@ export default function Attendance() {
   async function loadMeta() {
     try {
       const [empRes, deptRes, settingsRes] = await Promise.all([
-        api.get('/employees'),
+        api.get('/employees', { params: { page: 1, page_size: 5000 } }),
         api.get('/departments'),
         api.get('/settings').catch(() => ({ data: { settings: {} } })),
       ]);
@@ -235,9 +268,10 @@ export default function Attendance() {
   }
 
   useEffect(() => { loadMeta(); }, []);
-  useEffect(() => { loadRecords(); }, [date, period, customFrom, customTo, filterDept, filterEmp, isBs]);
+  useEffect(() => { setRecordPage(1); }, [date, period, customFrom, customTo, filterDept, filterEmp, isBs, recordView]);
+  useEffect(() => { loadRecords(); }, [date, period, customFrom, customTo, filterDept, filterEmp, isBs, recordView, recordPage]);
   useEffect(() => { loadDailySummary(); }, [date, filterDept]);
-  useEffect(() => { setSelected(new Set()); }, [date, period, customFrom, customTo, filterDept, filterEmp]);
+  useEffect(() => { setSelected(new Set()); }, [date, period, customFrom, customTo, filterDept, filterEmp, recordPage]);
   useEffect(() => {
     if (settings) {
       setBulkForm(prev => ({
@@ -413,8 +447,8 @@ export default function Attendance() {
     setExporting(true);
     try {
       const params = { format, data: exportData };
-      params.startDate = selectedRange.from + ' 00:00:00';
-      params.endDate = selectedRange.to + ' 23:59:59';
+      params.startDate = selectedRange.from;
+      params.endDate = selectedRange.to;
       if (filterDept) params.department_id = filterDept;
       if (filterEmp) params.employee_id = filterEmp;
       const res = await api.get('/reports/export-attendance', { params, responseType: 'blob' });
@@ -445,9 +479,9 @@ export default function Attendance() {
     : period === 'custom' && selectedRange.from > selectedRange.to
       ? 'The start date must be on or before the end date.'
       : '';
-  const totalCheckIns = records.filter(r => r.check_type === 'check_in').length;
-  const totalCheckOuts = records.filter(r => r.check_type === 'check_out').length;
-  const uniqueEmployees = new Set(records.map(r => r.employee_id)).size;
+  const totalCheckIns = recordCounts.check_ins;
+  const totalCheckOuts = recordCounts.check_outs;
+  const uniqueEmployees = recordCounts.employees;
   const filteredDailySummary = dailySummary.filter(emp => !filterEmp || String(emp.employee_id) === filterEmp);
   const employeeSummary = Array.from(records.reduce((groups, record) => {
     const current = groups.get(record.employee_id) || {
@@ -583,7 +617,7 @@ export default function Attendance() {
     <div className="space-y-6">
       <PageHeader
         title="Records"
-        subtitle={`${rangeLabel} · ${records.length} punch record${records.length === 1 ? '' : 's'}`}
+        subtitle={`${rangeLabel} · ${recordCounts.total} punch record${recordCounts.total === 1 ? '' : 's'}`}
         actions={
           <>
             <Button
@@ -628,7 +662,7 @@ export default function Attendance() {
       >
         <div className="grid grid-cols-2 border-b border-slate-100 lg:grid-cols-4">
           {[
-            ['Punch records', records.length],
+            ['Punch records', recordCounts.total],
             ['Employees', uniqueEmployees],
             ['Check-ins', totalCheckIns],
             ['Check-outs', totalCheckOuts],
@@ -1521,7 +1555,38 @@ export default function Attendance() {
               </tbody>
             </table>
           </div>
+          {recordView === 'records' && recordPagination.total_pages > 1 && (
+            <div className="flex items-center justify-between gap-3 border-t border-slate-100 px-4 py-3">
+              <p className="text-xs text-slate-500">
+                Page {recordPagination.page} of {recordPagination.total_pages} · {recordPagination.total} records
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!recordPagination.has_previous || loading}
+                  onClick={() => setRecordPage((page) => Math.max(1, page - 1))}
+                >
+                  Previous
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!recordPagination.has_next || loading}
+                  onClick={() => setRecordPage((page) => page + 1)}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
+      )}
+
+      {recordView !== 'records' && recordCounts.total > 5000 && (
+        <Alert variant="warning" title="Interactive summary capped">
+          This browser summary is limited to the first 5,000 punches in the selected range. Use Monthly Summary or an export for the complete dataset.
+        </Alert>
       )}
 
       <ConfirmDialog open={deleteDialog.open} title="Delete Attendance Record" message="This action will be logged in the audit trail." confirmLabel="Delete" confirmColor="red"
