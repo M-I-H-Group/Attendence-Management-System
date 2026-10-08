@@ -13,3 +13,7 @@ backend/data/
 
 *.db.bak
 *.db.tmp
+
+# AMS Bridge desktop build artifacts
+bridge-desktop/release/
+bridge-desktop/dist/
