@@ -179,6 +179,7 @@ function runMigrations() {
       device_display_name TEXT,
       hire_date TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
+      archived_at TEXT,
       shift_start TEXT,
       shift_end TEXT,
       grace_period_minutes INTEGER,
@@ -198,6 +199,7 @@ function runMigrations() {
       is_overtime INTEGER NOT NULL DEFAULT 0,
       device_ip TEXT,
       device_sn TEXT,
+      ingest_key TEXT,
       source TEXT NOT NULL DEFAULT 'device' CHECK(source IN ('device', 'manual', 'import', 'override')),
       notes TEXT,
       created_at TEXT DEFAULT (datetime('now')),
@@ -207,6 +209,36 @@ function runMigrations() {
     CREATE INDEX IF NOT EXISTS idx_check_time ON attendance_records(check_time);
     CREATE INDEX IF NOT EXISTS idx_employee_check_time ON attendance_records(employee_id, check_time);
     CREATE INDEX IF NOT EXISTS idx_emp_time_type ON attendance_records(employee_id, check_time, check_type);
+
+    CREATE TABLE IF NOT EXISTS raw_device_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ingest_key TEXT NOT NULL UNIQUE,
+      device_id INTEGER,
+      device_name TEXT,
+      device_ip TEXT,
+      enroll_id TEXT,
+      device_record_id TEXT,
+      raw_state TEXT,
+      verify_mode TEXT,
+      raw_check_time TEXT,
+      normalized_check_time TEXT,
+      check_type TEXT,
+      is_overtime INTEGER,
+      ingest_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK(ingest_status IN ('pending', 'imported', 'duplicate', 'unmatched', 'unknown_state', 'error')),
+      employee_id INTEGER,
+      attendance_record_id INTEGER,
+      error_message TEXT,
+      raw_payload TEXT,
+      seen_count INTEGER NOT NULL DEFAULT 1,
+      first_seen_at TEXT DEFAULT (datetime('now')),
+      last_seen_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_raw_device_events_status
+      ON raw_device_events(ingest_status, last_seen_at);
+    CREATE INDEX IF NOT EXISTS idx_raw_device_events_device_time
+      ON raw_device_events(device_id, normalized_check_time);
 
     CREATE TABLE IF NOT EXISTS attendance_audit_log (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -342,6 +374,22 @@ function runMigrations() {
     );
 
     CREATE INDEX IF NOT EXISTS idx_status_priority ON sync_queue(status, priority, created_at);
+  `);
+
+  const ensureColumn = (tableName, columnName, definition) => {
+    const columns = getDb().prepare(`PRAGMA table_info(${tableName})`).all();
+    if (!columns.some((column) => column.name === columnName)) {
+      getDb().exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
+    }
+  };
+
+  // Backward-compatible upgrades for databases created before Phase A.
+  ensureColumn('employees', 'archived_at', 'TEXT');
+  ensureColumn('attendance_records', 'ingest_key', 'TEXT');
+  getDb().exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_attendance_ingest_key
+      ON attendance_records(ingest_key)
+      WHERE ingest_key IS NOT NULL;
   `);
 
   // Seed default settings if empty
