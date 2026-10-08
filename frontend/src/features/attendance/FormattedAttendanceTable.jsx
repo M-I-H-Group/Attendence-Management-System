@@ -72,55 +72,95 @@ function TableHead({ field, label, sort, onSort, className = '' }) {
   );
 }
 
-function SlotSelect({ record, slot, saving, onChange, onAdd, onEdit }) {
+function SlotTimeInput({ record, slot, saving, onSaveTime, onToggleUnused }) {
   const meta = SLOT_META[slot];
   const selected = record.selection_values?.[slot] ?? -1;
-  const autoId = record.auto_selected_slots?.[slot] || 0;
-  const autoTime = record[slot] || '—';
-  const options = record.punch_options?.[meta.optionKey] || [];
-  const activeRecordId = selected > 0 ? Number(selected) : Number(autoId || 0);
+  const autoId = Number(record.auto_selected_slots?.[slot] || 0);
+  const activeRecordId = selected > 0 ? Number(selected) : autoId;
+  const currentTime = record[slot] || '';
+  const [draftTime, setDraftTime] = useState(currentTime);
+  const [dirty, setDirty] = useState(false);
 
-  function handleSelection(event) {
-    const value = event.target.value;
-    if (value === '__add__') {
-      onAdd(slot);
+  useEffect(() => {
+    setDraftTime(currentTime);
+    setDirty(false);
+  }, [currentTime, selected, activeRecordId]);
+
+  const isUnused = selected === 0;
+  const activePunch = (record.punches || []).find((punch) => Number(punch.id) === activeRecordId);
+  const sourceLabel = isUnused
+    ? 'Unused'
+    : activePunch?.verification_type || (currentTime ? 'Device' : 'Missing');
+
+  async function commitTime() {
+    if (!dirty) return;
+    if (!draftTime) {
+      setDraftTime(currentTime);
+      setDirty(false);
       return;
     }
-    if (value === '__edit__') {
-      onEdit(slot, activeRecordId);
-      return;
-    }
-    onChange(slot, value);
+    await onSaveTime(slot, draftTime, activeRecordId);
+    setDirty(false);
   }
 
   return (
-    <div className="flex min-w-[178px] items-center justify-center gap-1.5">
+    <div className="flex min-w-[154px] items-center justify-center gap-1.5">
       <span className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-extrabold ${
         meta.type === 'IN' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-600'
       }`}>
         {meta.type}
       </span>
-      <select
-        value={selected === -1 ? '__auto__' : String(selected)}
+
+      <div className="min-w-0">
+        <input
+          type="time"
+          value={isUnused ? '' : draftTime}
+          disabled={saving || isUnused}
+          onChange={(event) => {
+            setDraftTime(event.target.value);
+            setDirty(true);
+          }}
+          onBlur={commitTime}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              event.currentTarget.blur();
+            }
+            if (event.key === 'Escape') {
+              setDraftTime(currentTime);
+              setDirty(false);
+              event.currentTarget.blur();
+            }
+          }}
+          className={`w-[108px] rounded-lg border px-2 py-2 font-mono text-xs font-semibold outline-none transition-colors focus:ring-2 focus:ring-blue-100 disabled:opacity-60 ${
+            isUnused
+              ? 'border-amber-300 bg-amber-50 text-amber-700'
+              : activePunch?.source === 'manual'
+                ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                : currentTime
+                  ? 'border-slate-200 bg-white text-slate-700'
+                  : 'border-dashed border-slate-300 bg-white text-slate-700'
+          }`}
+          aria-label={`${meta.label} time for ${record.employee_name} on ${record.date}`}
+        />
+        <div className="mt-0.5 text-center text-[9px] font-medium text-slate-400">
+          {sourceLabel}
+        </div>
+      </div>
+
+      <button
+        type="button"
         disabled={saving}
-        onChange={handleSelection}
-        className={`min-w-[142px] rounded-lg border px-2.5 py-2 font-mono text-xs font-semibold outline-none transition-colors focus:ring-2 focus:ring-blue-100 disabled:opacity-60 ${
-          selected === 0
-            ? 'border-amber-300 bg-amber-50 text-amber-800'
-            : record.selection_manual
-              ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
-              : 'border-slate-200 bg-white text-slate-700'
+        onClick={() => onToggleUnused(slot, isUnused)}
+        title={isUnused ? 'Return this slot to automatic mapping' : 'Mark this slot as not used'}
+        className={`flex h-7 min-w-7 items-center justify-center rounded-md border px-1.5 text-[10px] font-bold transition-colors disabled:opacity-50 ${
+          isUnused
+            ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+            : 'border-slate-200 bg-white text-slate-400 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700'
         }`}
-        aria-label={`${meta.label} selection for ${record.employee_name} on ${record.date}`}
       >
-        <option value="__auto__">{autoId ? `Auto · ${autoTime}` : 'Auto · —'}</option>
-        <option value="0">0 · Not used</option>
-        {options.map((option) => (
-          <option key={option.id} value={option.id}>{option.label}</option>
-        ))}
-        <option value="__add__">+ Add manual time…</option>
-        {activeRecordId > 0 && <option value="__edit__">✎ Edit current punch…</option>}
-      </select>
+        {isUnused ? 'Auto' : '0'}
+      </button>
     </div>
   );
 }
@@ -281,7 +321,6 @@ export default function FormattedAttendanceTable({
         in2: values.in2 ?? -1,
         out2: values.out2 ?? -1,
       });
-      toast.success('Attendance mapping saved.');
       await loadData({ silent: true });
     } catch (error) {
       toast.error(error.response?.data?.error || 'Could not save attendance mapping.');
@@ -289,6 +328,58 @@ export default function FormattedAttendanceTable({
     } finally {
       setSavingRow('');
     }
+  }
+
+  async function saveDirectSlotTime(record, slot, time, activeRecordId) {
+    const rowKey = `${record.employee_id}|${record.date}`;
+    const checkType = SLOT_META[slot]?.type === 'OUT' ? 'check_out' : 'check_in';
+    setSavingRow(rowKey);
+
+    try {
+      if (activeRecordId > 0) {
+        await api.put(`/attendance/${activeRecordId}`, {
+          check_time: `${record.date} ${time}:00`,
+          check_type: checkType,
+          is_overtime: false,
+          override_reason: 'Manual time edit from formatted Attendance Table',
+        });
+      } else {
+        const response = await api.post('/attendance', {
+          employee_id: record.employee_id,
+          check_time: `${record.date} ${time}:00`,
+          check_type: checkType,
+          is_overtime: false,
+          notes: 'Manual attendance time from formatted Records table',
+        });
+
+        if (response.data?.record?.id) {
+          const values = {
+            ...record.selection_values,
+            [slot]: Number(response.data.record.id),
+          };
+          await api.put('/attendance/formatted/selection', {
+            employee_id: record.employee_id,
+            date: record.date,
+            check_in: values.check_in ?? -1,
+            out1: values.out1 ?? -1,
+            in2: values.in2 ?? -1,
+            out2: values.out2 ?? -1,
+          });
+        }
+      }
+
+      toast.success('Attendance time saved.');
+      await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Could not save attendance time.');
+      await loadData({ silent: true });
+    } finally {
+      setSavingRow('');
+    }
+  }
+
+  async function toggleUnusedSlot(record, slot, isUnused) {
+    await saveSlot(record, slot, isUnused ? -1 : 0);
   }
 
   function openAddPunch(row = null, slot = null) {
@@ -714,13 +805,12 @@ export default function FormattedAttendanceTable({
 
                           {['check_in', 'out1', 'in2', 'out2'].map((slot) => (
                             <td key={slot} className="border-b border-r border-slate-200 px-2 py-2 text-center">
-                              <SlotSelect
+                              <SlotTimeInput
                                 record={record}
                                 slot={slot}
                                 saving={saving}
-                                onChange={(changedSlot, value) => saveSlot(record, changedSlot, value)}
-                                onAdd={(changedSlot) => openAddPunch(record, changedSlot)}
-                                onEdit={(_, recordId) => openPunchEditor(record, recordId)}
+                                onSaveTime={(changedSlot, time, recordId) => saveDirectSlotTime(record, changedSlot, time, recordId)}
+                                onToggleUnused={(changedSlot, isUnused) => toggleUnusedSlot(record, changedSlot, isUnused)}
                               />
                             </td>
                           ))}
