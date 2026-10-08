@@ -1,0 +1,231 @@
+const { EventEmitter } = require('node:events');
+
+const RECONNECT_MIN_MS = 2000;
+const RECONNECT_MAX_MS = 30000;
+
+class GatewayManager extends EventEmitter {
+  constructor({
+    WebSocketImpl,
+    identityStore,
+    protocol,
+    executor,
+    logger = console,
+  } = {}) {
+    super();
+    this.WebSocketImpl = WebSocketImpl;
+    this.identityStore = identityStore;
+    this.protocol = protocol;
+    this.executor = executor;
+    this.logger = logger;
+    this.config = { enabled: false, relay_url: '' };
+    this.ws = null;
+    this.reconnectTimer = null;
+    this.reconnectAttempt = 0;
+    this.stopping = false;
+    this.state = 'disabled';
+    this.lastError = null;
+    this.lastConnectedAt = null;
+    this.lastActivityAt = null;
+    this.pairing = null;
+  }
+
+  configure(config = {}) {
+    this.config = {
+      enabled: config.gateway_enabled === true,
+      relay_url: String(config.relay_url || '').trim(),
+    };
+    return this.getStatus();
+  }
+
+  getStatus() {
+    const identity = this.identityStore?.publicIdentity?.();
+    return {
+      enabled: this.config.enabled,
+      state: this.state,
+      connected: this.state === 'connected',
+      relay_url: this.config.relay_url,
+      gateway_id: identity?.installationId || null,
+      public_key: identity?.publicKeyPem || null,
+      reconnect_attempt: this.reconnectAttempt,
+      last_connected_at: this.lastConnectedAt,
+      last_activity_at: this.lastActivityAt,
+      last_error: this.lastError,
+      pairing: this.pairing,
+    };
+  }
+
+  _setState(state, error = null) {
+    this.state = state;
+    this.lastError = error ? String(error.message || error) : null;
+    this.emit('status', this.getStatus());
+  }
+
+  _scheduleReconnect() {
+    if (this.stopping || !this.config.enabled) return;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectAttempt += 1;
+    const delay = Math.min(
+      RECONNECT_MIN_MS * Math.pow(2, this.reconnectAttempt - 1),
+      RECONNECT_MAX_MS
+    );
+    this._setState('reconnecting', this.lastError);
+    this.reconnectTimer = setTimeout(() => this._connect(), delay);
+    this.reconnectTimer.unref?.();
+  }
+
+  _signed(type, extra = {}) {
+    const identity = this.identityStore.publicIdentity();
+    return this.protocol.createSignedEnvelope({
+      type,
+      actorId: identity.installationId,
+      gatewayId: identity.installationId,
+      requestId: extra.requestId || '',
+      action: extra.action || '',
+      payload: extra.payload ?? null,
+      privateKeyPem: this.identityStore.privateKeyPem(),
+    });
+  }
+
+  async start() {
+    if (!this.config.enabled) {
+      await this.stop();
+      this._setState('disabled');
+      return this.getStatus();
+    }
+    if (!this.config.relay_url) throw new Error('Relay URL is required when Remote Gateway is enabled.');
+
+    this.stopping = false;
+    clearTimeout(this.reconnectTimer);
+    await this._disconnectSocket();
+    this.reconnectAttempt = 0;
+    this.lastError = null;
+    this._connect();
+    return this.getStatus();
+  }
+
+  async restart(config) {
+    if (config) this.configure(config);
+    await this.stop();
+    return this.start();
+  }
+
+  async stop() {
+    this.stopping = true;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    await this._disconnectSocket();
+    this.reconnectAttempt = 0;
+    this.pairing = null;
+    if (this.config.enabled) this._setState('stopped');
+    else this._setState('disabled');
+  }
+
+  _connect() {
+    if (this.stopping || !this.config.enabled) return;
+    this._setState('connecting');
+
+    const ws = new this.WebSocketImpl(this.config.relay_url);
+    this.ws = ws;
+
+    ws.on('open', () => {
+      const identity = this.identityStore.publicIdentity();
+      const hello = this._signed('gateway.hello', {
+        payload: { publicKey: identity.publicKeyPem },
+      });
+      ws.send(JSON.stringify(hello));
+    });
+
+    ws.on('message', (raw) => {
+      this.lastActivityAt = new Date().toISOString();
+      this._handleMessage(raw).catch((error) => {
+        this.logger.warn?.('[Gateway] Message failed:', error.message);
+      });
+    });
+
+    ws.on('close', () => {
+      if (this.ws === ws) this.ws = null;
+      if (this.stopping) return;
+      this.lastError = 'Relay connection closed.';
+      this._scheduleReconnect();
+    });
+
+    ws.on('error', (error) => {
+      this.lastError = error.message;
+      this.emit('status', this.getStatus());
+    });
+  }
+
+  async _disconnectSocket() {
+    const ws = this.ws;
+    this.ws = null;
+    if (!ws) return;
+    try { ws.close(1000, 'Gateway stopping'); } catch (_) {}
+  }
+
+  _send(message) {
+    if (!this.ws || this.ws.readyState !== this.WebSocketImpl.OPEN) {
+      throw new Error('Remote Gateway relay is offline.');
+    }
+    this.ws.send(JSON.stringify(message));
+    this.lastActivityAt = new Date().toISOString();
+  }
+
+  async createPairingCode() {
+    if (this.state !== 'connected') throw new Error('Remote Gateway is not connected to the relay.');
+    this._send(this._signed('pairing.create'));
+    return { requested: true };
+  }
+
+  async _handleMessage(raw) {
+    let message;
+    try { message = JSON.parse(String(raw)); } catch (_) { return; }
+
+    if (message.type === 'gateway.ready') {
+      this.reconnectAttempt = 0;
+      this.lastConnectedAt = new Date().toISOString();
+      this._setState('connected');
+      return;
+    }
+
+    if (message.type === 'pairing.code') {
+      this.pairing = {
+        code: String(message.code || ''),
+        expires_at: message.expiresAt || null,
+      };
+      this.emit('pairing', this.pairing);
+      this.emit('status', this.getStatus());
+      return;
+    }
+
+    if (message.type !== 'command.forward') return;
+
+    const action = this.protocol.assertAllowedRemoteAction(message.action);
+    const requestId = String(message.requestId || '');
+    const deviceId = Number(message.deviceId || 0);
+
+    let payload;
+    try {
+      const result = await this.executor({
+        action,
+        deviceId,
+        payload: message.payload || {},
+        clientId: message.clientId || null,
+      });
+      payload = { ok: true, result };
+    } catch (error) {
+      payload = {
+        ok: false,
+        error: error.message || 'Remote device command failed.',
+        code: error.code || 'REMOTE_COMMAND_FAILED',
+      };
+    }
+
+    this._send(this._signed('command.response', {
+      requestId,
+      action,
+      payload,
+    }));
+  }
+}
+
+module.exports = { GatewayManager };
