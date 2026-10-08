@@ -2464,3 +2464,21 @@ Verification required before merge/deployment:
 - Windows Bridge installer build/install/uninstall
 - full `npm run release:cpanel` ZIP generation
 - real K40 hardware validation remains deferred until hardware is available
+
+
+## Master consolidation and release gate
+
+Merged to `master` through PR #2 at merge commit `e9472655965fa1cc4356b4e4fbec0d47a8609ba1`.
+
+Current release posture:
+- cumulative audit remediation, AMS Bridge desktop, cPanel packaging, Attendance Records refresh, dedicated device routes, and Export menu are now on `master`
+- `npm run release:cpanel` runs backend/frontend verification, Bridge desktop checks, builds the Bridge installer, and produces the cPanel ZIP
+- the packaged frontend path resolves correctly from `backend/src/server.js` to the sibling `frontend/dist` directory when `FRONTEND_DIST_PATH` is not explicitly set
+- GitHub Actions still fails before runner assignment (`steps: []`, `runner_id: 0`); this is not test execution evidence
+
+Remaining release verification:
+- generate/commit `bridge-desktop/package-lock.json` from the local Windows checkout for reproducible Bridge installs
+- run the full local verification and installer build on the merged `master`
+- install/uninstall the generated Bridge installer on Windows
+- generate and inspect the cPanel ZIP
+- real K40 validation remains deferred until hardware is available
