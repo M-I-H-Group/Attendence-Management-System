@@ -1892,3 +1892,70 @@ The crash-recovery changes reduce sql.js data-loss risk but do not remove the ar
 3. re-run backend tests and frontend lint/build
 4. perform a real K40 smoke test for matched and deliberately-unmatched punches
 5. only then continue to Phase B — IoT contract and realtime correctness
+
+
+---
+
+## Phase B — IoT contract and realtime correctness
+
+Implementation branch: `fix/phase-b-iot-contract-realtime`  
+Base: `fix/phase-a-data-preservation-iot-evidence`
+
+### Targeted audit findings
+- AUD-005 Pull Logs response contract
+- AUD-006 realtime `attendance:new` payload mismatch
+- AUD-008 duplicate suppression semantics
+- AUD-009 unknown ZKTeco state fallback
+- AUD-017 global enroll-ID fallback risk
+- AUD-029 misleading device provenance
+- AUD-032 insufficient sync diagnostics
+- relevant AUD-036 regression coverage
+
+### Implemented
+- manual and device attendance now use one canonical realtime attendance DTO
+- `record.id` in `attendance:new` consistently means attendance-record ID
+- Pull Logs now returns the top-level contract already consumed by the frontend:
+  - `records`
+  - `summary`
+  - `employeeSummary`
+  - `sync`
+- compatibility `result` alias remains temporarily for older callers
+- explicit pulls and background polling use the same ingest processor
+- sync diagnostics now distinguish:
+  - fetched
+  - imported
+  - duplicate/skipped
+  - unmatched
+  - unknown_state
+  - errors
+- Devices surfaces unmatched, unknown-state, and failed-import diagnostics
+- polling/realtime connection failures emit UI-visible device status errors
+- `duplicate_punch_interval_minutes = 0` now means no near-duplicate suppression; exact/idempotent duplicate protection remains
+- non-zero duplicate interval is honored by device ingestion
+- unknown ZKTeco states no longer default to check-in
+- unknown states are retained in raw evidence and quarantined
+- device ingestion now requires device-specific `device_user_mapping`; the unsafe global enroll-ID fallback was removed
+- attendance provenance now stores explicit:
+  - device_id
+  - device_ip
+  - device_model
+  - device_serial when available
+- exports label model/serial/device ID separately instead of presenting an AMS device ID as a hardware model
+- realtime, polling, and Pull Logs all retain the Phase A raw-event staging/idempotency guarantees
+
+### Regression coverage added
+`backend/test/deviceIngestContracts.test.js` covers:
+- duplicate interval disabled/enabled semantics
+- canonical realtime DTO shape
+- global employee enroll ID without a device mapping remains unmatched
+- adding the device mapping reconciles the already-staged punch
+- replay of the same event remains idempotent
+
+### Verification status
+Source review completed. Automated/local test execution is intentionally deferred until the user regains a convenient test window. Real K40 hardware verification is deferred because the device is currently unavailable.
+
+### UX impact
+No redesign. Existing Devices workspace is preserved. Pull Logs now shows truthful sync diagnostics instead of appearing empty after a successful backend import.
+
+### Next
+Phase C — device lifecycle and K40/bridge reliability.
