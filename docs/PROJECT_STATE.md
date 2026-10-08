@@ -1780,3 +1780,115 @@ Before running the app for the first time on this branch:
 8. verify normal pages and Socket.IO
 9. verify Devices/K40 flows
 10. sign out and confirm protected access is removed
+
+
+---
+
+## Post-merge full-system audit
+
+Audit branch: `docs/post-merge-full-system-audit`  
+Audited master merge: `08478f5821d9b9b2b1c8f0865d2ac715fae9f689`
+
+The merged application was audited end-to-end without applying fixes. The durable finding register and phased remediation plan are in:
+
+- `docs/FULL_SYSTEM_AUDIT.md`
+
+Highest-priority findings:
+
+1. employee hard delete can cascade-delete historical attendance
+2. unmatched biometric punches are discarded instead of durably staged
+3. sql.js full-file persistence is not crash-atomic and the runtime DB remains tracked in Git
+4. Devices Pull Logs response contract does not match the frontend consumer
+5. `attendance:new` uses incompatible payload shapes for manual vs device events
+6. device ingestion lacks DB-level idempotency and can race between realtime/poll paths
+7. Disconnect does not stop auto-sync; auto-sync preference is not persisted
+8. bridge mode lacks the direct-mode K40 command-session isolation
+9. 10-second fallback polling repeatedly pulls full terminal history
+10. employee nullable fields, including device enroll ID, cannot reliably be cleared
+11. Dashboard stats and future-hire eligibility can disagree with canonical attendance summaries
+12. recurring holidays are stored but not actually applied as recurring
+13. missing hire date can suppress automatic absence generation
+14. authenticated username/session is not recorded in attendance mutation audits
+15. master GitHub Actions run `37640012674` is red, but both jobs failed before any steps ran, consistent with runner/infrastructure failure rather than application tests
+
+Planned remediation phases from the audit:
+
+- Phase A — Data preservation and IoT evidence
+- Phase B — IoT contract and realtime correctness
+- Phase C — Device lifecycle and K40/bridge reliability
+- Phase D — Employee and attendance-domain consistency
+- Phase E — Holiday, leave, and report consistency
+- Phase F — Scale, observability, and release confidence
+
+No production code, database data, dependency versions, or Git history were changed during the audit.
+
+
+---
+
+## Phase A — Data preservation and IoT evidence
+
+Implementation branch: `fix/phase-a-data-preservation-iot-evidence`  
+Base: merged `master` at `08478f5821d9b9b2b1c8f0865d2ac715fae9f689`
+
+### Scope
+This phase addresses the highest-risk audit findings before any broader correctness work:
+
+- AUD-001 employee hard delete/history loss
+- AUD-002 unmatched IoT punch loss
+- AUD-003 sql.js crash-safety risk
+- AUD-004 tracked runtime database — local cleanup still pending
+- AUD-007 device-ingest idempotency foundation
+
+No RBAC, UI redesign, device lifecycle redesign, bridge refactor, or unrelated dependency cleanup is included.
+
+### Implemented
+- employee DELETE now archives the employee instead of deleting the employee row
+- archived employees are hidden from the normal employee directory
+- physical biometric cleanup still happens before archival
+- historical attendance/leave/correction foreign-key references remain intact because the employee row is preserved
+- archived/inactive employees are excluded from normal device punch mapping
+- added `raw_device_events` durable staging with statuses:
+  - pending
+  - imported
+  - duplicate
+  - unmatched
+  - unknown_state
+  - error
+- every device event is staged before employee mapping or duplicate suppression
+- repeated full-history pulls update `seen_count` instead of creating repeated raw-event rows
+- unmatched events remain retryable when mappings are fixed later
+- unknown device states are quarantined rather than entering organized attendance
+- terminal record UID is retained when the ZKTeco library supplies it
+- device attendance rows now have a nullable `ingest_key` with a partial UNIQUE index
+- concurrent/repeated ingest of the same physical event is therefore DB-idempotent
+- sql.js persistence now writes a fully fsynced temporary image before replacing the live DB
+- the previous complete DB image is retained as `.bak` for startup recovery
+- `AMS_DB_PATH` can point tests at an isolated temporary DB
+- device ingest batches explicitly flush staged/imported evidence after processing
+- `*.db.tmp` and `*.db.bak` are ignored
+
+### Runtime DB / Git safety
+`backend/data/ams.db` is still tracked in Git on this branch on purpose. It must not be removed remotely before the local runtime DB is backed up.
+
+After verification, remove it from the index locally with `git rm --cached backend/data/ams.db`; this preserves the working file because the path is already ignored. Do not rewrite Git history without separate explicit approval.
+
+### Verification added
+`backend/test/dataPreservation.test.js` uses isolated temporary databases and covers:
+
+- employee archive preserves historical attendance
+- archived employee disappears from the normal directory
+- repeated raw-device staging produces one durable event with incremented seen count
+- sql.js recovery can reopen the prior complete DB image after loss of the current image
+
+### Verification status
+Source review completed. GitHub CI does not run automatically for `fix/**` branches, so local verification is required before this phase is considered complete.
+
+### Residual risk
+The crash-recovery changes reduce sql.js data-loss risk but do not remove the architectural cost of full in-memory DB export. A future native SQLite migration remains preferable, but is intentionally deferred to avoid mixing a database-engine migration into this preservation phase.
+
+### Next after Phase A verification
+1. safely untrack the runtime DB locally
+2. commit the index-only DB removal on this phase branch
+3. re-run backend tests and frontend lint/build
+4. perform a real K40 smoke test for matched and deliberately-unmatched punches
+5. only then continue to Phase B — IoT contract and realtime correctness
