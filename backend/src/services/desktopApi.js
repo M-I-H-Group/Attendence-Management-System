@@ -1,4 +1,6 @@
 const attendanceController = require('../controllers/attendanceController');
+const departmentController = require('../controllers/departmentController');
+const employeeController = require('../controllers/employeeController');
 const deviceController = require('../controllers/deviceController');
 const settingsController = require('../controllers/settingsController');
 const {
@@ -26,6 +28,24 @@ function desktopLimiterConfig() {
 function response(status = 200, data = null, headers = {}) {
   return { status, data, headers };
 }
+function matchPath(path, pattern) {
+  const pathParts = String(path || '').split('/').filter(Boolean);
+  const patternParts = String(pattern || '').split('/').filter(Boolean);
+  if (pathParts.length !== patternParts.length) return null;
+
+  const params = {};
+  for (let index = 0; index < patternParts.length; index += 1) {
+    const expected = patternParts[index];
+    const actual = pathParts[index];
+    if (expected.startsWith(':')) {
+      params[expected.slice(1)] = decodeURIComponent(actual);
+      continue;
+    }
+    if (expected !== actual) return null;
+  }
+  return params;
+}
+
 
 function makeControllerResponse(resolve) {
   let statusCode = 200;
@@ -232,6 +252,77 @@ class DesktopApi {
       },
     };
 
+    // Departments
+    if (verb === 'GET' && path === '/departments') {
+      return invokeController(departmentController.listDepartments, context);
+    }
+    let routeParams = matchPath(path, '/departments/:id');
+    if (routeParams) {
+      const routed = { ...context, params: routeParams };
+      if (verb === 'GET') return invokeController(departmentController.getDepartment, routed);
+      if (verb === 'PUT') return invokeController(departmentController.updateDepartment, routed);
+      if (verb === 'DELETE') return invokeController(departmentController.deleteDepartment, routed);
+    }
+    if (verb === 'POST' && path === '/departments') {
+      return invokeController(departmentController.createDepartment, context);
+    }
+
+    // Employees
+    if (verb === 'GET' && path === '/employees') {
+      return invokeController(employeeController.listEmployees, context);
+    }
+    if (verb === 'POST' && path === '/employees') {
+      return invokeController(employeeController.createEmployee, context);
+    }
+    routeParams = matchPath(path, '/employees/:id/push-to-devices');
+    if (routeParams && verb === 'POST') {
+      return invokeController(employeeController.pushEmployeeToDevices, { ...context, params: routeParams });
+    }
+    routeParams = matchPath(path, '/employees/:id');
+    if (routeParams) {
+      const routed = { ...context, params: routeParams };
+      if (verb === 'GET') return invokeController(employeeController.getEmployee, routed);
+      if (verb === 'PUT') return invokeController(employeeController.updateEmployee, routed);
+      if (verb === 'DELETE') return invokeController(employeeController.deleteEmployee, routed);
+    }
+
+    // Settings writes are needed by the formatted Records table.
+    if (verb === 'PUT' && path === '/settings') {
+      return invokeController(settingsController.updateSettings, context);
+    }
+
+    // Attendance / Records
+    if (verb === 'GET' && path === '/attendance/formatted') {
+      return invokeController(attendanceController.getFormattedAttendanceTable, context);
+    }
+    if (verb === 'PUT' && path === '/attendance/formatted/selection') {
+      return invokeController(attendanceController.putFormattedAttendanceSelection, context);
+    }
+    if (verb === 'GET' && path === '/attendance/day-status') {
+      return invokeController(attendanceController.listDayStatuses, context);
+    }
+    if (verb === 'PUT' && path === '/attendance/day-status') {
+      return invokeController(attendanceController.setDayStatus, context);
+    }
+    if (verb === 'GET' && path === '/attendance/punctuality-summary') {
+      return invokeController(attendanceController.getPunctualitySummary, context);
+    }
+    if (verb === 'POST' && path === '/attendance') {
+      return invokeController(attendanceController.addAttendance, context);
+    }
+    if (verb === 'POST' && path === '/attendance/bulk-mark') {
+      return invokeController(attendanceController.bulkMarkAttendance, context);
+    }
+    if (verb === 'POST' && path === '/attendance/bulk-delete') {
+      return invokeController(attendanceController.bulkDeleteAttendance, context);
+    }
+    routeParams = matchPath(path, '/attendance/:id');
+    if (routeParams) {
+      const routed = { ...context, params: routeParams };
+      if (verb === 'PUT') return invokeController(attendanceController.updateAttendance, routed);
+      if (verb === 'DELETE') return invokeController(attendanceController.deleteAttendance, routed);
+    }
+
     if (verb === 'GET' && path === '/attendance/stats') {
       return invokeController(attendanceController.getDailyStats, context);
     }
@@ -260,4 +351,5 @@ class DesktopApi {
 module.exports = {
   DesktopApi,
   invokeController,
+  matchPath,
 };
