@@ -26,6 +26,7 @@ const SYNC_BADGE = {
 
 export default function Devices() {
   const [devices, setDevices] = useState([]);
+  const [bridgeStatus, setBridgeStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -70,7 +71,21 @@ export default function Devices() {
     finally { setLoading(false); }
   }
 
-  useEffect(() => { loadDevices(); }, []);
+  async function loadBridgeStatus() {
+    try {
+      const res = await api.get('/devices/bridge/status');
+      setBridgeStatus(res.data?.bridge || null);
+    } catch (err) {
+      console.error('Bridge status check failed', err);
+    }
+  }
+
+  useEffect(() => {
+    loadDevices();
+    loadBridgeStatus();
+    const timer = setInterval(loadBridgeStatus, 10000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const socket = getSocket();
@@ -371,6 +386,38 @@ export default function Devices() {
           </Button>
         }
       />
+
+      {bridgeStatus?.required && (
+        <div className={`card !p-4 flex flex-wrap items-center justify-between gap-3 ${
+          bridgeStatus.connected
+            ? 'border-emerald-200 bg-emerald-50/70'
+            : 'border-amber-200 bg-amber-50/70'
+        }`}>
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+              bridgeStatus.connected ? 'bg-emerald-500' : 'bg-amber-500'
+            }`} />
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-slate-900">
+                Office Bridge {bridgeStatus.connected ? 'connected' : 'offline'}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-600">
+                {bridgeStatus.connected
+                  ? [
+                      bridgeStatus.bridge?.machine_name,
+                      bridgeStatus.bridge?.app_version
+                        ? `AMS Bridge ${bridgeStatus.bridge.app_version}`
+                        : null,
+                    ].filter(Boolean).join(' · ') || 'Local device gateway is ready.'
+                  : 'Live biometric-device actions need AMS Bridge running on a PC that can reach the device.'}
+              </p>
+            </div>
+          </div>
+          <Badge variant={bridgeStatus.connected ? 'green' : 'yellow'} dot={bridgeStatus.connected}>
+            {bridgeStatus.connected ? 'Bridge online' : 'Bridge required'}
+          </Badge>
+        </div>
+      )}
 
       {error && (
         <div className="card !p-4 flex items-center gap-3 border-red-200 bg-red-50">
