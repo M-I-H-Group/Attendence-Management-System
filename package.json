@@ -21,7 +21,9 @@
     "desktop:install": "npm --prefix desktop install",
     "desktop:check": "npm --prefix desktop run check",
     "desktop:dev": "npm run build && npm --prefix desktop start",
-    "verify:desktop": "npm run verify && npm run desktop:check"
+    "verify:desktop": "npm run verify && npm run desktop:check",
+    "desktop:installer": "npm --prefix desktop run dist:win",
+    "release:desktop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-desktop-release.ps1"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"
