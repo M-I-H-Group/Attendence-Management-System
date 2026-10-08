@@ -2086,3 +2086,59 @@ Source review completed. Local automated execution remains deferred to the final
 
 ### Next
 Phase E — holiday, leave, sandwich, and export consistency.
+
+
+---
+
+## Phase E — Holiday, leave, sandwich, and report consistency
+
+Implementation branch: `fix/phase-e-calendar-leave-report-consistency`  
+Base: `fix/phase-d-attendance-domain-consistency`
+
+### Targeted audit findings
+- AUD-025 recurring holidays do not recur
+- AUD-026 same-date holiday ambiguity/count distortion
+- AUD-027 missing hire date suppresses automatic absence generation
+- AUD-028 non-atomic auto-leave rebuild
+- AUD-031 export next-day-midnight boundary
+- relevant AUD-036 regression coverage
+
+### Implemented
+- introduced one canonical holiday-calendar resolver
+- recurring holidays apply by month/day in later years across:
+  - daily attendance
+  - monthly/period summaries
+  - sandwich/absence calculation
+  - sandwich preview
+- period holiday counts use distinct calendar dates
+- same-date policy is explicit:
+  - multiple differently named holidays on one date are supported
+  - the date counts once for attendance/calendar calculations
+  - exact duplicate name+date definitions are rejected
+- holiday create/update/delete resyncs recurring occurrences around the organization’s current year
+- fixed holiday-triggered sandwich resync argument ordering
+- sandwich/absence calculations use organization timezone for “today”
+- missing hire date now explicitly falls back to employee creation date
+- `toDateKey(null)` now stays null instead of becoming the string `"null"`
+- derived absence/sandwich replacement is one transaction with rollback
+- rebuild now reinserts the complete calculated materialized set, fixing a hidden bug where unchanged generated rows could disappear after delete/rebuild
+- auto-generated derived rows are stored as approved unpaid materialization rather than pending requests
+- attendance export ranges use half-open boundaries:
+  - start inclusive
+  - next-day midnight exclusive
+- a punch exactly at midnight is therefore assigned only to the new day
+
+### Regression coverage added
+`backend/test/calendarLeaveConsistency.test.js` covers:
+- half-open single-date export bounds
+- null date normalization
+- recurring holiday expansion
+- distinct-date counting with multiple named holidays
+- transactional rollback of derived-leave replacement
+- missing-hire-date absence generation from creation date
+
+### Verification status
+Source review completed. Consolidated automated execution remains deferred until the final verification window.
+
+### Next
+Phase F — scale, durability, observability, authentication throttling, runtime/CI, and integration confidence.
