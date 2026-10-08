@@ -3,6 +3,8 @@ const router = express.Router();
 const ctrl = require('../controllers/attendanceController');
 
 router.get('/attendance', ctrl.listAttendance);
+router.get('/attendance/formatted', ctrl.getFormattedAttendanceTable);
+router.put('/attendance/formatted/selection', ctrl.putFormattedAttendanceSelection);
 router.get('/attendance/summary', ctrl.getDailySummary);
 router.get('/attendance/punctuality-summary', ctrl.getPunctualitySummary);
 router.get('/attendance/stats', ctrl.getDailyStats);
