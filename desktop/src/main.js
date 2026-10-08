@@ -63,11 +63,15 @@ function loadDesktopEnvironment() {
   dotenv.config({ path: repoPath('backend', '.env') });
 }
 
+function configureStableUserDataPath() {
+  if (!app.isPackaged) return;
+  const appDataRoot = process.env.APPDATA || app.getPath('appData');
+  app.setPath('userData', path.join(appDataRoot, 'MIH Group', 'AMS'));
+}
+
 function configureDesktopStorage() {
   if (app.isPackaged) {
-    const stableUserData = path.join(app.getPath('appData'), 'MIH Group', 'AMS');
-    app.setPath('userData', stableUserData);
-    desktopLayout = ensureDesktopDataLayout(stableUserData);
+    desktopLayout = ensureDesktopDataLayout(app.getPath('userData'));
     process.env.AMS_DB_PATH = desktopLayout.dbPath;
     return;
   }
@@ -284,6 +288,8 @@ function createWindow() {
 
   return mainWindow.loadURL('ams://app/');
 }
+
+configureStableUserDataPath();
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
