@@ -124,21 +124,9 @@ async function syncEmployee(employeeId, opts = {}) {
 async function syncEmployeeNow(employeeId, { anchorStart, anchorEnd } = {}) {
   const { winStart, winEnd, sandwichRows, absenceRows } = await computeEmployeeSandwich(employeeId, { anchorStart, anchorEnd });
 
-  const sign = (row) => `${row.leave_date}|${row.is_sandwich ? 1 : 0}`;
-  const next = new Set([...sandwichRows, ...absenceRows].map(sign));
-
-  const beforeRows = winStart && winEnd
-    ? await leaveRepository.listAutoLeaveForEmployee(employeeId, winStart, winEnd)
-    : [];
-  const before = new Set(beforeRows.map(r => `${toDateKey(r.start_date)}|${r.is_sandwich ? 1 : 0}`));
-  const removedCount = [...before].filter(s => !next.has(s)).length;
-  const newRows = [...sandwichRows, ...absenceRows].filter(r => !before.has(sign(r)));
-
-  const removed = await leaveRepository.deleteAutoLeaveForEmployee(employeeId, winStart, winEnd);
-  if (newRows.length) {
-    await leaveRepository.insertAutoLeaveRows(employeeId, newRows);
-  }
-  return next.size;
+  const rows = [...sandwichRows, ...absenceRows];
+  await leaveRepository.replaceAutoLeaveRows(employeeId, winStart, winEnd, rows);
+  return rows.length;
 }
 
 function findAllActiveEmployees() {
