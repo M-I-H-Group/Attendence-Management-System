@@ -2363,3 +2363,18 @@ The remaining blockers are verification/operations, not another planned product 
 3. restore GitHub Actions runner execution and obtain a green run
 4. perform the deferred real-K40 smoke tests
 5. only then merge/deploy
+
+
+### Phase F follow-up — runtime database tracking corrected
+A final branch verification found that `.gitignore` correctly ignored `backend/data/` and `*.db`, but the previously committed `backend/data/ams.db` blob was still present in Git history/current branch tracking.
+
+Corrected on Phase F:
+- removed `backend/data/ams.db` from the branch index/tree
+- retained ignore rules for `backend/data/`, `*.db`, `*.db.tmp`, `*.db.bak`, `*.db-shm`, and `*.db-wal`
+- backend database initialization already creates the data directory recursively when missing
+
+Local migration requirement:
+- back up the modified local database outside the repository before switching from `security/auth-baseline`
+- restore the old tracked copy on the old branch only to allow a clean checkout
+- switch to Phase F
+- copy the backed-up live database back to `backend/data/ams.db`; it will then remain ignored/untracked
