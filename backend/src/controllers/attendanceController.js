@@ -6,6 +6,7 @@ const employeeRepository = require('../repositories/employeeRepository');
 const deviceRepository = require('../repositories/deviceRepository');
 const { getCachedSettings, todayInTimezone } = require('../services/settings');
 const { emitEvent } = require('../services/device/syncService');
+const { buildAttendanceSocketPayload } = require('../services/attendanceEventDto');
 const { syncEmployee } = require('../services/sandwichSync');
 const { parseId, isValidDate } = require('../utils/validate');
 const { normalizeBulkMarkPayload, normalizeBulkDeletePayload, normalizeOverrideReason } = require('../services/attendanceContracts');
@@ -170,7 +171,7 @@ async function addAttendance(req, res) {
     if (result.changes === 0) return res.status(409).json({ error: 'Duplicate attendance record.' });
 
     const rec = attendanceRepository.findById(result.lastInsertRowid);
-    emitEvent('attendance:new', { record: rec });
+    emitEvent('attendance:new', buildAttendanceSocketPayload(rec));
     const d = String(check_time).split(' ')[0].split('T')[0];
     resyncEmployee(employee_id, d, d);
     res.status(201).json({ message: 'Attendance added', record: rec });
