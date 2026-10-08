@@ -2435,3 +2435,32 @@ Verification still required locally:
 - Windows installer build/install/uninstall test
 - cPanel release ZIP generation
 - real K40 validation remains deferred until hardware is available
+
+
+## Current integration branch — device detail UX + release workflow
+
+Branch: `ux/device-detail-route`
+
+This is currently the most complete integration branch. It contains the earlier audit remediation, Bridge desktop work, cPanel release tooling, Attendance Records UI refresh, and the latest device/export UX changes.
+
+Latest UX changes:
+- `/devices` is now a clean device-selection page instead of a split list/workspace layout
+- selecting a device navigates to `/devices/:deviceId`
+- the dedicated device route retains Connect/Disconnect, Pull Logs, Test, Overview, Users & mappings, Activity, Edit, and Delete
+- Attendance Records uses one `Export` menu instead of separate Excel and CSV buttons
+- Excel remains the recommended human/reporting format; CSV remains available for integrations/imports
+
+Latest release workflow:
+- `npm run release:cpanel` now performs the full release path, including the Windows AMS Bridge installer
+- `npm run release:cpanel:web-only` creates a hosted-AMS ZIP without rebuilding the Bridge installer
+- the release builder installs missing backend/frontend/Bridge dependencies when needed
+- generated cPanel releases continue to exclude databases, secrets, node_modules, and Git metadata
+- when present, `AMS-Bridge-Setup.exe` is bundled into the hosted site under `/downloads/`
+
+Verification required before merge/deployment:
+- frontend lint/build after the device-route and Export-menu refactors
+- backend test suite after recent auth/startup/bridge changes
+- Bridge desktop `npm run check` and manual launch
+- Windows Bridge installer build/install/uninstall
+- full `npm run release:cpanel` ZIP generation
+- real K40 hardware validation remains deferred until hardware is available
