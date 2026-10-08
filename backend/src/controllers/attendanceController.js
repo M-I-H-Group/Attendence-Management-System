@@ -20,6 +20,7 @@ const {
 } = require('../services/attendanceContracts');
 const { buildDaySummary } = require('../services/attendanceDayService');
 const { isPresentLike } = require('../services/dayStatus');
+const { normalizePagination, paginationMeta } = require('../services/pagination');
 
 async function resyncEmployee(employeeId, anchorStart, anchorEnd) {
   try { await syncEmployee(employeeId, { anchorStart, anchorEnd }); } catch (err) { console.error('Sandwich resync failed:', err.message); }
@@ -43,8 +44,25 @@ function nextDay(dateStr) {
 async function listAttendance(req, res) {
   try {
     const { employee_id, date, from, to, department_id } = req.query;
-    const records = attendanceRepository.list({ employee_id, date, from, to, department_id });
-    res.json({ records });
+    const filters = { employee_id, date, from, to, department_id };
+    const paging = normalizePagination(req.query, {
+      defaultPageSize: 250,
+      maxPageSize: 5000,
+    });
+    const { records, total } = attendanceRepository.listPage(filters, {
+      limit: paging.pageSize,
+      offset: paging.offset,
+    });
+    const counts = attendanceRepository.countByType(filters);
+    res.json({
+      records,
+      pagination: paginationMeta({
+        page: paging.page,
+        pageSize: paging.pageSize,
+        total,
+      }),
+      counts,
+    });
   } catch (error) {
     console.error('List attendance error:', error);
     res.status(500).json({ error: 'Internal server error' });
