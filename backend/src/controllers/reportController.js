@@ -936,35 +936,47 @@ async function exportMonthlySummary(req, res) {
     workbook.created = new Date();
 
     if (exportData !== 'raw') {
-      const summarySheet = workbook.addWorksheet('Monthly Summary', {
-        pageSetup: { orientation: 'landscape', fitToPage: true },
-      });
-      const summaryWidths = [13, 26, 20, 20, 14, 14, 12, 12, 14, 20, 16, 14, 12, 12, 14, 12, 14, 16, 16, 14];
-      addStyleHeader(summarySheet, summaryHeaders, 1);
-      setColWidths(summarySheet, summaryWidths);
-      summaryData.forEach((row, index) => {
-        addDataRow(summarySheet, index + 2, summaryHeaders.map((header) => row[header]), summaryWidths);
-      });
-      summarySheet.views = [{ state: 'frozen', ySplit: 1 }];
-      summarySheet.autoFilter = {
-        from: { row: 1, column: 1 },
-        to: { row: 1, column: summaryHeaders.length },
+      const addSummarySheet = () => {
+        const summarySheet = workbook.addWorksheet('Monthly Summary', {
+          pageSetup: { orientation: 'landscape', fitToPage: true },
+        });
+        const summaryWidths = [13, 26, 20, 20, 14, 14, 12, 12, 14, 20, 16, 14, 12, 12, 14, 12, 14, 16, 16, 14];
+        addStyleHeader(summarySheet, summaryHeaders, 1);
+        setColWidths(summarySheet, summaryWidths);
+        summaryData.forEach((row, index) => {
+          addDataRow(summarySheet, index + 2, summaryHeaders.map((header) => row[header]), summaryWidths);
+        });
+        summarySheet.views = [{ state: 'frozen', ySplit: 1 }];
+        summarySheet.autoFilter = {
+          from: { row: 1, column: 1 },
+          to: { row: 1, column: summaryHeaders.length },
+        };
       };
 
-      const dailySheet = workbook.addWorksheet('Daily Breakdown', {
-        pageSetup: { orientation: 'landscape', fitToPage: true },
-      });
-      const dailyWidths = [15, 13, 26, 20, 8, 18, 14, 14, 14, 14, 14, 14, 12, 10, 12];
-      addStyleHeader(dailySheet, dailyHeaders, 1);
-      setColWidths(dailySheet, dailyWidths);
-      dailyData.forEach((row, index) => {
-        addDataRow(dailySheet, index + 2, dailyHeaders.map((header) => row[header]), dailyWidths);
-      });
-      dailySheet.views = [{ state: 'frozen', ySplit: 1 }];
-      dailySheet.autoFilter = {
-        from: { row: 1, column: 1 },
-        to: { row: 1, column: dailyHeaders.length },
+      const addDailySheet = () => {
+        const dailySheet = workbook.addWorksheet('Attendance Details', {
+          pageSetup: { orientation: 'landscape', fitToPage: true },
+        });
+        const dailyWidths = [15, 13, 26, 20, 8, 18, 14, 14, 14, 14, 14, 14, 12, 10, 12];
+        addStyleHeader(dailySheet, dailyHeaders, 1);
+        setColWidths(dailySheet, dailyWidths);
+        dailyData.forEach((row, index) => {
+          addDataRow(dailySheet, index + 2, dailyHeaders.map((header) => row[header]), dailyWidths);
+        });
+        dailySheet.views = [{ state: 'frozen', ySplit: 1 }];
+        dailySheet.autoFilter = {
+          from: { row: 1, column: 1 },
+          to: { row: 1, column: dailyHeaders.length },
+        };
       };
+
+      if (reportView === 'details') {
+        addDailySheet();
+        addSummarySheet();
+      } else {
+        addSummarySheet();
+        addDailySheet();
+      }
     }
 
     if (exportData !== 'organized') {
