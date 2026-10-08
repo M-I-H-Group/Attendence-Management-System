@@ -618,4 +618,6 @@ module.exports = {
   setSocketIO, emitEvent, pullLogsFromDevice, syncLogsToDatabase,
   importAttendanceFromDevice, startAutoSync, stopAutoSync,
   getAutoSyncStatus, restartAutoSync, shutdown,
+  // Exported for isolated contract/integration regression tests.
+  syncSingleRecord, processDeviceLogs,
 };
