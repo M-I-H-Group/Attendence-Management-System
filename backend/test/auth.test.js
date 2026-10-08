@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 
 const {
   normalizeUsername,
+  validateNewPassword,
   hashPassword,
   verifyPassword,
   parseCookieHeader,
@@ -15,6 +16,12 @@ const {
   authenticateSocket,
   enforceTrustedOrigin,
 } = require('../src/middlewares/auth');
+
+
+test('new authentication passwords accept 8 characters and reject shorter values', () => {
+  assert.equal(validateNewPassword('12345678'), '12345678');
+  assert.throws(() => validateNewPassword('1234567'), /between 8 and 256 characters/i);
+});
 
 test('authentication passwords are scrypt-hashed and verified without plaintext storage', async () => {
   const password = 'Correct Horse Battery 123!';

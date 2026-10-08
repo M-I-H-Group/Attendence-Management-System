@@ -4,16 +4,40 @@ const employeeRepository = require('../repositories/employeeRepository');
 const deviceRepository = require('../repositories/deviceRepository');
 const departmentRepository = require('../repositories/departmentRepository');
 const { parseId, isValidEmail } = require('../utils/validate');
+const { normalizePagination, paginationMeta } = require('../services/pagination');
 
 function nullIfEmpty(v) {
   return v === '' || v === null || v === undefined ? null : v;
 }
 
+function nullableNumber(value, parser) {
+  if (value === '' || value === null) return null;
+  if (value === undefined) return undefined;
+  const parsed = parser(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 async function listEmployees(req, res) {
   try {
     const { department_id, is_active, search } = req.query;
-    const employees = employeeRepository.list({ department_id, is_active, search });
-    res.json({ employees });
+    const filters = { department_id, is_active, search };
+    const paging = normalizePagination(req.query, {
+      defaultPageSize: 100,
+      maxPageSize: 5000,
+    });
+    const { employees, total } = employeeRepository.listPage(filters, {
+      limit: paging.pageSize,
+      offset: paging.offset,
+    });
+    res.json({
+      employees,
+      pagination: paginationMeta({
+        page: paging.page,
+        pageSize: paging.pageSize,
+        total,
+      }),
+      summary: employeeRepository.directorySummary(),
+    });
   } catch (error) {
     console.error('List employees error:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -50,10 +74,10 @@ async function createEmployee(req, res) {
       device_id: nullIfEmpty(device_id), device_enroll_id: nullIfEmpty(device_enroll_id),
       device_display_name: nullIfEmpty(device_display_name), hire_date: hire_date || null,
       shift_start: nullIfEmpty(shift_start), shift_end: nullIfEmpty(shift_end),
-      grace_period_minutes: grace_period_minutes != null ? parseInt(grace_period_minutes, 10) : null,
-      late_threshold_minutes: late_threshold_minutes != null ? parseInt(late_threshold_minutes, 10) : null,
-      working_hours_full_day: working_hours_full_day != null ? parseFloat(working_hours_full_day) : null,
-      working_hours_half_day: working_hours_half_day != null ? parseFloat(working_hours_half_day) : null,
+      grace_period_minutes: nullableNumber(grace_period_minutes, (value) => parseInt(value, 10)) ?? null,
+      late_threshold_minutes: nullableNumber(late_threshold_minutes, (value) => parseInt(value, 10)) ?? null,
+      working_hours_full_day: nullableNumber(working_hours_full_day, (value) => parseFloat(value)) ?? null,
+      working_hours_half_day: nullableNumber(working_hours_half_day, (value) => parseFloat(value)) ?? null,
     });
     res.status(201).json({ message: 'Employee created', employee });
   } catch (error) {
@@ -87,10 +111,18 @@ async function updateEmployee(req, res) {
       is_active: is_active !== undefined ? is_active : existing.is_active,
       shift_start: shift_start !== undefined ? nullIfEmpty(shift_start) : existing.shift_start,
       shift_end: shift_end !== undefined ? nullIfEmpty(shift_end) : existing.shift_end,
-      grace_period_minutes: grace_period_minutes != null ? parseInt(grace_period_minutes, 10) : existing.grace_period_minutes,
-      late_threshold_minutes: late_threshold_minutes != null ? parseInt(late_threshold_minutes, 10) : existing.late_threshold_minutes,
-      working_hours_full_day: working_hours_full_day != null ? parseFloat(working_hours_full_day) : existing.working_hours_full_day,
-      working_hours_half_day: working_hours_half_day != null ? parseFloat(working_hours_half_day) : existing.working_hours_half_day,
+      grace_period_minutes: grace_period_minutes !== undefined
+        ? nullableNumber(grace_period_minutes, (value) => parseInt(value, 10))
+        : existing.grace_period_minutes,
+      late_threshold_minutes: late_threshold_minutes !== undefined
+        ? nullableNumber(late_threshold_minutes, (value) => parseInt(value, 10))
+        : existing.late_threshold_minutes,
+      working_hours_full_day: working_hours_full_day !== undefined
+        ? nullableNumber(working_hours_full_day, (value) => parseFloat(value))
+        : existing.working_hours_full_day,
+      working_hours_half_day: working_hours_half_day !== undefined
+        ? nullableNumber(working_hours_half_day, (value) => parseFloat(value))
+        : existing.working_hours_half_day,
     });
 
     const deviceRelevantChanged =
@@ -147,7 +179,7 @@ async function deleteEmployee(req, res) {
 
     db().prepare('DELETE FROM device_user_mapping WHERE employee_id = ?').run(id);
     employeeRepository.remove(id);
-    res.json({ message: 'Employee deleted', device_removal: deviceRemoval });
+    res.json({ message: 'Employee archived', archived: true, device_removal: deviceRemoval });
   } catch (error) {
     console.error('Delete employee error:', error);
     res.status(500).json({ error: 'Internal server error' });

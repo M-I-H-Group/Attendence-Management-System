@@ -2,16 +2,64 @@ const initSqlJs = require('sql.js');
 const path = require('path');
 const fs = require('fs');
 
-const dataDir = path.join(__dirname, '../../data');
+const defaultDataDir = path.join(__dirname, '../../data');
+const dbPath = process.env.AMS_DB_PATH
+  ? path.resolve(process.env.AMS_DB_PATH)
+  : path.join(defaultDataDir, 'ams.db');
+const dataDir = path.dirname(dbPath);
+const tempDbPath = `${dbPath}.tmp`;
+const backupDbPath = `${dbPath}.bak`;
 if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
 
-const dbPath = path.join(dataDir, 'ams.db');
+function writeDurableFile(filePath, buffer) {
+  const fd = fs.openSync(filePath, 'w');
+  try {
+    fs.writeFileSync(fd, buffer);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function recoverDatabaseFile() {
+  if (fs.existsSync(dbPath)) return;
+
+  if (fs.existsSync(tempDbPath)) {
+    fs.renameSync(tempDbPath, dbPath);
+    return;
+  }
+
+  if (fs.existsSync(backupDbPath)) {
+    fs.copyFileSync(backupDbPath, dbPath);
+  }
+}
+
+function replaceDatabaseFile(buffer) {
+  writeDurableFile(tempDbPath, buffer);
+
+  if (fs.existsSync(backupDbPath)) fs.rmSync(backupDbPath, { force: true });
+  if (fs.existsSync(dbPath)) fs.renameSync(dbPath, backupDbPath);
+
+  try {
+    fs.renameSync(tempDbPath, dbPath);
+  } catch (error) {
+    if (!fs.existsSync(dbPath) && fs.existsSync(backupDbPath)) {
+      fs.renameSync(backupDbPath, dbPath);
+    }
+    throw error;
+  }
+}
 
 // Wrapper around sql.js that provides a better-sqlite3 compatible API
 class DatabaseWrapper {
   constructor(sqlDb) {
     this._db = sqlDb;
     this._dirty = false;
+    this._transactionDepth = 0;
+  }
+
+  _persistIfCommitted() {
+    if (this._transactionDepth === 0) this.save();
   }
 
   prepare(sql) {
@@ -55,6 +103,7 @@ class DatabaseWrapper {
             }
           } catch (_) {}
           this._dirty = true;
+          this._persistIfCommitted();
           return { changes, lastInsertRowid };
         } catch (err) {
           throw err;
@@ -64,8 +113,26 @@ class DatabaseWrapper {
   }
 
   exec(sql) {
+    const statement = String(sql || '').trim();
+    const isBegin = /^BEGIN(?:\s|;|$)/i.test(statement);
+    const isCommit = /^COMMIT(?:\s|;|$)/i.test(statement);
+    const isRollback = /^ROLLBACK(?:\s|;|$)/i.test(statement);
+
     this._db.run(sql);
     this._dirty = true;
+
+    if (isBegin) {
+      this._transactionDepth += 1;
+      return;
+    }
+
+    if (isCommit || isRollback) {
+      this._transactionDepth = Math.max(0, this._transactionDepth - 1);
+      this._persistIfCommitted();
+      return;
+    }
+
+    this._persistIfCommitted();
   }
 
   pragma(str) {
@@ -78,7 +145,7 @@ class DatabaseWrapper {
     if (!this._dirty) return;
     const data = this._db.export();
     const buffer = Buffer.from(data);
-    fs.writeFileSync(dbPath, buffer);
+    replaceDatabaseFile(buffer);
     this._dirty = false;
   }
 
@@ -102,6 +169,7 @@ function startAutosaveTimer() {
 }
 
 async function initDatabase() {
+  recoverDatabaseFile();
   const SQL = await initSqlJs();
   let sqlDb;
   if (fs.existsSync(dbPath)) {

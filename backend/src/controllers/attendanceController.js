@@ -6,13 +6,33 @@ const employeeRepository = require('../repositories/employeeRepository');
 const deviceRepository = require('../repositories/deviceRepository');
 const { getCachedSettings, todayInTimezone } = require('../services/settings');
 const { emitEvent } = require('../services/device/syncService');
+const { buildAttendanceSocketPayload } = require('../services/attendanceEventDto');
 const { syncEmployee } = require('../services/sandwichSync');
-const { parseId, isValidDate } = require('../utils/validate');
-const { normalizeBulkMarkPayload, normalizeBulkDeletePayload, normalizeOverrideReason } = require('../services/attendanceContracts');
+const { parseId } = require('../utils/validate');
+const {
+  isStrictDate,
+  normalizeAttendanceCreatePayload,
+  normalizeAttendanceUpdatePayload,
+  normalizeDayStatusPayload,
+  normalizeBulkMarkPayload,
+  normalizeBulkDeletePayload,
+  normalizeOverrideReason,
+} = require('../services/attendanceContracts');
 const { buildDaySummary } = require('../services/attendanceDayService');
+const { isPresentLike } = require('../services/dayStatus');
+const { normalizePagination, paginationMeta } = require('../services/pagination');
 
 async function resyncEmployee(employeeId, anchorStart, anchorEnd) {
   try { await syncEmployee(employeeId, { anchorStart, anchorEnd }); } catch (err) { console.error('Sandwich resync failed:', err.message); }
+}
+
+
+function auditActor(req) {
+  return {
+    userId: req.user?.id ?? null,
+    username: req.user?.username ?? null,
+    sessionId: req.auth?.sessionId ?? null,
+  };
 }
 
 function nextDay(dateStr) {
@@ -24,8 +44,25 @@ function nextDay(dateStr) {
 async function listAttendance(req, res) {
   try {
     const { employee_id, date, from, to, department_id } = req.query;
-    const records = attendanceRepository.list({ employee_id, date, from, to, department_id });
-    res.json({ records });
+    const filters = { employee_id, date, from, to, department_id };
+    const paging = normalizePagination(req.query, {
+      defaultPageSize: 250,
+      maxPageSize: 5000,
+    });
+    const { records, total } = attendanceRepository.listPage(filters, {
+      limit: paging.pageSize,
+      offset: paging.offset,
+    });
+    const counts = attendanceRepository.countByType(filters);
+    res.json({
+      records,
+      pagination: paginationMeta({
+        page: paging.page,
+        pageSize: paging.pageSize,
+        total,
+      }),
+      counts,
+    });
   } catch (error) {
     console.error('List attendance error:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -37,7 +74,7 @@ async function getDailySummary(req, res) {
     const settings2 = getCachedSettings();
     const { date, department_id } = req.query;
     const targetDate = date || todayInTimezone(settings2.timezone);
-    if (!isValidDate(targetDate)) return res.status(400).json({ error: 'Invalid date.' });
+    if (!isStrictDate(targetDate)) return res.status(400).json({ error: 'Invalid date.' });
     const { summary, is_weekend, is_holiday } = await buildDaySummary(targetDate, department_id);
     res.json({ date: targetDate, is_weekend, is_holiday, summary });
   } catch (error) {
@@ -49,7 +86,7 @@ async function getDailySummary(req, res) {
 async function getPunctualitySummary(req, res) {
   try {
     const { from, to, department_id } = req.query;
-    if (!isValidDate(from) || !isValidDate(to) || from > to) return res.status(400).json({ error: 'Invalid date range.' });
+    if (!isStrictDate(from) || !isStrictDate(to) || from > to) return res.status(400).json({ error: 'Invalid date range.' });
 
     const agg = new Map();
     let day = from;
@@ -122,10 +159,10 @@ async function listDayStatuses(req, res) {
     const { date, from, to } = req.query;
     let statuses;
     if (date) {
-      if (!isValidDate(date)) return res.status(400).json({ error: 'Invalid date.' });
+      if (!isStrictDate(date)) return res.status(400).json({ error: 'Invalid date.' });
       statuses = db().prepare('SELECT * FROM attendance_day_status WHERE date = ?').all(date);
     } else if (from && to) {
-      if (!isValidDate(from) || !isValidDate(to) || from > to) return res.status(400).json({ error: 'Invalid date range.' });
+      if (!isStrictDate(from) || !isStrictDate(to) || from > to) return res.status(400).json({ error: 'Invalid date range.' });
       statuses = db().prepare('SELECT * FROM attendance_day_status WHERE date >= ? AND date <= ?').all(from, to);
     } else {
       return res.status(400).json({ error: 'Provide date or from/to.' });
@@ -139,21 +176,22 @@ async function listDayStatuses(req, res) {
 
 async function setDayStatus(req, res) {
   try {
-    const { employee_id, date, status, note } = req.body;
-    const employeeId = parseId(employee_id);
-    if (!employeeId || !date) return res.status(400).json({ error: 'A valid employee_id and date are required.' });
-    if (!isValidDate(date)) return res.status(400).json({ error: 'Invalid date.' });
+    const parsed = normalizeDayStatusPayload(req.body);
+    if (!parsed.valid) return res.status(400).json({ error: parsed.error });
+    const { employee_id: employeeId, date, status, note } = parsed.value;
+
+    const employee = employeeRepository.findById(employeeId);
+    if (!employee) return res.status(404).json({ error: 'Employee not found.' });
 
     if (status) {
       db().prepare(`INSERT INTO attendance_day_status (employee_id, date, status, note) VALUES (?, ?, ?, ?)
         ON CONFLICT(employee_id, date) DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = datetime('now')`
-      ).run(employeeId, date, status, note || null);
+      ).run(employeeId, date, status, note);
     } else {
       db().prepare('DELETE FROM attendance_day_status WHERE employee_id = ? AND date = ?').run(employeeId, date);
     }
 
-    const day = date;
-    resyncEmployee(employeeId, day, day);
+    await resyncEmployee(employeeId, date, date);
     res.json({ message: status ? 'Day status set' : 'Day status correction cleared' });
   } catch (error) {
     console.error('Set day status error:', error);
@@ -163,16 +201,24 @@ async function setDayStatus(req, res) {
 
 async function addAttendance(req, res) {
   try {
-    const { employee_id, check_time, check_type, notes, is_overtime } = req.body;
-    if (!employee_id || !check_time || !check_type) return res.status(400).json({ error: 'employee_id, check_time, and check_type are required.' });
+    const parsed = normalizeAttendanceCreatePayload(req.body);
+    if (!parsed.valid) return res.status(400).json({ error: parsed.error });
+    const value = parsed.value;
 
-    const result = attendanceRepository.create({ employee_id, check_time, check_type, notes, is_overtime });
+    const employee = employeeRepository.findById(value.employee_id);
+    if (!employee) return res.status(404).json({ error: 'Employee not found.' });
+
+    if (attendanceRepository.findExactDuplicate(value.employee_id, value.check_time, value.check_type)) {
+      return res.status(409).json({ error: 'Duplicate attendance record.' });
+    }
+
+    const result = attendanceRepository.create(value);
     if (result.changes === 0) return res.status(409).json({ error: 'Duplicate attendance record.' });
 
     const rec = attendanceRepository.findById(result.lastInsertRowid);
-    emitEvent('attendance:new', { record: rec });
-    const d = String(check_time).split(' ')[0].split('T')[0];
-    resyncEmployee(employee_id, d, d);
+    emitEvent('attendance:new', buildAttendanceSocketPayload(rec));
+    const day = value.check_time.slice(0, 10);
+    await resyncEmployee(value.employee_id, day, day);
     res.status(201).json({ message: 'Attendance added', record: rec });
   } catch (error) {
     console.error('Add attendance error:', error);
@@ -183,7 +229,9 @@ async function addAttendance(req, res) {
 async function updateAttendance(req, res) {
   try {
     const { id } = req.params;
-    const { check_time, check_type, notes, is_overtime } = req.body;
+    const parsed = normalizeAttendanceUpdatePayload(req.body);
+    if (!parsed.valid) return res.status(400).json({ error: parsed.error });
+    const { check_time, check_type, notes, is_overtime } = parsed.value;
     const reason = normalizeOverrideReason(req.body.override_reason);
     if (!reason.valid) return res.status(400).json({ error: reason.error });
 
@@ -215,6 +263,7 @@ async function updateAttendance(req, res) {
         before: existing,
         after: updated,
         metadata: { source: 'attendance-api' },
+        actor: auditActor(req),
       });
       db().exec('COMMIT');
     } catch (error) {
@@ -254,6 +303,7 @@ async function deleteAttendance(req, res) {
         before: existing,
         after: null,
         metadata: { source: 'attendance-api', bulk: false },
+        actor: auditActor(req),
       });
       attendanceRepository.remove(id);
       db().exec('COMMIT');
@@ -333,6 +383,7 @@ async function bulkDeleteAttendance(req, res) {
           before: record,
           after: null,
           metadata: { source: 'attendance-api', bulk: true },
+          actor: auditActor(req),
         });
         attendanceRepository.remove(record.id);
         const day = String(record.check_time).split(' ')[0].split('T')[0];
@@ -365,14 +416,19 @@ async function getDailyStats(req, res) {
     const settings2 = getCachedSettings();
     const { date } = req.query;
     const targetDate = date || todayInTimezone(settings2.timezone);
-    const stats = attendanceRepository.dailyStats(targetDate);
+    if (!isStrictDate(targetDate)) return res.status(400).json({ error: 'Invalid date.' });
     const { summary, is_weekend, is_holiday } = await buildDaySummary(targetDate);
+    const totalEmployees = summary.length;
+    const presentCount = summary.filter((employee) => isPresentLike(employee.status)).length;
     const absentCount = summary.filter((employee) => employee.status === 'absent').length;
     const lateCount = summary.filter((employee) => employee.is_late).length;
-    const onTimeCount = summary.filter((employee) => employee.first_check_in && !employee.is_late).length;
+    const onTimeCount = summary.filter(
+      (employee) => employee.first_check_in && isPresentLike(employee.status) && !employee.is_late
+    ).length;
     res.json({
       date: targetDate,
-      ...stats,
+      totalEmployees,
+      presentCount,
       absentCount,
       lateCount,
       onTimeCount,

@@ -19,6 +19,10 @@ class BridgeHub {
     this.attendanceListeners = new Map();
     this.path = process.env.BRIDGE_PATH || DEFAULT_PATH;
     this.attached = false;
+    this.bridgeInfo = null;
+    this.connectedAt = null;
+    this.lastSeenAt = null;
+    this.lastDisconnectedAt = null;
   }
 
   attach(httpServer) {
@@ -59,11 +63,20 @@ class BridgeHub {
         try { this.socket.close(4001, 'Replaced by newer bridge connection'); } catch (_) {}
       }
       this.socket = ws;
+      this.connectedAt = new Date().toISOString();
+      this.lastSeenAt = this.connectedAt;
+      this.bridgeInfo = null;
       console.info('[BridgeHub] Office device bridge connected');
 
-      ws.on('message', (raw) => this._handleMessage(raw));
+      ws.on('message', (raw) => {
+        this.lastSeenAt = new Date().toISOString();
+        this._handleMessage(raw);
+      });
       ws.on('close', () => {
-        if (this.socket === ws) this.socket = null;
+        if (this.socket === ws) {
+          this.socket = null;
+          this.lastDisconnectedAt = new Date().toISOString();
+        }
         this._rejectPending(new Error('Office device bridge disconnected'));
         console.warn('[BridgeHub] Office device bridge disconnected');
       });
@@ -82,6 +95,10 @@ class BridgeHub {
       connected: this.isConnected(),
       path: this.path,
       transport: 'websocket',
+      connected_at: this.connectedAt,
+      last_seen_at: this.lastSeenAt,
+      last_disconnected_at: this.lastDisconnectedAt,
+      bridge: this.bridgeInfo,
     };
   }
 
@@ -133,6 +150,19 @@ class BridgeHub {
     try {
       message = JSON.parse(String(raw));
     } catch (_) {
+      return;
+    }
+
+    if (message?.type === 'hello') {
+      this.bridgeInfo = {
+        protocol_version:
+          message.protocolVersion != null && Number.isInteger(Number(message.protocolVersion))
+            ? Number(message.protocolVersion)
+            : null,
+        app_version: message.appVersion ? String(message.appVersion).slice(0, 64) : null,
+        machine_name: message.machineName ? String(message.machineName).slice(0, 128) : null,
+        platform: message.platform ? String(message.platform).slice(0, 64) : null,
+      };
       return;
     }
 
@@ -211,4 +241,7 @@ class BridgeHub {
   }
 }
 
-module.exports = new BridgeHub();
+const bridgeHub = new BridgeHub();
+
+module.exports = bridgeHub;
+module.exports.BridgeHub = BridgeHub;

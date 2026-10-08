@@ -7,6 +7,8 @@ const { pairPunchSessions, normalizePunchSequence } = require('../services/punch
 const { adToBs, bsMonthRange, bsMonthName } = require('../utils/bikramSambat');
 const { classifyDay, STATUS_LABELS } = require('../services/dayStatus');
 const { buildAttendancePeriod, sessionTimes } = require('../services/attendancePeriodService');
+const { effectiveJoinDate } = require('../services/employeeEligibility');
+const { daySpan } = require('../services/pagination');
 
 // Resolve the inclusive AD date range for a requested year/month, honoring the
 // organization's date system. In BS mode, year/month are treated as Bikram
@@ -72,6 +74,83 @@ function nextDay(dateStr) {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(y, m - 1, d + 1);
   return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+}
+
+
+function maxReportDays() {
+  const configured = Number.parseInt(process.env.REPORT_MAX_RANGE_DAYS || '366', 10);
+  return Number.isFinite(configured) ? Math.min(Math.max(configured, 31), 3660) : 366;
+}
+
+function maxReportRows() {
+  const configured = Number.parseInt(process.env.REPORT_MAX_ROWS || '100000', 10);
+  return Number.isFinite(configured) ? Math.min(Math.max(configured, 1000), 1000000) : 100000;
+}
+
+function validateReportVolume(startDate, endDate, { department_id, employee_id } = {}) {
+  let sql = `
+    SELECT COUNT(*) AS count
+      FROM attendance_records ar
+      JOIN employees e ON e.id = ar.employee_id
+     WHERE ar.check_time >= ?
+       AND ar.check_time < ?
+  `;
+  const params = [startDate + ' 00:00:00', nextDay(endDate) + ' 00:00:00'];
+  if (department_id) {
+    sql += ' AND e.department_id = ?';
+    params.push(department_id);
+  }
+  if (employee_id) {
+    sql += ' AND ar.employee_id = ?';
+    params.push(employee_id);
+  }
+
+  const totalRows = Number(db().prepare(sql).get(...params)?.count || 0);
+  const maxRows = maxReportRows();
+  if (totalRows > maxRows) {
+    return {
+      valid: false,
+      error: `Report contains ${totalRows} punch rows, above the ${maxRows}-row safety limit. Narrow the range or filters and retry.`,
+      totalRows,
+      maxRows,
+    };
+  }
+  return { valid: true, totalRows, maxRows };
+}
+
+function validateReportRange(startDate, endDate) {
+  const span = daySpan(startDate, endDate);
+  if (span == null) return { valid: false, error: 'A valid report date range is required.' };
+  const maxDays = maxReportDays();
+  if (span > maxDays) {
+    return {
+      valid: false,
+      error: `Report range is limited to ${maxDays} days. Narrow the range and retry.`,
+      maxDays,
+      span,
+    };
+  }
+  return { valid: true, span, maxDays };
+}
+
+function resolveExportRange({ date, from, to, startDate, endDate } = {}) {
+  const rawStart = startDate || from || date || null;
+  const rawEnd = endDate || to || date || null;
+  if (!rawStart || !rawEnd) return null;
+
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
+  const startIsDate = dateOnly.test(rawStart);
+  const endIsDate = dateOnly.test(rawEnd);
+
+  const start = startIsDate ? rawStart + ' 00:00:00' : rawStart;
+  const endExclusive = endIsDate ? nextDay(rawEnd) + ' 00:00:00' : rawEnd;
+
+  return {
+    start,
+    endExclusive,
+    startDateKey: startIsDate ? rawStart : dateToStr(rawStart),
+    endDateKey: endIsDate ? rawEnd : dateToStr(rawEnd),
+  };
 }
 
 // Join date (hire_date, falling back to creation date) as an ISO date string.
@@ -141,6 +220,11 @@ async function getMonthlySummary(req, res) {
       targetYear = range.displayYear;
       targetMonth = range.displayMonth;
     }
+
+    const rangeCheck = validateReportRange(startDate, endDate);
+    if (!rangeCheck.valid) return res.status(400).json({ error: rangeCheck.error });
+    const volumeCheck = validateReportVolume(startDate, endDate, { department_id });
+    if (!volumeCheck.valid) return res.status(413).json({ error: volumeCheck.error });
 
     const period = await buildAttendancePeriod({
       startDate,
@@ -306,38 +390,40 @@ async function exportAttendance(req, res) {
     const exportFormat = format === 'csv' ? 'csv' : 'xlsx';
     const exportData = data === 'raw' ? 'raw' : data === 'organized' ? 'organized' : 'both';
 
-    // Date-only values ("YYYY-MM-DD") are treated as whole days so the upper
-    // bound always reaches the end of that day instead of only 00:00:00.
-    const normalizeBoundary = (v, boundary) => {
-      if (v && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) {
-        return v + (boundary === 'end' ? ' 23:59:59' : ' 00:00:00');
-      }
-      return v;
-    };
-    const effectiveStart = normalizeBoundary(startDate || from || (date ? date + ' 00:00:00' : null), 'start');
-    const effectiveEnd = normalizeBoundary(endDate || to || (date ? nextDay(date) + ' 00:00:00' : null), 'end');
-
-    if (!effectiveStart || !effectiveEnd) {
+    const range = resolveExportRange({ date, from, to, startDate, endDate });
+    if (!range) {
       return res.status(400).json({ error: 'Date range is required. Use startDate & endDate or date.' });
     }
+    const {
+      start: effectiveStart,
+      endExclusive: effectiveEnd,
+      startDateKey: effectiveStartDate,
+      endDateKey: effectiveEndDate,
+    } = range;
+
+    const rangeCheck = validateReportRange(effectiveStartDate, effectiveEndDate);
+    if (!rangeCheck.valid) return res.status(400).json({ error: rangeCheck.error });
+    const volumeCheck = validateReportVolume(effectiveStartDate, effectiveEndDate, { department_id, employee_id });
+    if (!volumeCheck.valid) return res.status(413).json({ error: volumeCheck.error });
 
     const globalSettings = getCachedSettings();
 
     // ── Fetch ALL raw records (same as the UI listAttendance endpoint) ──
     let rawQuery = `
       SELECT
-        ar.check_time, ar.check_type, ar.is_overtime, ar.source, ar.device_ip, ar.device_sn, ar.notes,
+        ar.check_time, ar.check_type, ar.is_overtime, ar.source,
+        ar.device_id, ar.device_ip, ar.device_model, ar.device_serial, ar.device_sn, ar.notes,
         e.id AS employee_id,
         e.employee_id AS emp_code,
         e.first_name || ' ' || e.last_name AS emp_name,
         d.name AS department_name,
         e.designation,
+        e.hire_date, e.created_at,
         e.shift_start, e.shift_end, e.late_threshold_minutes
       FROM attendance_records ar
       JOIN employees e ON ar.employee_id = e.id
       LEFT JOIN departments d ON e.department_id = d.id
-      WHERE ar.check_time >= ? AND ar.check_time <= ?
-        AND DATE(ar.check_time) >= COALESCE(e.hire_date, DATE(e.created_at))
+      WHERE ar.check_time >= ? AND ar.check_time < ?
     `;
     const rawParams = [effectiveStart, effectiveEnd];
     const selfId = await selfEmployeeId(req);
@@ -353,6 +439,10 @@ async function exportAttendance(req, res) {
     for (const rec of allRecords) {
       const d = new Date(rec.check_time);
       const dateKey = dateToStr(d);
+      const joinDate = effectiveJoinDate(rec);
+      // Raw exports preserve every stored punch. Organized summaries apply the
+      // employee eligibility rule and therefore ignore pre-join evidence.
+      if (joinDate && dateKey < joinDate) continue;
       const key = `${rec.employee_id}|${dateKey}`;
       if (!groups[key]) {
         groups[key] = {
@@ -418,8 +508,8 @@ async function exportAttendance(req, res) {
        WHERE (is_sandwich = 1 OR (status = 'approved' AND auto_generated = 0))
          AND start_date <= ? AND end_date >= ?`
     ).all(
-      effectiveEnd ? effectiveEnd.split(' ')[0] : '',
-      effectiveStart ? effectiveStart.split(' ')[0] : ''
+      effectiveEndDate,
+      effectiveStartDate
     );
     const leaveDates = {};
     leaves.forEach(l => {
@@ -433,7 +523,7 @@ async function exportAttendance(req, res) {
     // Day-status corrections override raw punch classification
     const corrections = db().prepare(
       'SELECT employee_id, date, status FROM attendance_day_status WHERE date >= ? AND date <= ?'
-    ).all(effectiveStart.split(' ')[0], effectiveEnd.split(' ')[0]);
+    ).all(effectiveStartDate, effectiveEndDate);
     const correctionsByKey = {};
     corrections.forEach(c => { correctionsByKey[`${c.employee_id}|${dateToStr(c.date)}`] = c.status; });
 
@@ -525,19 +615,21 @@ async function exportAttendance(req, res) {
           ? `Excluded — not counted as overtime (was ${rec.is_overtime ? 'Overtime ' : ''}${rec.check_type === 'check_in' ? 'Check In' : 'Check Out'})`
           : `Treated as ${fix.treated === 'check_in' ? 'Check In' : 'Check Out'} (was ${rec.is_overtime ? 'Overtime ' : ''}${rec.check_type === 'check_in' ? 'Check In' : 'Check Out'})`) : '',
         'Source': rec.source || 'device',
+        'Device ID': rec.device_id || '',
         'Device IP': rec.device_ip || '',
-        'Device Model': rec.device_sn || '',
+        'Device Model': rec.device_model || '',
+        'Device Serial': rec.device_serial || rec.device_sn || '',
         'Notes': rec.notes || '',
       };
     });
 
-    const fnDate = effectiveStart.split(' ')[0];
-    const fnDateEnd = effectiveEnd.split(' ')[0];
+    const fnDate = effectiveStartDate;
+    const fnDateEnd = effectiveEndDate;
 
     if (exportFormat === 'csv') {
       // Summary CSV
       const sHeaders = ['Date', 'Employee ID', 'Name', 'Department', 'Designation', 'Shift Start', 'Shift End', 'Check In', 'Check Out', 'Check In 2', 'Check Out 2', 'OT Check In', 'OT Check Out', 'Regular Hours', 'OT Hours', 'Total Hours', 'Status', 'Late'];
-      const rawHeaders = ['Date', 'Employee ID', 'Name', 'Department', 'Designation', 'Punch Time', 'Type', 'Fixed', 'Source', 'Device IP', 'Device Model', 'Notes'];
+      const rawHeaders = ['Date', 'Employee ID', 'Name', 'Department', 'Designation', 'Punch Time', 'Type', 'Fixed', 'Source', 'Device ID', 'Device IP', 'Device Model', 'Device Serial', 'Notes'];
       const exportHeaders = exportData === 'raw' ? rawHeaders : sHeaders;
       const exportRows = exportData === 'raw' ? punchDetailData : summaryData;
       const toCsv = (headers, rows) => {
@@ -564,8 +656,8 @@ async function exportAttendance(req, res) {
     wb.creator = 'AMS';
     wb.created = new Date();
 
-    const punchHeaders = ['Date', 'Employee ID', 'Name', 'Department', 'Designation', 'Punch Time', 'Type', 'Fixed', 'Source', 'Device IP', 'Device Model', 'Notes'];
-    const punchColWidths = [18, 13, 26, 20, 20, 20, 11, 42, 10, 14, 16, 20];
+    const punchHeaders = ['Date', 'Employee ID', 'Name', 'Department', 'Designation', 'Punch Time', 'Type', 'Fixed', 'Source', 'Device ID', 'Device IP', 'Device Model', 'Device Serial', 'Notes'];
+    const punchColWidths = [18, 13, 26, 20, 20, 20, 11, 42, 10, 10, 14, 16, 18, 20];
 
     if (exportData !== 'raw') {
       // ── Sheet 1: Daily Records ──
@@ -662,6 +754,11 @@ async function exportMonthlySummary(req, res) {
       targetMonth = range.displayMonth;
     }
 
+    const rangeCheck = validateReportRange(startDate, endDate);
+    if (!rangeCheck.valid) return res.status(400).json({ error: rangeCheck.error });
+    const volumeCheck = validateReportVolume(startDate, endDate, { department_id });
+    if (!volumeCheck.valid) return res.status(413).json({ error: volumeCheck.error });
+
     const period = await buildAttendancePeriod({
       startDate,
       endDate,
@@ -729,8 +826,10 @@ async function exportMonthlySummary(req, res) {
           : 'Treated as ' + (record.fixed === 'check_in' ? 'Check In' : 'Check Out'))
         : '',
       'Source': record.source || 'device',
+      'Device ID': record.device_id || '',
       'Device IP': record.device_ip || '',
-      'Device Model': record.device_sn || '',
+      'Device Model': record.device_model || '',
+      'Device Serial': record.device_serial || '',
       'Notes': record.notes || '',
     }));
 
@@ -752,7 +851,7 @@ async function exportMonthlySummary(req, res) {
     ];
     const rawHeaders = [
       'Date', 'Employee ID', 'Name', 'Department', 'Punch Time', 'Type',
-      'Fixed', 'Source', 'Device IP', 'Device Model', 'Notes',
+      'Fixed', 'Source', 'Device ID', 'Device IP', 'Device Model', 'Device Serial', 'Notes',
     ];
 
     const toCsv = (headers, rows) => {
@@ -817,7 +916,7 @@ async function exportMonthlySummary(req, res) {
       const rawSheet = workbook.addWorksheet('Raw Punch Log', {
         pageSetup: { orientation: 'landscape', fitToPage: true },
       });
-      const rawWidths = [15, 13, 26, 20, 20, 13, 42, 10, 14, 16, 20];
+      const rawWidths = [15, 13, 26, 20, 20, 13, 42, 10, 10, 14, 16, 18, 20];
       addStyleHeader(rawSheet, rawHeaders, 1);
       setColWidths(rawSheet, rawWidths);
       rawLogData.forEach((row, index) => {
@@ -840,4 +939,11 @@ async function exportMonthlySummary(req, res) {
   }
 }
 
-module.exports = { getMonthlySummary, exportAttendance, exportMonthlySummary };
+module.exports = {
+  getMonthlySummary,
+  exportAttendance,
+  exportMonthlySummary,
+  resolveExportRange,
+  validateReportRange,
+  validateReportVolume,
+};

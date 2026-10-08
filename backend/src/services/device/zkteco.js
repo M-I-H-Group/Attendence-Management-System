@@ -18,7 +18,12 @@ const ZK_STATE_MAP = {
 
 function mapZkState(state) {
   const st = parseInt(state, 10);
-  return ZK_STATE_MAP[st] || { checkType: 'check_in', isOvertime: 0, label: 'Check In' };
+  return ZK_STATE_MAP[st] || {
+    checkType: null,
+    isOvertime: 0,
+    label: `Unknown state (${String(state)})`,
+    unknownState: true,
+  };
 }
 
 class ZKTecoDevice {
@@ -100,6 +105,7 @@ class ZKTecoDevice {
           const m = mapZkState(r.state);
           return {
             enrollId: r.user_id,
+            deviceRecordId: r.uid ?? null,
             verifyMode: r.type,
             inOutMode: r.state,
             checkTime: r.record_time,
@@ -110,6 +116,7 @@ class ZKTecoDevice {
             checkType: m.checkType,
             isOvertime: m.isOvertime,
             typeLabel: m.label,
+            unknownState: !!m.unknownState,
           };
         });
         return records;
@@ -134,12 +141,14 @@ class ZKTecoDevice {
           const m = mapZkState(data.state);
           const event = {
             enrollId: String(data.user_id),
+            deviceRecordId: data.uid ?? null,
             verifyMode: data.type,
             inOutMode: data.state,
             checkTime: data.record_time,
             checkType: m.checkType,
             isOvertime: m.isOvertime,
             typeLabel: m.label,
+            unknownState: !!m.unknownState,
           };
           if (this.realTimeCallback) this.realTimeCallback(event);
         }

@@ -13,8 +13,8 @@ const EMPLOYEE_SELECT = `
   LEFT JOIN departments d ON e.department_id = d.id
 `;
 
-function list({ department_id, is_active, search } = {}) {
-  const where = [];
+function buildListWhere({ department_id, is_active, search } = {}) {
+  const where = ['e.archived_at IS NULL'];
   const params = [];
   if (department_id) {
     where.push('e.department_id = ?');
@@ -29,8 +29,43 @@ function list({ department_id, is_active, search } = {}) {
     const term = `%${search}%`;
     params.push(term, term, term);
   }
-  const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  return { whereClause: `WHERE ${where.join(' AND ')}`, params };
+}
+
+function list(filters = {}) {
+  const { whereClause, params } = buildListWhere(filters);
   return db().prepare(`${EMPLOYEE_SELECT} ${whereClause} ORDER BY e.created_at DESC`).all(...params);
+}
+
+function listPage(filters = {}, { limit = 100, offset = 0 } = {}) {
+  const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 5000);
+  const safeOffset = Math.max(Number(offset) || 0, 0);
+  const { whereClause, params } = buildListWhere(filters);
+  const employees = db().prepare(
+    `${EMPLOYEE_SELECT} ${whereClause} ORDER BY e.created_at DESC LIMIT ? OFFSET ?`
+  ).all(...params, safeLimit, safeOffset);
+  const count = db().prepare(
+    `SELECT COUNT(*) AS count FROM employees e ${whereClause}`
+  ).get(...params);
+  return { employees, total: Number(count?.count || 0) };
+}
+
+function directorySummary() {
+  const row = db().prepare(`
+    SELECT
+      COUNT(*) AS total,
+      SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS active,
+      SUM(CASE WHEN is_active = 0 THEN 1 ELSE 0 END) AS inactive,
+      SUM(CASE WHEN device_enroll_id IS NOT NULL AND trim(device_enroll_id) <> '' THEN 1 ELSE 0 END) AS device_enrolled
+    FROM employees
+    WHERE archived_at IS NULL
+  `).get();
+  return {
+    total: Number(row?.total || 0),
+    active: Number(row?.active || 0),
+    inactive: Number(row?.inactive || 0),
+    device_enrolled: Number(row?.device_enrolled || 0),
+  };
 }
 
 function findById(id) {
@@ -67,46 +102,48 @@ function create(data) {
 function update(id, data) {
   db().prepare(
     `UPDATE employees SET
-       first_name = COALESCE(?, first_name),
-       last_name = COALESCE(?, last_name),
-       email = COALESCE(?, email),
-       phone = COALESCE(?, phone),
-       department_id = COALESCE(?, department_id),
-       designation = COALESCE(?, designation),
-       device_id = COALESCE(?, device_id),
-       device_enroll_id = COALESCE(?, device_enroll_id),
-       hire_date = COALESCE(?, hire_date),
-       is_active = COALESCE(?, is_active),
-       shift_start = COALESCE(?, shift_start),
-       shift_end = COALESCE(?, shift_end),
-       grace_period_minutes = COALESCE(?, grace_period_minutes),
-       late_threshold_minutes = COALESCE(?, late_threshold_minutes),
-       working_hours_full_day = COALESCE(?, working_hours_full_day),
-       working_hours_half_day = COALESCE(?, working_hours_half_day)
+       first_name = ?,
+       last_name = ?,
+       email = ?,
+       phone = ?,
+       department_id = ?,
+       designation = ?,
+       device_id = ?,
+       device_enroll_id = ?,
+       hire_date = ?,
+       is_active = ?,
+       shift_start = ?,
+       shift_end = ?,
+       grace_period_minutes = ?,
+       late_threshold_minutes = ?,
+       working_hours_full_day = ?,
+       working_hours_half_day = ?,
+       updated_at = datetime('now')
      WHERE id = ?`
   ).run(
-    data.first_name || null, data.last_name || null,
-    data.email !== undefined ? data.email : null,
-    data.phone !== undefined ? data.phone : null,
-    data.department_id !== undefined ? data.department_id : null,
-    data.designation !== undefined ? data.designation : null,
-    data.device_id !== undefined ? data.device_id : null,
-    data.device_enroll_id !== undefined ? data.device_enroll_id : null,
-    data.hire_date !== undefined ? data.hire_date : null,
-    data.is_active !== undefined ? (data.is_active ? 1 : 0) : null,
-    data.shift_start !== undefined ? data.shift_start : null,
-    data.shift_end !== undefined ? data.shift_end : null,
-    data.grace_period_minutes !== undefined ? data.grace_period_minutes : null,
-    data.late_threshold_minutes !== undefined ? data.late_threshold_minutes : null,
-    data.working_hours_full_day !== undefined ? data.working_hours_full_day : null,
-    data.working_hours_half_day !== undefined ? data.working_hours_half_day : null,
+    data.first_name,
+    data.last_name,
+    data.email,
+    data.phone,
+    data.department_id,
+    data.designation,
+    data.device_id,
+    data.device_enroll_id,
+    data.hire_date,
+    data.is_active ? 1 : 0,
+    data.shift_start,
+    data.shift_end,
+    data.grace_period_minutes,
+    data.late_threshold_minutes,
+    data.working_hours_full_day,
+    data.working_hours_half_day,
     id,
   );
   return findById(id);
 }
 
 function remove(id) {
-  db().prepare('DELETE FROM employees WHERE id = ?').run(id);
+  db().prepare("UPDATE employees SET is_active = 0, archived_at = COALESCE(archived_at, datetime('now')), updated_at = datetime('now') WHERE id = ?").run(id);
 }
 
 // Find employees by device enroll id (used when pulling raw device logs).
@@ -118,7 +155,7 @@ function findByDeviceEnrollIds(enrollIds) {
             shift_start, shift_end, grace_period_minutes, late_threshold_minutes,
             working_hours_full_day, working_hours_half_day
      FROM employees
-     WHERE device_enroll_id IN (${placeholders}) OR employee_id IN (${placeholders})`
+     WHERE archived_at IS NULL AND (device_enroll_id IN (${placeholders}) OR employee_id IN (${placeholders}))`
   ).all(...enrollIds, ...enrollIds);
 }
 
@@ -127,4 +164,4 @@ function findByUserId(userId) {
   return db().prepare('SELECT * FROM employees WHERE user_id = ?').get(userId) || null;
 }
 
-module.exports = { list, findById, existsByCode, create, update, remove, findByDeviceEnrollIds, findByUserId };
+module.exports = { list, listPage, directorySummary, findById, existsByCode, create, update, remove, findByDeviceEnrollIds, findByUserId };

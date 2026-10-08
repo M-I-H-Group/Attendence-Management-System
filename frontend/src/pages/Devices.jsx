@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo, useRef } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import api from '../services/api';
 import { useDateSystem } from '../context/DateSystemContext';
 import { adToBs, bsToAd } from '../utils/bikramSambat';
@@ -25,7 +26,11 @@ const SYNC_BADGE = {
 };
 
 export default function Devices() {
+  const navigate = useNavigate();
+  const { deviceId } = useParams();
+  const isDetailView = !!deviceId;
   const [devices, setDevices] = useState([]);
+  const [bridgeStatus, setBridgeStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -59,18 +64,33 @@ export default function Devices() {
       const res = await api.get('/devices');
       const nextDevices = res.data.devices || [];
       setDevices(nextDevices);
-      setActiveDevice((current) => {
-        const sameDevice = current && nextDevices.find((device) => Number(device.id) === Number(current.id));
-        if (sameDevice) return sameDevice;
-        return nextDevices.find((device) =>
-          device.is_online || (device.sync_status && device.sync_status.status !== 'disconnected')
-        ) || nextDevices[0] || null;
-      });
+
+      if (deviceId) {
+        const requested = nextDevices.find((device) => Number(device.id) === Number(deviceId)) || null;
+        setActiveDevice(requested);
+      } else {
+        setActiveDevice(null);
+      }
     } catch (err) { console.error(err); }
     finally { setLoading(false); }
   }
 
-  useEffect(() => { loadDevices(); }, []);
+  async function loadBridgeStatus() {
+    try {
+      const res = await api.get('/devices/bridge/status');
+      setBridgeStatus(res.data?.bridge || null);
+    } catch (err) {
+      console.error('Bridge status check failed', err);
+    }
+  }
+
+  useEffect(() => {
+    setLoading(true);
+    loadDevices();
+    loadBridgeStatus();
+    const timer = setInterval(loadBridgeStatus, 10000);
+    return () => clearInterval(timer);
+  }, [deviceId]);
 
   useEffect(() => {
     const socket = getSocket();
@@ -215,7 +235,11 @@ export default function Devices() {
       await api.delete(`/devices/${deleteDialog.id}`);
       setDeleteDialog({ open: false, id: null, name: '' });
       toast.success('Device removed from AMS.');
-      loadDevices();
+      if (deviceId && Number(deviceId) === Number(deleteDialog.id)) {
+        navigate('/devices');
+      } else {
+        loadDevices();
+      }
     } catch (err) { setError(err.response?.data?.error || 'Delete failed'); }
   }
 
@@ -262,25 +286,41 @@ export default function Devices() {
       if (res.data.sync) setSyncResult(res.data.sync);
       setDeviceSection('activity');
       const imported = res.data.sync?.imported || 0;
-      toast.success(`Pulled ${(res.data.records || []).length} device log${(res.data.records || []).length === 1 ? '' : 's'}${imported ? ` · ${imported} new attendance record${imported === 1 ? '' : 's'} saved` : ''}.`);
+      const unmatched = res.data.sync?.unmatched || 0;
+      const unknown = res.data.sync?.unknown_state || 0;
+      const errors = res.data.sync?.errors || 0;
+      const details = [
+        imported ? `${imported} saved` : null,
+        unmatched ? `${unmatched} unmatched` : null,
+        unknown ? `${unknown} unknown-state` : null,
+        errors ? `${errors} errors` : null,
+      ].filter(Boolean).join(' · ');
+      const shown = (res.data.records || []).length;
+      const total = res.data.records_total ?? shown;
+      const truncation = res.data.records_truncated
+        ? ` · showing latest ${shown} of ${total}`
+        : '';
+      if (unmatched || unknown || errors || res.data.records_truncated) {
+        toast.warning(`Pulled ${total} device logs${details ? ` · ${details}` : ''}${truncation}.`);
+      } else {
+        toast.success(`Pulled ${total} device log${total === 1 ? '' : 's'}${details ? ` · ${details}` : ''}.`);
+      }
     } catch (err) { setError(err.response?.data?.error || 'Failed to pull logs'); }
     finally { setPulling(false); }
   }
 
   function selectDevice(device, section = 'overview') {
-    if (Number(activeDevice?.id) !== Number(device.id)) {
-      setDeviceLogs([]);
-      setLogSummary(null);
-      setEmpSummary([]);
-      setSyncResult(null);
-      setFilterType('');
-      setFilterDate('');
-      setFilterSearch('');
-      setActiveTab('employees');
-      setConnectionTest(null);
-    }
-    setActiveDevice(device);
+    setDeviceLogs([]);
+    setLogSummary(null);
+    setEmpSummary([]);
+    setSyncResult(null);
+    setFilterType('');
+    setFilterDate('');
+    setFilterSearch('');
+    setActiveTab('employees');
+    setConnectionTest(null);
     setDeviceSection(section);
+    navigate(`/devices/${device.id}`);
   }
 
   function toggleSort(field) {
@@ -342,17 +382,71 @@ export default function Devices() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Biometric Devices"
-        subtitle="Select a device once, then manage connection, users, live activity, and logs from one aligned workspace."
-        actions={
+        title={isDetailView ? (activeDevice?.name || 'Biometric Device') : 'Biometric Devices'}
+        subtitle={isDetailView
+          ? (activeDevice
+              ? `${activeDevice.ip_address}:${activeDevice.port}${activeDevice.model ? ` · ${activeDevice.model}` : ''}`
+              : 'Loading device...')
+          : 'Choose a biometric device to open its full workspace.'}
+        actions={isDetailView ? (
+          <Button variant="secondary" onClick={() => navigate('/devices')}>
+            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+            </svg>
+            Back to devices
+          </Button>
+        ) : (
           <Button onClick={openCreate}>
             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
             </svg>
             Add device
           </Button>
-        }
+        )}
       />
+
+      {bridgeStatus?.required && (
+        <div className={`card !p-4 flex flex-wrap items-center justify-between gap-3 ${
+          bridgeStatus.connected
+            ? 'border-emerald-200 bg-emerald-50/70'
+            : 'border-amber-200 bg-amber-50/70'
+        }`}>
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+              bridgeStatus.connected ? 'bg-emerald-500' : 'bg-amber-500'
+            }`} />
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-slate-900">
+                Office Bridge {bridgeStatus.connected ? 'connected' : 'offline'}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-600">
+                {bridgeStatus.connected
+                  ? [
+                      bridgeStatus.bridge?.machine_name,
+                      bridgeStatus.bridge?.app_version
+                        ? `AMS Bridge ${bridgeStatus.bridge.app_version}`
+                        : null,
+                    ].filter(Boolean).join(' · ') || 'Local device gateway is ready.'
+                  : 'Live biometric-device actions need AMS Bridge running on a PC that can reach the device.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {bridgeStatus.download_available && (
+              <a
+                href={bridgeStatus.download_url || '/downloads/AMS-Bridge-Setup.exe'}
+                className="btn-secondary btn-sm"
+                download
+              >
+                Download AMS Bridge
+              </a>
+            )}
+            <Badge variant={bridgeStatus.connected ? 'green' : 'yellow'} dot={bridgeStatus.connected}>
+              {bridgeStatus.connected ? 'Bridge online' : 'Bridge required'}
+            </Badge>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="card !p-4 flex items-center gap-3 border-red-200 bg-red-50">
@@ -399,75 +493,73 @@ export default function Devices() {
       </Modal>
 
       {loading ? (
-        <LoadingScreen message="Loading devices..." />
+        <LoadingScreen message={isDetailView ? "Loading device..." : "Loading devices..."} />
       ) : devices.length === 0 ? (
         <div className="card">
           <EmptyState
             title="No devices configured"
             message="Add the first biometric device to begin connection and attendance synchronization."
-            action={<Button size="sm" onClick={openCreate}>Add device</Button>}
+            action={!isDetailView ? <Button size="sm" onClick={openCreate}>Add device</Button> : null}
+          />
+        </div>
+      ) : !isDetailView ? (
+        <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+          {devices.map((device) => {
+            const syncBadge = device.sync_status && device.sync_status.status !== 'disconnected'
+              ? SYNC_BADGE[device.sync_status.status]
+              : null;
+
+            return (
+              <button
+                key={device.id}
+                type="button"
+                onClick={() => selectDevice(device)}
+                className="card group flex min-h-40 flex-col justify-between p-5 text-left transition-all hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-md"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="truncate text-base font-semibold text-slate-900">{device.name}</h3>
+                        {device.is_online
+                          ? <Badge variant="green" dot>Online</Badge>
+                          : <Badge variant="gray">Offline</Badge>}
+                      </div>
+                      <p className="mt-2 font-mono text-xs text-slate-500">{device.ip_address}:{device.port}</p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {device.model || 'Unknown model'}{device.location ? ` · ${device.location}` : ''}
+                      </p>
+                    </div>
+                    <svg className="h-5 w-5 shrink-0 text-slate-300 transition-colors group-hover:text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                    </svg>
+                  </div>
+                </div>
+
+                <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
+                  {syncBadge
+                    ? <Badge variant={syncBadge.variant} dot={syncBadge.dot}>{syncBadge.label}</Badge>
+                    : <span className="text-[11px] text-slate-400">No active sync</span>}
+                  {device.sync_status?.lastSyncAt && (
+                    <span className="text-[11px] text-slate-400">
+                      Last sync {new Date(device.sync_status.lastSyncAt).toLocaleTimeString()}
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      ) : !activeDevice ? (
+        <div className="card">
+          <EmptyState
+            title="Device not found"
+            message="This biometric device no longer exists or the URL is invalid."
+            action={<Button size="sm" onClick={() => navigate('/devices')}>Back to devices</Button>}
           />
         </div>
       ) : (
-        <div className="grid items-start gap-6 xl:grid-cols-[340px_minmax(0,1fr)]">
-          <section className="card overflow-hidden">
-            <div className="card-header">
-              <div>
-                <h3 className="card-title">Device list</h3>
-                <p className="card-subtitle">Choose the terminal you want to manage.</p>
-              </div>
-              <Badge variant="gray">{devices.length}</Badge>
-            </div>
-
-            <div className="divide-y divide-slate-100">
-              {devices.map((device) => {
-                const syncBadge = device.sync_status && device.sync_status.status !== 'disconnected'
-                  ? SYNC_BADGE[device.sync_status.status]
-                  : null;
-                const selected = Number(activeDevice?.id) === Number(device.id);
-
-                return (
-                  <button
-                    key={device.id}
-                    type="button"
-                    onClick={() => selectDevice(device)}
-                    className={`block w-full px-4 py-4 text-left transition-colors ${selected
-                      ? 'bg-blue-50/70'
-                      : 'bg-white hover:bg-slate-50'}`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="truncate text-sm font-semibold text-slate-900">{device.name}</span>
-                          {device.is_online
-                            ? <Badge variant="green" dot>Online</Badge>
-                            : <Badge variant="gray">Offline</Badge>}
-                        </div>
-                        <p className="mt-1 font-mono text-xs text-slate-500">{device.ip_address}:{device.port}</p>
-                        <p className="mt-1 truncate text-xs text-slate-500">
-                          {device.model || 'Unknown model'}{device.location ? ` · ${device.location}` : ''}
-                        </p>
-                      </div>
-                      {selected && <span className="text-[11px] font-semibold text-blue-600">Selected</span>}
-                    </div>
-
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      {syncBadge
-                        ? <Badge variant={syncBadge.variant} dot={syncBadge.dot}>{syncBadge.label}</Badge>
-                        : <span className="text-[11px] text-slate-400">No active sync</span>}
-                      {device.sync_status?.lastSyncAt && (
-                        <span className="text-[11px] text-slate-400">
-                          {new Date(device.sync_status.lastSyncAt).toLocaleTimeString()}
-                        </span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          <section className="card min-w-0 overflow-hidden">
+        <section className="card min-w-0 overflow-hidden">
             {!activeDevice ? (
               <EmptyState
                 title="Select a device"
@@ -670,7 +762,9 @@ export default function Devices() {
                               : 'border-emerald-100 bg-emerald-50 text-emerald-700'}`}>
                               Synced {syncResult.imported} new record{syncResult.imported === 1 ? '' : 's'}.
                               {syncResult.skipped > 0 ? ` ${syncResult.skipped} duplicate record${syncResult.skipped === 1 ? '' : 's'} skipped.` : ''}
-                              {syncResult.unmatched > 0 ? ` ${syncResult.unmatched} record${syncResult.unmatched === 1 ? '' : 's'} had no matching employee.` : ''}
+                              {syncResult.unmatched > 0 ? ` ${syncResult.unmatched} record${syncResult.unmatched === 1 ? '' : 's'} had no device-specific employee mapping.` : ''}
+                              {syncResult.unknown_state > 0 ? ` ${syncResult.unknown_state} record${syncResult.unknown_state === 1 ? '' : 's'} had an unknown device state and was quarantined.` : ''}
+                              {syncResult.errors > 0 ? ` ${syncResult.errors} record${syncResult.errors === 1 ? '' : 's'} failed to import and remain staged for retry.` : ''}
                             </div>
                           )}
 
@@ -833,8 +927,7 @@ export default function Devices() {
                 </div>
               </>
             )}
-          </section>
-        </div>
+        </section>
       )}
 
       <ConfirmDialog

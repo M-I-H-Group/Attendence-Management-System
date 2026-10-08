@@ -10,9 +10,11 @@ const {
   getSessionTokenFromCookieHeader,
   buildSessionCookie,
   buildClearSessionCookie,
+  getLoginAttempt,
+  saveLoginAttempt,
+  clearLoginAttempt,
+  cleanupLoginAttempts,
 } = require('../services/authService');
-
-const attempts = new Map();
 
 function limiterConfig() {
   const maxAttempts = Math.min(Math.max(Number.parseInt(process.env.AUTH_LOGIN_MAX_ATTEMPTS || '5', 10) || 5, 3), 20);
@@ -26,17 +28,31 @@ function attemptKey(req) {
 
 function getAttemptState(key, now = Date.now()) {
   const config = limiterConfig();
-  const current = attempts.get(key);
+  const current = getLoginAttempt(key);
 
-  if (current?.blockedUntil > now) return current;
+  if (current && Number(current.blocked_until) > now) {
+    return {
+      failures: Number(current.failures),
+      startedAt: Number(current.started_at),
+      blockedUntil: Number(current.blocked_until),
+    };
+  }
 
-  if (!current || now - current.startedAt >= config.windowMs || current.blockedUntil > 0) {
+  if (
+    !current ||
+    now - Number(current.started_at) >= config.windowMs ||
+    Number(current.blocked_until) > 0
+  ) {
     const fresh = { failures: 0, startedAt: now, blockedUntil: 0 };
-    attempts.set(key, fresh);
+    saveLoginAttempt(key, fresh);
     return fresh;
   }
 
-  return current;
+  return {
+    failures: Number(current.failures),
+    startedAt: Number(current.started_at),
+    blockedUntil: Number(current.blocked_until),
+  };
 }
 
 function blockedForMs(key, now = Date.now()) {
@@ -51,13 +67,14 @@ function recordFailure(key, now = Date.now()) {
   if (state.failures >= config.maxAttempts) {
     state.blockedUntil = now + config.windowMs;
   }
-  attempts.set(key, state);
+  saveLoginAttempt(key, state);
   return state;
 }
 
 function clearFailures(key) {
-  attempts.delete(key);
+  clearLoginAttempt(key);
 }
+
 
 function noStore(res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -75,6 +92,7 @@ async function login(req, res, next) {
   }
 
   const key = attemptKey(req);
+  cleanupLoginAttempts(Date.now() - limiterConfig().windowMs * 2);
   const blocked = blockedForMs(key);
   if (blocked > 0) {
     const retryAfter = Math.max(1, Math.ceil(blocked / 1000));
@@ -141,6 +159,8 @@ module.exports = {
   login,
   me,
   logout,
-  _attempts: attempts,
   _limiterConfig: limiterConfig,
+  _blockedForMs: blockedForMs,
+  _recordFailure: recordFailure,
+  _clearFailures: clearFailures,
 };

@@ -1,9 +1,11 @@
 const { getDb } = require('../config/database');
 function db() { return getDb(); }
 const leaveRepository = require('../repositories/leaveRepository');
-const { getCachedSettings, getSandwichPolicy, getWeekendDays } = require('./settings');
+const { getCachedSettings, getSandwichPolicy, getWeekendDays, todayInTimezone } = require('./settings');
 const { isPresentLike, isAwayLike } = require('./dayStatus');
 const { computeSandwichUnpaidDays, addDays, toDateKey, dayOfWeek } = require('./sandwichPolicy');
+const { holidayDatesInRange } = require('./holidayCalendar');
+const { effectiveJoinDate } = require('./employeeEligibility');
 
 const PAD_DAYS = 40;
 const ABSENCE_WINDOW_DAYS = 60;
@@ -11,13 +13,13 @@ const ABSENCE_WINDOW_DAYS = 60;
 function minKey(a, b) { return a == null ? b : (b == null ? a : (a < b ? a : b)); }
 function maxKey(a, b) { return a == null ? b : (b == null ? a : (a > b ? a : b)); }
 
-async function computeEmployeeSandwich(employeeId, { anchorStart, anchorEnd } = {}) {
+async function computeEmployeeSandwich(employeeId, { anchorStart, anchorEnd, today } = {}) {
   const settings = getCachedSettings();
   const policy = getSandwichPolicy(settings);
   if (!policy.enabled) return { winStart: null, winEnd: null, sandwichRows: [], absenceRows: [] };
 
   const weekendDays = getWeekendDays(settings);
-  const todayStr = toDateKey(new Date());
+  const todayStr = today || todayInTimezone(settings.timezone);
 
   const leaveRows = db().prepare(
     `SELECT start_date, end_date FROM leave_requests WHERE employee_id = ? AND status = 'approved' AND auto_generated = 0`
@@ -43,13 +45,12 @@ async function computeEmployeeSandwich(employeeId, { anchorStart, anchorEnd } = 
   if (anchorStart) winStart = minKey(winStart, addDays(anchorStart, -PAD_DAYS));
   if (anchorEnd) winEnd = maxKey(winEnd, addDays(anchorEnd, PAD_DAYS));
 
-  const holidays = db().prepare('SELECT date FROM holidays WHERE date >= ? AND date <= ?').all(winStart, winEnd);
-  const holidaySet = new Set(holidays.map(h => toDateKey(h.date)));
+  const holidaySet = holidayDatesInRange(winStart, winEnd);
 
   const isWorkingDay = (key) => !weekendDays.includes(dayOfWeek(key)) && !holidaySet.has(key);
 
   const emp = db().prepare('SELECT hire_date, created_at FROM employees WHERE id = ?').get(employeeId);
-  const joinKey = emp ? maxKey(toDateKey(emp.hire_date), toDateKey(emp.created_at)) : null;
+  const joinKey = emp ? effectiveJoinDate(emp) : null;
 
   const attRows = db().prepare(
     `SELECT DISTINCT DATE(check_time) AS d FROM attendance_records WHERE employee_id = ? AND is_overtime = 0 AND check_time >= ? AND check_time < ?`
@@ -123,21 +124,9 @@ async function syncEmployee(employeeId, opts = {}) {
 async function syncEmployeeNow(employeeId, { anchorStart, anchorEnd } = {}) {
   const { winStart, winEnd, sandwichRows, absenceRows } = await computeEmployeeSandwich(employeeId, { anchorStart, anchorEnd });
 
-  const sign = (row) => `${row.leave_date}|${row.is_sandwich ? 1 : 0}`;
-  const next = new Set([...sandwichRows, ...absenceRows].map(sign));
-
-  const beforeRows = winStart && winEnd
-    ? await leaveRepository.listAutoLeaveForEmployee(employeeId, winStart, winEnd)
-    : [];
-  const before = new Set(beforeRows.map(r => `${toDateKey(r.start_date)}|${r.is_sandwich ? 1 : 0}`));
-  const removedCount = [...before].filter(s => !next.has(s)).length;
-  const newRows = [...sandwichRows, ...absenceRows].filter(r => !before.has(sign(r)));
-
-  const removed = await leaveRepository.deleteAutoLeaveForEmployee(employeeId, winStart, winEnd);
-  if (newRows.length) {
-    await leaveRepository.insertAutoLeaveRows(employeeId, newRows);
-  }
-  return next.size;
+  const rows = [...sandwichRows, ...absenceRows];
+  await leaveRepository.replaceAutoLeaveRows(employeeId, winStart, winEnd, rows);
+  return rows.length;
 }
 
 function findAllActiveEmployees() {
@@ -159,7 +148,8 @@ async function syncAffectedEmployees(startDate, endDate) {
 }
 
 async function resyncPunchedEmployees(records) {
-  const today = toDateKey(new Date());
+  const settings = getCachedSettings();
+  const today = todayInTimezone(settings.timezone);
   const affected = new Map();
   for (const rec of records) {
     const employeeId = Array.isArray(rec) ? rec[0] : rec.employee_id;

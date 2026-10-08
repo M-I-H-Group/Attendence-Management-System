@@ -1780,3 +1780,687 @@ Before running the app for the first time on this branch:
 8. verify normal pages and Socket.IO
 9. verify Devices/K40 flows
 10. sign out and confirm protected access is removed
+
+
+---
+
+## Post-merge full-system audit
+
+Audit branch: `docs/post-merge-full-system-audit`  
+Audited master merge: `08478f5821d9b9b2b1c8f0865d2ac715fae9f689`
+
+The merged application was audited end-to-end without applying fixes. The durable finding register and phased remediation plan are in:
+
+- `docs/FULL_SYSTEM_AUDIT.md`
+
+Highest-priority findings:
+
+1. employee hard delete can cascade-delete historical attendance
+2. unmatched biometric punches are discarded instead of durably staged
+3. sql.js full-file persistence is not crash-atomic and the runtime DB remains tracked in Git
+4. Devices Pull Logs response contract does not match the frontend consumer
+5. `attendance:new` uses incompatible payload shapes for manual vs device events
+6. device ingestion lacks DB-level idempotency and can race between realtime/poll paths
+7. Disconnect does not stop auto-sync; auto-sync preference is not persisted
+8. bridge mode lacks the direct-mode K40 command-session isolation
+9. 10-second fallback polling repeatedly pulls full terminal history
+10. employee nullable fields, including device enroll ID, cannot reliably be cleared
+11. Dashboard stats and future-hire eligibility can disagree with canonical attendance summaries
+12. recurring holidays are stored but not actually applied as recurring
+13. missing hire date can suppress automatic absence generation
+14. authenticated username/session is not recorded in attendance mutation audits
+15. master GitHub Actions run `37640012674` is red, but both jobs failed before any steps ran, consistent with runner/infrastructure failure rather than application tests
+
+Planned remediation phases from the audit:
+
+- Phase A — Data preservation and IoT evidence
+- Phase B — IoT contract and realtime correctness
+- Phase C — Device lifecycle and K40/bridge reliability
+- Phase D — Employee and attendance-domain consistency
+- Phase E — Holiday, leave, and report consistency
+- Phase F — Scale, observability, and release confidence
+
+No production code, database data, dependency versions, or Git history were changed during the audit.
+
+
+---
+
+## Phase A — Data preservation and IoT evidence
+
+Implementation branch: `fix/phase-a-data-preservation-iot-evidence`  
+Base: merged `master` at `08478f5821d9b9b2b1c8f0865d2ac715fae9f689`
+
+### Scope
+This phase addresses the highest-risk audit findings before any broader correctness work:
+
+- AUD-001 employee hard delete/history loss
+- AUD-002 unmatched IoT punch loss
+- AUD-003 sql.js crash-safety risk
+- AUD-004 tracked runtime database — local cleanup still pending
+- AUD-007 device-ingest idempotency foundation
+
+No RBAC, UI redesign, device lifecycle redesign, bridge refactor, or unrelated dependency cleanup is included.
+
+### Implemented
+- employee DELETE now archives the employee instead of deleting the employee row
+- archived employees are hidden from the normal employee directory
+- physical biometric cleanup still happens before archival
+- historical attendance/leave/correction foreign-key references remain intact because the employee row is preserved
+- archived/inactive employees are excluded from normal device punch mapping
+- added `raw_device_events` durable staging with statuses:
+  - pending
+  - imported
+  - duplicate
+  - unmatched
+  - unknown_state
+  - error
+- every device event is staged before employee mapping or duplicate suppression
+- repeated full-history pulls update `seen_count` instead of creating repeated raw-event rows
+- unmatched events remain retryable when mappings are fixed later
+- unknown device states are quarantined rather than entering organized attendance
+- terminal record UID is retained when the ZKTeco library supplies it
+- device attendance rows now have a nullable `ingest_key` with a partial UNIQUE index
+- concurrent/repeated ingest of the same physical event is therefore DB-idempotent
+- sql.js persistence now writes a fully fsynced temporary image before replacing the live DB
+- the previous complete DB image is retained as `.bak` for startup recovery
+- `AMS_DB_PATH` can point tests at an isolated temporary DB
+- device ingest batches explicitly flush staged/imported evidence after processing
+- `*.db.tmp` and `*.db.bak` are ignored
+
+### Runtime DB / Git safety
+`backend/data/ams.db` is still tracked in Git on this branch on purpose. It must not be removed remotely before the local runtime DB is backed up.
+
+After verification, remove it from the index locally with `git rm --cached backend/data/ams.db`; this preserves the working file because the path is already ignored. Do not rewrite Git history without separate explicit approval.
+
+### Verification added
+`backend/test/dataPreservation.test.js` uses isolated temporary databases and covers:
+
+- employee archive preserves historical attendance
+- archived employee disappears from the normal directory
+- repeated raw-device staging produces one durable event with incremented seen count
+- sql.js recovery can reopen the prior complete DB image after loss of the current image
+
+### Verification status
+Source review completed. GitHub CI does not run automatically for `fix/**` branches, so local verification is required before this phase is considered complete.
+
+### Residual risk
+The crash-recovery changes reduce sql.js data-loss risk but do not remove the architectural cost of full in-memory DB export. A future native SQLite migration remains preferable, but is intentionally deferred to avoid mixing a database-engine migration into this preservation phase.
+
+### Next after Phase A verification
+1. safely untrack the runtime DB locally
+2. commit the index-only DB removal on this phase branch
+3. re-run backend tests and frontend lint/build
+4. perform a real K40 smoke test for matched and deliberately-unmatched punches
+5. only then continue to Phase B — IoT contract and realtime correctness
+
+
+---
+
+## Phase B — IoT contract and realtime correctness
+
+Implementation branch: `fix/phase-b-iot-contract-realtime`  
+Base: `fix/phase-a-data-preservation-iot-evidence`
+
+### Targeted audit findings
+- AUD-005 Pull Logs response contract
+- AUD-006 realtime `attendance:new` payload mismatch
+- AUD-008 duplicate suppression semantics
+- AUD-009 unknown ZKTeco state fallback
+- AUD-017 global enroll-ID fallback risk
+- AUD-029 misleading device provenance
+- AUD-032 insufficient sync diagnostics
+- relevant AUD-036 regression coverage
+
+### Implemented
+- manual and device attendance now use one canonical realtime attendance DTO
+- `record.id` in `attendance:new` consistently means attendance-record ID
+- Pull Logs now returns the top-level contract already consumed by the frontend:
+  - `records`
+  - `summary`
+  - `employeeSummary`
+  - `sync`
+- compatibility `result` alias remains temporarily for older callers
+- explicit pulls and background polling use the same ingest processor
+- sync diagnostics now distinguish:
+  - fetched
+  - imported
+  - duplicate/skipped
+  - unmatched
+  - unknown_state
+  - errors
+- Devices surfaces unmatched, unknown-state, and failed-import diagnostics
+- polling/realtime connection failures emit UI-visible device status errors
+- `duplicate_punch_interval_minutes = 0` now means no near-duplicate suppression; exact/idempotent duplicate protection remains
+- non-zero duplicate interval is honored by device ingestion
+- unknown ZKTeco states no longer default to check-in
+- unknown states are retained in raw evidence and quarantined
+- device ingestion now requires device-specific `device_user_mapping`; the unsafe global enroll-ID fallback was removed
+- attendance provenance now stores explicit:
+  - device_id
+  - device_ip
+  - device_model
+  - device_serial when available
+- exports label model/serial/device ID separately instead of presenting an AMS device ID as a hardware model
+- realtime, polling, and Pull Logs all retain the Phase A raw-event staging/idempotency guarantees
+
+### Regression coverage added
+`backend/test/deviceIngestContracts.test.js` covers:
+- duplicate interval disabled/enabled semantics
+- canonical realtime DTO shape
+- global employee enroll ID without a device mapping remains unmatched
+- adding the device mapping reconciles the already-staged punch
+- replay of the same event remains idempotent
+
+### Verification status
+Source review completed. Automated/local test execution is intentionally deferred until the user regains a convenient test window. Real K40 hardware verification is deferred because the device is currently unavailable.
+
+### UX impact
+No redesign. Existing Devices workspace is preserved. Pull Logs now shows truthful sync diagnostics instead of appearing empty after a successful backend import.
+
+### Next
+Phase C — device lifecycle and K40/bridge reliability.
+
+
+---
+
+## Phase C — Device lifecycle and K40/bridge reliability
+
+Implementation branch: `fix/phase-c-device-lifecycle-bridge-reliability`  
+Base: `fix/phase-b-iot-contract-realtime`
+
+### Targeted audit findings
+- AUD-010 aggressive full-history polling
+- AUD-011 Disconnect reconnecting itself
+- AUD-012 non-persisted auto-sync preference
+- AUD-013 stale connector after IP/port edit
+- AUD-014 bridge command/realtime isolation gap
+- AUD-015 second-session K40 risk
+- AUD-016 device settings mismatch
+- relevant AUD-036 regression coverage
+
+### Implemented
+- added persistent `device_configs.auto_sync_enabled`
+- Connect persists auto-sync enabled; Disconnect persists it disabled
+- startup auto-connects only active devices whose persisted auto-sync preference is enabled
+- disabling auto-sync survives restart
+- Disconnect stops realtime/background sync before closing the managed connector
+- changing device IP/port performs a controlled stop/disconnect, updates configuration, then reconnects/restarts managed sync when appropriate
+- deactivating a device also disables persisted auto-sync
+- recovery polling default changed from 10 seconds to 300 seconds with a 60-second minimum
+- realtime is the primary ingest path; healthy realtime no longer opens a second full-history recovery session on every timer tick
+- recovery full-history pull occurs only when realtime is unavailable/not established
+- explicit Pull Logs temporarily suspends the managed realtime connection, performs the command pull as the only terminal session, then restores managed realtime when configured
+- Connection Manager now uses the real Settings values for connection timeout and retry attempts
+- reconnect attempts are bounded by `device_retry_attempts`
+- direct adapter accepts the manager-provided timeout/attempt policy instead of running its own nested retry loop
+- removed the duplicate/unwired `auto_sync_interval_minutes` control from Settings metadata
+- bridge heartbeat now checks bridge-managed connection state without issuing a normal ZKTeco command through the realtime socket
+- bridge metadata, user management, log pulls, clear-log, and other commands temporarily take exclusive ownership of the terminal and restore persistent realtime afterward
+- bridge device info derives attendance count from `getInfo()` capacity metadata rather than the K40-fragile `getAttendanceSize()`
+- bridge restart intentionally does not restore the old session; Connection Manager is expected to establish a fresh session
+
+### Regression coverage added
+`backend/test/deviceLifecycle.test.js` covers:
+- persisted auto-sync enable/disable state
+- disabled auto-sync cannot start a background sync loop
+- manager-provided connection timeout/single-attempt policy reaches the direct adapter
+
+Existing direct-mode command-isolation tests remain in `backend/test/deviceInfo.test.js`.
+
+### Hardware verification deferred
+Real K40 checks remain required later for:
+- Connect → realtime
+- explicit Pull Logs while realtime is active
+- recovery after temporary terminal/network outage
+- Disconnect remaining disconnected
+- IP/port edit followed by reconnect
+- bridge-mode metadata/users/Pull Logs during realtime
+- restart/clear-log behavior
+
+No claim of hardware success is made without those tests.
+
+### UX impact
+The existing Devices workspace is preserved. User intent is now stable: Connect opts the device into managed syncing; Disconnect opts it out until explicitly connected again.
+
+### Next
+Phase D — employee and attendance-domain consistency.
+
+
+---
+
+## Phase D — Employee and attendance-domain consistency
+
+Implementation branch: `fix/phase-d-attendance-domain-consistency`  
+Base: `fix/phase-c-device-lifecycle-bridge-reliability`
+
+### Targeted audit findings
+- AUD-018 nullable employee fields cannot be cleared
+- AUD-019 Dashboard stats disagree with canonical attendance
+- AUD-020 future-hire eligibility
+- AUD-021 inconsistent attendance mutation validation
+- AUD-022 visible settings without enforced semantics
+- AUD-023 raw/report eligibility mismatch
+- AUD-024 attendance audit actor missing
+- relevant AUD-036 regression coverage
+
+### Implemented
+- employee updates now use explicit assignment semantics instead of `COALESCE`
+- nullable employee fields can be intentionally cleared, including device enroll/device ID, department, contact fields, hire date, and shift overrides
+- numeric shift overrides treat blank/null as a real clear operation
+- introduced canonical `effectiveJoinDate()`: hire date when present, otherwise employee creation date
+- daily summary eligibility no longer lets an earlier row-creation date override a future hire date
+- Dashboard present/absent/late/on-time counts now derive from the same canonical day summary used by Records
+- no-punch holidays/weekends are represented as `holiday`/`weekend`, not accidental `present`
+- manual attendance create/update and day-status corrections use strict centralized contracts
+- malformed/impossible dates, invalid check types, and unknown day statuses are rejected before repository writes
+- attendance repository no longer silently converts an invalid check type into check-in
+- attendance notes can be intentionally cleared
+- unsupported attendance-policy controls are hidden from Settings rather than pretending to enforce them:
+  - allow future attendance
+  - attendance cutoff
+  - rounding rule
+  - require check-out
+  - auto-approve overtime
+  - enable grace-period toggle
+  - max early check-in
+  - minimum check-in interval
+- policy is now explicit:
+  - raw Punch Records are stored evidence and remain visible even if a hire date later changes
+  - organized summaries/reports apply the effective join date
+- immutable attendance update/delete audits now store authenticated:
+  - actor user ID
+  - username
+  - session ID
+
+### Regression coverage added
+`backend/test/attendanceDomainConsistency.test.js` covers:
+- strict create/update attendance validation
+- invalid day-status rejection
+- effective join-date behavior
+- nullable employee field clearing
+- future-hire exclusion despite earlier row creation
+- authenticated actor persistence in attendance audit rows
+
+### Verification status
+Source review completed. Local automated execution remains deferred to the final consolidated verification pass.
+
+### Next
+Phase E — holiday, leave, sandwich, and export consistency.
+
+
+---
+
+## Phase E — Holiday, leave, sandwich, and report consistency
+
+Implementation branch: `fix/phase-e-calendar-leave-report-consistency`  
+Base: `fix/phase-d-attendance-domain-consistency`
+
+### Targeted audit findings
+- AUD-025 recurring holidays do not recur
+- AUD-026 same-date holiday ambiguity/count distortion
+- AUD-027 missing hire date suppresses automatic absence generation
+- AUD-028 non-atomic auto-leave rebuild
+- AUD-031 export next-day-midnight boundary
+- relevant AUD-036 regression coverage
+
+### Implemented
+- introduced one canonical holiday-calendar resolver
+- recurring holidays apply by month/day in later years across:
+  - daily attendance
+  - monthly/period summaries
+  - sandwich/absence calculation
+  - sandwich preview
+- period holiday counts use distinct calendar dates
+- same-date policy is explicit:
+  - multiple differently named holidays on one date are supported
+  - the date counts once for attendance/calendar calculations
+  - exact duplicate name+date definitions are rejected
+- holiday create/update/delete resyncs recurring occurrences around the organization’s current year
+- fixed holiday-triggered sandwich resync argument ordering
+- sandwich/absence calculations use organization timezone for “today”
+- missing hire date now explicitly falls back to employee creation date
+- `toDateKey(null)` now stays null instead of becoming the string `"null"`
+- derived absence/sandwich replacement is one transaction with rollback
+- rebuild now reinserts the complete calculated materialized set, fixing a hidden bug where unchanged generated rows could disappear after delete/rebuild
+- auto-generated derived rows are stored as approved unpaid materialization rather than pending requests
+- attendance export ranges use half-open boundaries:
+  - start inclusive
+  - next-day midnight exclusive
+- a punch exactly at midnight is therefore assigned only to the new day
+
+### Regression coverage added
+`backend/test/calendarLeaveConsistency.test.js` covers:
+- half-open single-date export bounds
+- null date normalization
+- recurring holiday expansion
+- distinct-date counting with multiple named holidays
+- transactional rollback of derived-leave replacement
+- missing-hire-date absence generation from creation date
+
+### Verification status
+Source review completed. Consolidated automated execution remains deferred until the final verification window.
+
+### Next
+Phase F — scale, durability, observability, authentication throttling, runtime/CI, and integration confidence.
+
+
+---
+
+## Phase F — Scale, durability, runtime, CI, and release confidence
+
+Implementation branch: `fix/phase-f-scale-release-confidence`  
+Base: `fix/phase-e-calendar-leave-report-consistency`
+
+### Targeted audit findings
+- AUD-030 unbounded list/report payloads
+- AUD-033 process-memory-only login throttling
+- AUD-034 unpinned Node runtime
+- AUD-035 red CI / runner infrastructure
+- AUD-036 missing high-risk integration coverage
+
+### Implemented — scale bounds
+- added shared pagination helpers
+- public Employees API is paginated with:
+  - page
+  - page_size
+  - total
+  - total_pages
+  - previous/next flags
+- Employees UI uses 50-row pages, preserves global directory KPIs, and resets to page 1 when filters change
+- public raw Attendance API is paginated with total/check-in/check-out/employee counts
+- Records raw-punch UI uses 250-row pages and displays totals from the backend instead of page-local counts
+- Records employee/matrix browser analysis is bounded to 5,000 punches; larger result sets show an explicit warning and direct users to reports/exports
+- Attendance employee metadata fetch is bounded to 5,000 employees
+- explicit Pull Logs still processes every fetched terminal event for ingestion/idempotency, but the browser response is capped to the latest 2,000 records by default
+- Pull Logs response now includes total/truncated/limit metadata and the Devices UI tells the user when a large device history is truncated for display
+- report/monthly/export ranges are limited to 366 days by default (configurable through `REPORT_MAX_RANGE_DAYS`, bounded 31–3660)
+- report/export punch volume is limited to 100,000 rows by default (configurable through `REPORT_MAX_ROWS`, bounded 1,000–1,000,000)
+- oversized reports fail clearly instead of attempting an unbounded in-memory Excel/CSV build
+
+### Implemented — persistence durability
+The Phase A atomic temp/backup file protocol remains in place.
+
+Phase F strengthens it further:
+- every mutation outside a transaction is exported to disk immediately
+- transaction writes remain in memory until COMMIT
+- COMMIT persists the complete committed database image atomically
+- ROLLBACK persists the rolled-back state if the wrapper is dirty
+- the 3-second autosave remains only a safety net
+- this materially narrows the crash-loss window without changing database technology during the remediation cycle
+
+### Implemented — authentication throttle durability
+- login throttle state moved from an in-process `Map` into `auth_login_attempts`
+- failed-attempt/blocked-until state survives backend restart
+- successful authentication clears the persisted client throttle
+- stale attempts are periodically cleaned during login
+- this is durable for the current single-backend-instance deployment
+- multi-instance deployment is still out of scope because the current sql.js database itself is not a safe shared multi-writer store; a shared limiter/WAF or database migration is required before horizontal backend scaling
+
+### Implemented — runtime standardization
+Supported runtime contract:
+- Node.js `>=22.12.0 <23`
+- `.nvmrc` = `22.12.0`
+- root/backend/frontend `package.json` engines aligned
+- root/backend/frontend lockfile root metadata aligned
+- GitHub Actions uses Node `22.12.0`
+- README documents the same requirement
+
+Reason:
+- Vite 8 on this repository requires Node 22.12+ on the Node 22 line
+- backend/device testing and frontend tooling should use one production major
+
+### Implemented — CI workflow coverage
+`.github/workflows/ci.yml` now runs on:
+- master
+- feature/**
+- fix/**
+- security/**
+- ux/**
+- pull requests to master
+- manual workflow dispatch
+
+Backend and frontend jobs have 15-minute job timeouts and use the pinned Node runtime.
+
+### AUD-035 current status — external runner infrastructure remains unresolved
+The new Phase F pushes successfully trigger AMS CI, proving the workflow branch filters are fixed.
+
+However, inspected Phase F runs still fail before executing any step:
+- backend: `steps: []`
+- frontend: `steps: []`
+- `runner_id: 0`
+- `runner_name: ""`
+
+This is the same runner/account/infrastructure class of failure found during the audit, not an application test failure. No application-code workaround is appropriate.
+
+Action required later in GitHub:
+- inspect Actions availability/billing/runner policy for the organization/repository
+- rerun AMS CI after runner execution is restored
+- require a green run on the exact merge/deployment commit
+
+### Regression/integration coverage added in Phase F
+`backend/test/phaseFReleaseConfidence.test.js` covers:
+- pagination bounds/metadata
+- report date-range bounds
+- committed sql.js data visible on disk before process shutdown
+- persisted login-throttle state across separate backend processes
+
+`backend/test/authIntegration.test.js` starts the real AMS server against a temporary database and covers:
+- health/startup
+- bootstrap admin
+- login
+- authenticated protected API
+- authenticated Socket.IO namespace handshake
+- logout
+- protected API rejection after logout
+- Socket.IO rejection with the revoked session
+
+Earlier remediation phases already added coverage for:
+- employee history preservation
+- raw IoT staging/idempotency
+- device-scoped mapping reconciliation
+- canonical realtime DTO
+- lifecycle persistence
+- nullable employee clearing
+- strict attendance mutation contracts
+- authenticated audit actor
+- recurring holidays
+- transactional derived-leave rebuild
+- missing-hire-date behavior
+- export midnight boundary
+
+### Deployment smoke runbook
+Added:
+- `docs/DEPLOYMENT_SMOKE_TEST.md`
+
+It contains:
+- Node/runtime check
+- database backup command
+- backend test commands
+- frontend lint/build commands
+- auth/session smoke cases
+- employee history preservation case
+- attendance-domain cases
+- holiday/leave/report cases
+- pagination/scale cases
+- real K40 direct-mode checks
+- bridge-mode checks
+- production deployment gate
+
+### Verification status
+Source-level consistency review completed.
+
+Not claimed as verified:
+- local backend test suite has not been run by the user on this full remediation chain
+- frontend lint/build has not been run by the user on this full remediation chain
+- GitHub CI cannot currently execute jobs because runner assignment is failing before step 1
+- real K40 hardware verification remains deferred because hardware is unavailable
+
+### Exact local verification commands when ready
+
+```powershell
+cd E:\AMS
+node --version
+git status
+git branch --show-current
+
+cd E:\AMS\backend
+npm ci
+npm test
+
+cd E:\AMS\frontend
+npm ci
+npm run lint
+npm run build
+
+cd E:\AMS
+npm run verify
+```
+
+Expected runtime:
+- Node `v22.12.0` or another supported Node 22.x version >= 22.12.0
+
+Then follow:
+- `docs/DEPLOYMENT_SMOKE_TEST.md`
+
+### Real K40 verification deferred
+Required later:
+- Connect -> realtime
+- real biometric punch -> exactly one attendance row
+- Pull Logs during realtime -> no duplicate/crash
+- outage -> recovery
+- Disconnect remains disconnected
+- restart respects persisted lifecycle state
+- endpoint edit reconnect
+- bridge command isolation if bridge mode is used
+
+### Branch chain
+The remediation branches are intentionally cumulative:
+
+1. `fix/phase-a-data-preservation-iot-evidence`
+2. `fix/phase-b-iot-contract-realtime`
+3. `fix/phase-c-device-lifecycle-bridge-reliability`
+4. `fix/phase-d-attendance-domain-consistency`
+5. `fix/phase-e-calendar-leave-report-consistency`
+6. `fix/phase-f-scale-release-confidence`
+
+Phase F contains all earlier remediation commits because every phase was based on the previous phase.
+
+### Merge policy
+Do not merge yet.
+
+After local software verification and later K40 verification:
+- review the phase diffs in order
+- either merge the sequential phase PRs, or merge the final cumulative Phase F branch after confirming its ancestry/diff
+- rerun CI on the exact candidate commit once GitHub runner execution is restored
+- do not deploy until CI/software smoke tests are green and the K40-specific section has been completed
+
+### Current remediation conclusion
+Application-code remediation for audit findings A-F is implemented on the cumulative branch.
+
+The remaining blockers are verification/operations, not another planned product phase:
+1. run local backend tests
+2. run frontend lint/build
+3. restore GitHub Actions runner execution and obtain a green run
+4. perform the deferred real-K40 smoke tests
+5. only then merge/deploy
+
+
+### Phase F follow-up — runtime database tracking corrected
+A final branch verification found that `.gitignore` correctly ignored `backend/data/` and `*.db`, but the previously committed `backend/data/ams.db` blob was still present in Git history/current branch tracking.
+
+Corrected on Phase F:
+- removed `backend/data/ams.db` from the branch index/tree
+- retained ignore rules for `backend/data/`, `*.db`, `*.db.tmp`, `*.db.bak`, `*.db-shm`, and `*.db-wal`
+- backend database initialization already creates the data directory recursively when missing
+
+Local migration requirement:
+- back up the modified local database outside the repository before switching from `security/auth-baseline`
+- restore the old tracked copy on the old branch only to allow a clean checkout
+- switch to Phase F
+- copy the backed-up live database back to `backend/data/ams.db`; it will then remain ignored/untracked
+
+
+## AMS Bridge Desktop — development branch
+
+Branch: `feature/ams-bridge-desktop-design`
+
+This work is intentionally isolated from the Phase A-F deployment branch.
+
+Implemented development slice:
+- reusable `BridgeRuntime` extracted from the existing CLI bridge
+- CLI bridge retained as a fallback and moved onto the shared runtime
+- Electron Windows companion scaffold under `bridge-desktop/`
+- protected bridge-key persistence through Electron `safeStorage`
+- tray/minimize behavior and start-with-Windows option
+- connect/reconnect/disconnect status controls
+- local non-destructive K40 diagnostic
+- secret-redacted desktop logs
+- protocol hello metadata (protocol/app version, machine name, platform)
+- authenticated `GET /api/devices/bridge/status`
+- bridge-mode-only status banner on the Devices page
+- bridge runtime and bridge-hub metadata tests
+
+Verification state:
+- source changes are committed on the feature branch
+- backend + frontend + desktop checks have NOT yet been executed locally for this branch
+- Windows installer has NOT yet been produced
+- real K40 validation remains deferred until hardware is available
+- do not merge this feature branch into the Phase F release branch until the new tests and desktop build pass
+
+
+## Bridge MVP + cPanel release checkpoint
+
+Branch: `feature/bridge-mvp-cpanel-ready`
+
+This branch continues from the Attendance Records UI refresh and keeps the earlier Bridge work intact.
+
+Implemented:
+- simplified AMS Bridge desktop UX with four navigation destinations: Home, Device Test, Logs, Settings
+- Home contains only bridge connection state, configured AMS server, last activity, and connect/reconnect/disconnect actions
+- first launch opens Settings only when configuration is missing; configured installs open Home
+- focused desktop window size and existing tray/start-with-Windows behavior retained
+- cPanel startup wrapper at `backend/app.js`
+- production environment template at `backend/.env.production.example`
+- one-command cPanel release builder at `scripts/build-cpanel-release.ps1`
+- root commands `npm run bridge:check`, `npm run bridge:installer`, and `npm run release:cpanel`
+- release ZIP excludes databases, secrets, node_modules, and Git metadata
+- Bridge installer is automatically bundled into `frontend/dist/downloads/` when present
+- Devices page only shows the Bridge download action when the installer is actually bundled
+- cPanel deployment runbook updated to the current desktop-bridge workflow
+
+Verification still required locally:
+- backend test suite after the recent auth/startup/bridge changes
+- frontend lint/build
+- Bridge desktop check and manual UI launch
+- Windows installer build/install/uninstall test
+- cPanel release ZIP generation
+- real K40 validation remains deferred until hardware is available
+
+
+## Current integration branch — device detail UX + release workflow
+
+Branch: `ux/device-detail-route`
+
+This is currently the most complete integration branch. It contains the earlier audit remediation, Bridge desktop work, cPanel release tooling, Attendance Records UI refresh, and the latest device/export UX changes.
+
+Latest UX changes:
+- `/devices` is now a clean device-selection page instead of a split list/workspace layout
+- selecting a device navigates to `/devices/:deviceId`
+- the dedicated device route retains Connect/Disconnect, Pull Logs, Test, Overview, Users & mappings, Activity, Edit, and Delete
+- Attendance Records uses one `Export` menu instead of separate Excel and CSV buttons
+- Excel remains the recommended human/reporting format; CSV remains available for integrations/imports
+
+Latest release workflow:
+- `npm run release:cpanel` now performs the full release path, including the Windows AMS Bridge installer
+- `npm run release:cpanel:web-only` creates a hosted-AMS ZIP without rebuilding the Bridge installer
+- the release builder installs missing backend/frontend/Bridge dependencies when needed
+- generated cPanel releases continue to exclude databases, secrets, node_modules, and Git metadata
+- when present, `AMS-Bridge-Setup.exe` is bundled into the hosted site under `/downloads/`
+
+Verification required before merge/deployment:
+- frontend lint/build after the device-route and Export-menu refactors
+- backend test suite after recent auth/startup/bridge changes
+- Bridge desktop `npm run check` and manual launch
+- Windows Bridge installer build/install/uninstall
+- full `npm run release:cpanel` ZIP generation
+- real K40 hardware validation remains deferred until hardware is available

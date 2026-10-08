@@ -32,23 +32,69 @@ function deleteAutoLeaveForEmployee(employeeId, startDate, endDate) {
   return result.changes;
 }
 
-function insertAutoLeaveRows(employeeId, rows) {
-  if (!rows || rows.length === 0) return;
+function insertAutoLeaveRowsUnsafe(employeeId, rows) {
+  if (!rows || rows.length === 0) return 0;
   const insert = db().prepare(
-    `INSERT INTO leave_requests (employee_id, leave_type, start_date, end_date, reason, is_sandwich, sandwich_block_start, sandwich_block_end, auto_generated)
-     VALUES (?, 'unpaid', ?, ?, ?, ?, ?, ?, 1)`
+    `INSERT INTO leave_requests (
+      employee_id, leave_type, start_date, end_date, reason, status,
+      is_sandwich, sandwich_block_start, sandwich_block_end, auto_generated
+    ) VALUES (?, 'unpaid', ?, ?, ?, 'approved', ?, ?, ?, 1)`
   );
-  db().exec('BEGIN');
+  let inserted = 0;
   for (const r of rows) {
-    insert.run(
-      employeeId, r.leave_date, r.leave_date,
-      r.is_sandwich ? 'Sandwich leave: a holiday/weekend block bracketed by away days' : 'Absence: a completed working day with no attendance',
+    const result = insert.run(
+      employeeId,
+      r.leave_date,
+      r.leave_date,
+      r.is_sandwich
+        ? 'Sandwich leave: a holiday/weekend block bracketed by away days'
+        : 'Absence: a completed working day with no attendance',
       r.is_sandwich ? 1 : 0,
       r.is_sandwich ? (r.block_start || null) : null,
       r.is_sandwich ? (r.block_end || null) : null
     );
+    inserted += result.changes;
   }
-  db().exec('COMMIT');
+  return inserted;
+}
+
+function insertAutoLeaveRows(employeeId, rows) {
+  db().exec('BEGIN');
+  try {
+    const inserted = insertAutoLeaveRowsUnsafe(employeeId, rows);
+    db().exec('COMMIT');
+    return inserted;
+  } catch (error) {
+    try { db().exec('ROLLBACK'); } catch (_) {}
+    throw error;
+  }
+}
+
+function replaceAutoLeaveRows(employeeId, startDate, endDate, rows) {
+  db().exec('BEGIN');
+  try {
+    let removed;
+    if (startDate && endDate) {
+      removed = db().prepare(
+        `DELETE FROM leave_requests
+          WHERE employee_id = ?
+            AND auto_generated = 1
+            AND start_date <= ?
+            AND end_date >= ?`
+      ).run(employeeId, endDate, startDate).changes;
+    } else {
+      removed = db().prepare(
+        'DELETE FROM leave_requests WHERE employee_id = ? AND auto_generated = 1'
+      ).run(employeeId).changes;
+    }
+
+    const inserted = insertAutoLeaveRowsUnsafe(employeeId, rows || []);
+    db().exec('COMMIT');
+    return { removed, inserted };
+  } catch (error) {
+    try { db().exec('ROLLBACK'); } catch (_) {}
+    throw error;
+  }
 }
 
 function listAutoLeaveForEmployee(employeeId, startDate, endDate) {
@@ -74,4 +120,4 @@ function findSandwichRows({ employee_id, start_date, end_date } = {}) {
   ).all(...params);
 }
 
-module.exports = { list, findById, deleteAutoLeaveForEmployee, listAutoLeaveForEmployee, insertAutoLeaveRows, findSandwichRows };
+module.exports = { list, findById, deleteAutoLeaveForEmployee, listAutoLeaveForEmployee, insertAutoLeaveRows, replaceAutoLeaveRows, findSandwichRows };

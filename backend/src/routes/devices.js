@@ -3,6 +3,7 @@ const router = express.Router();
 const ctrl = require('../controllers/deviceController');
 
 router.get('/devices', ctrl.listDevices);
+router.get('/devices/bridge/status', ctrl.bridgeStatus);
 router.post('/devices/test-connection', ctrl.testDeviceConnection);
 router.post('/devices', ctrl.createDevice);
 router.put('/devices/:id', ctrl.updateDevice);

@@ -7,8 +7,8 @@ class BridgeZKTecoAdapter extends DeviceConnector {
     this._realtimeHandler = null;
   }
 
-  async connect(timeout = 8000) {
-    const result = await bridgeHub.command('connect', this.config, { timeout }, Math.max(timeout + 4000, 12000));
+  async connect(timeout = 8000, attempts = 1) {
+    const result = await bridgeHub.command('connect', this.config, { timeout, attempts }, Math.max(timeout + 4000, 12000));
     this.connected = true;
     return result;
   }
@@ -36,7 +36,11 @@ class BridgeZKTecoAdapter extends DeviceConnector {
   }
 
   async ping() {
-    await bridgeHub.command('ping', this.config, {}, 10000);
+    const status = await bridgeHub.command('connectionStatus', this.config, {}, 8000);
+    if (!status?.connected) {
+      this.connected = false;
+      throw new Error('Office bridge reports device disconnected');
+    }
     this.connected = true;
     return true;
   }

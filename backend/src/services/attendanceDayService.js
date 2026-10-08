@@ -8,6 +8,7 @@ const {
 } = require('./settings');
 const { classifyPunctuality } = require('./punctuality');
 const { pairPunchSessions, normalizePunchSequence } = require('./punchSession');
+const { isHolidayDate } = require('./holidayCalendar');
 
 function db() {
   return getDb();
@@ -69,8 +70,7 @@ async function buildDaySummary(targetDate, department_id) {
   const globalSettings = getCachedSettings();
   const rows = attendanceRepository.dailySummary({ date: targetDate, department_id });
 
-  const holidayRow = db().prepare('SELECT id FROM holidays WHERE date = ? LIMIT 1').get(targetDate);
-  const isHoliday = !!holidayRow;
+  const isHoliday = isHolidayDate(targetDate);
   const isWeekendDay = isWeekend(globalSettings, new Date(targetDate + 'T00:00:00').getDay());
 
   const dayStatusRows = db()
@@ -102,6 +102,42 @@ async function buildDaySummary(targetDate, department_id) {
     const correctionStatus = manualStatus ? manualStatus.status : null;
     const hasCheckedIn = !!row.first_check_in;
     const isAbsent = !hasCheckedIn && !manualStatus;
+
+    if (isAbsent && isHoliday) {
+      return {
+        ...row,
+        check_ins: null,
+        check_outs: null,
+        ot_check_ins: null,
+        ot_check_outs: null,
+        sessions: [],
+        ot_sessions: [],
+        regular_hours: 0,
+        ot_hours: 0,
+        working_hours: 0,
+        status: 'holiday',
+        is_absent: false,
+        is_late: false,
+      };
+    }
+
+    if (isAbsent && isWeekendDay) {
+      return {
+        ...row,
+        check_ins: null,
+        check_outs: null,
+        ot_check_ins: null,
+        ot_check_outs: null,
+        sessions: [],
+        ot_sessions: [],
+        regular_hours: 0,
+        ot_hours: 0,
+        working_hours: 0,
+        status: 'weekend',
+        is_absent: false,
+        is_late: false,
+      };
+    }
 
     if (isAbsent && !isHoliday && !isWeekendDay) {
       return {

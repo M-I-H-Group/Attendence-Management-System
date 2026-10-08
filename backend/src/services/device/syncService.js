@@ -1,7 +1,10 @@
-const { getDb } = require('../../config/database');
+const { getDb, saveDatabase } = require('../../config/database');
 function db() { return getDb(); }
 const connectionManager = require('./connectionManager');
-const { getCachedSettings, getTimezoneOffset } = require('../settings');
+const deviceEventRepository = require('../../repositories/deviceEventRepository');
+const attendanceRepository = require('../../repositories/attendanceRepository');
+const { getCachedSettings, getTimezoneOffset, getDuplicatePunchGapMs } = require('../settings');
+const { buildAttendanceEventDto } = require('../attendanceEventDto');
 const { resyncPunchedEmployees } = require('../sandwichSync');
 
 const deviceLocks = new Map();
@@ -34,7 +37,114 @@ function emitEvent(event, data) {
   io.to('company').emit(event, data);
 }
 
-async function syncSingleRecord(record, deviceConfig, timezone) {
+function isKnownDeviceState(record) {
+  const rawState = record?.inOutMode ?? record?.state;
+  if (rawState === null || rawState === undefined || rawState === '') {
+    return record?.checkType === 'check_in' || record?.checkType === 'check_out';
+  }
+  const numericState = Number(rawState);
+  return Number.isInteger(numericState) && numericState >= 0 && numericState <= 5;
+}
+
+function deviceInfoPayload(deviceConfig) {
+  return {
+    id: deviceConfig.id,
+    name: deviceConfig.name,
+    ip: deviceConfig.ip_address,
+    model: deviceConfig.model || null,
+  };
+}
+
+function employeeForDeviceLog(outcome) {
+  if (outcome?.employee) return outcome.employee;
+  const dto = outcome?.record;
+  if (!dto) return null;
+  return {
+    id: dto.employee_id,
+    employee_id: dto.emp_code,
+    first_name: dto.emp_name,
+    last_name: '',
+  };
+}
+
+function buildDeviceLogRecord(raw, normalizedCheckTime, outcome = {}) {
+  const employee = employeeForDeviceLog(outcome);
+  const employeeName = employee
+    ? String(`${employee.first_name || ''} ${employee.last_name || ''}`).trim()
+    : null;
+
+  return {
+    ...raw,
+    enrollId: raw?.enrollId != null ? String(raw.enrollId) : '',
+    checkTime: raw?.checkTime,
+    normalizedCheckTime,
+    checkType: raw?.checkType || null,
+    isOvertime: !!raw?.isOvertime,
+    employeeId: employee?.id ?? null,
+    employeeCode: employee?.employee_id ?? outcome?.record?.emp_code ?? null,
+    employeeName: employeeName || outcome?.record?.emp_name || null,
+    ingestStatus: outcome.status || 'pending',
+    ingestKey: outcome.ingestKey || null,
+    attendanceRecordId: outcome.record?.id ?? outcome.attendanceRecordId ?? null,
+    diagnostic: outcome.error || null,
+  };
+}
+
+function buildEmployeeSummary(records) {
+  const grouped = new Map();
+  for (const record of records) {
+    const enrollId = String(record.enrollId || '');
+    if (!grouped.has(enrollId)) {
+      grouped.set(enrollId, {
+        enrollId,
+        employeeName: record.employeeName || null,
+        employeeCode: record.employeeCode || null,
+        total: 0,
+        checkIns: 0,
+        checkOuts: 0,
+        unknownStates: 0,
+        uniqueDays: 0,
+        firstDate: null,
+        lastDate: null,
+        _days: new Set(),
+      });
+    }
+    const row = grouped.get(enrollId);
+    row.total += 1;
+    if (record.checkType === 'check_in') row.checkIns += 1;
+    else if (record.checkType === 'check_out') row.checkOuts += 1;
+    else row.unknownStates += 1;
+
+    const date = String(record.normalizedCheckTime || record.checkTime || '').slice(0, 10);
+    if (date) {
+      row._days.add(date);
+      if (!row.firstDate || date < row.firstDate) row.firstDate = date;
+      if (!row.lastDate || date > row.lastDate) row.lastDate = date;
+    }
+    if (!row.employeeName && record.employeeName) row.employeeName = record.employeeName;
+    if (!row.employeeCode && record.employeeCode) row.employeeCode = record.employeeCode;
+  }
+
+  return Array.from(grouped.values())
+    .map((row) => {
+      const result = { ...row, uniqueDays: row._days.size };
+      delete result._days;
+      return result;
+    })
+    .sort((a, b) => String(a.enrollId).localeCompare(String(b.enrollId), undefined, { numeric: true }));
+}
+
+function buildLogSummary(records) {
+  return {
+    totalRecords: records.length,
+    totalEmployees: new Set(records.map((record) => String(record.enrollId || ''))).size,
+    totalCheckIns: records.filter((record) => record.checkType === 'check_in').length,
+    totalCheckOuts: records.filter((record) => record.checkType === 'check_out').length,
+    totalUnknownStates: records.filter((record) => !record.checkType).length,
+  };
+}
+
+async function syncSingleRecord(record, deviceConfig, timezone, settings = getCachedSettings()) {
   const offsetMinutes = getTimezoneOffset(timezone || 'Asia/Kathmandu', record.checkTime);
   const pad = n => String(n).padStart(2, '0');
   const toSqliteDate = (dt) => {
@@ -50,46 +160,197 @@ async function syncSingleRecord(record, deviceConfig, timezone) {
   };
 
   const sqliteDate = toSqliteDate(record.checkTime);
+  const staged = deviceEventRepository.stage(record, deviceConfig, sqliteDate);
+  const baseOutcome = {
+    ingestKey: staged.ingest_key,
+    normalizedCheckTime: sqliteDate,
+  };
 
-  const mappedEmp = deviceConfig?.id
+  if (!staged.is_new && staged.ingest_status === 'imported') {
+    const existing = staged.attendance_record_id
+      ? attendanceRepository.findById(staged.attendance_record_id)
+      : null;
+    const dto = existing ? buildAttendanceEventDto(existing, deviceInfoPayload(deviceConfig)) : null;
+    return { ...baseOutcome, status: 'duplicate', record: dto, attendanceRecordId: staged.attendance_record_id || null };
+  }
+  if (!staged.is_new && staged.ingest_status === 'duplicate') {
+    return { ...baseOutcome, status: 'duplicate', attendanceRecordId: staged.attendance_record_id || null };
+  }
+  if (!staged.is_new && staged.ingest_status === 'unknown_state') {
+    return { ...baseOutcome, status: 'unknown_state', error: staged.error_message || null };
+  }
+
+  if (!isKnownDeviceState(record) || !['check_in', 'check_out'].includes(record.checkType)) {
+    const message = `Unsupported ZKTeco punch state: ${record?.inOutMode ?? record?.state ?? 'unknown'}`;
+    deviceEventRepository.markStatus(staged.ingest_key, 'unknown_state', { errorMessage: message });
+    return { ...baseOutcome, status: 'unknown_state', error: message };
+  }
+
+  // Device punches are resolved only through the per-device mapping table.
+  // A global enroll-ID fallback is intentionally avoided because the same
+  // enroll ID can represent different people on different terminals.
+  const emp = deviceConfig?.id
     ? db().prepare(
         `SELECT e.id, e.first_name, e.last_name, e.employee_id, e.device_enroll_id
            FROM device_user_mapping dum
            JOIN employees e ON e.id = dum.employee_id
-          WHERE dum.device_id = ? AND CAST(dum.device_user_id AS TEXT) = ?
+          WHERE dum.device_id = ?
+            AND CAST(dum.device_user_id AS TEXT) = ?
+            AND e.is_active = 1
+            AND e.archived_at IS NULL
           LIMIT 1`
       ).get(deviceConfig.id, String(record.enrollId))
     : null;
-  const emp = mappedEmp || db().prepare(
-    'SELECT id, first_name, last_name, employee_id, device_enroll_id FROM employees WHERE device_enroll_id = ? OR employee_id = ? LIMIT 1'
-  ).get(record.enrollId, record.enrollId);
-  if (!emp) return null;
+
+  if (!emp) {
+    const message = `No active device mapping for enroll ID ${record.enrollId}`;
+    deviceEventRepository.markStatus(staged.ingest_key, 'unmatched', { errorMessage: message });
+    return { ...baseOutcome, status: 'unmatched', error: message };
+  }
 
   const incomingType = record.checkType;
   const incomingOvertime = record.isOvertime ? 1 : 0;
 
-  const dup = db().prepare('SELECT id FROM attendance_records WHERE employee_id = ? AND check_time = ? AND check_type = ? AND is_overtime = ? LIMIT 1').get(emp.id, sqliteDate, incomingType, incomingOvertime);
-  if (dup) return null;
+  const exact = db().prepare(
+    'SELECT id FROM attendance_records WHERE employee_id = ? AND check_time = ? AND check_type = ? AND is_overtime = ? LIMIT 1'
+  ).get(emp.id, sqliteDate, incomingType, incomingOvertime);
+  if (exact) {
+    deviceEventRepository.markStatus(staged.ingest_key, 'duplicate', {
+      employeeId: emp.id,
+      attendanceRecordId: exact.id,
+      checkType: incomingType,
+      isOvertime: incomingOvertime,
+    });
+    return { ...baseOutcome, status: 'duplicate', employee: emp, attendanceRecordId: exact.id };
+  }
 
-  const cooldownMin = 1;
-  const windowStart = new Date(new Date(sqliteDate).getTime() - cooldownMin * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ');
-  const nearDup = db().prepare('SELECT id FROM attendance_records WHERE employee_id = ? AND check_time >= ? AND check_time <= ? AND check_type = ? LIMIT 1').get(emp.id, windowStart, sqliteDate, incomingType);
-  if (nearDup) return null;
-
-  const empName = `${emp.first_name} ${emp.last_name}`;
-  const otLabel = incomingOvertime ? ' (overtime)' : '';
+  const duplicateGapMs = getDuplicatePunchGapMs(settings);
+  if (duplicateGapMs > 0) {
+    const checkTimestamp = new Date(sqliteDate).getTime();
+    const windowStart = Number.isFinite(checkTimestamp)
+      ? new Date(checkTimestamp - duplicateGapMs).toISOString().slice(0, 19).replace('T', ' ')
+      : sqliteDate;
+    const nearDuplicate = db().prepare(
+      'SELECT id FROM attendance_records WHERE employee_id = ? AND check_time >= ? AND check_time <= ? AND check_type = ? LIMIT 1'
+    ).get(emp.id, windowStart, sqliteDate, incomingType);
+    if (nearDuplicate) {
+      deviceEventRepository.markStatus(staged.ingest_key, 'duplicate', {
+        employeeId: emp.id,
+        attendanceRecordId: nearDuplicate.id,
+        checkType: incomingType,
+        isOvertime: incomingOvertime,
+      });
+      return { ...baseOutcome, status: 'duplicate', employee: emp, attendanceRecordId: nearDuplicate.id };
+    }
+  }
 
   try {
-    const checkType = incomingType === 'check_in' ? 'check_in' : 'check_out';
-    db().prepare('INSERT INTO attendance_records (employee_id, check_time, check_type, is_overtime, device_ip, device_sn, source) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-      emp.id, sqliteDate, checkType, incomingOvertime,
-      deviceConfig.ip_address || null, deviceConfig.id ? String(deviceConfig.id) : null, 'device'
+    const deviceSerial = record.deviceSerial || record.serialNumber || null;
+    const insertResult = db().prepare(
+      `INSERT INTO attendance_records (
+        employee_id, check_time, check_type, is_overtime,
+        device_id, device_ip, device_model, device_serial, device_sn,
+        ingest_key, source
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'device')`
+    ).run(
+      emp.id,
+      sqliteDate,
+      incomingType,
+      incomingOvertime,
+      deviceConfig.id || null,
+      deviceConfig.ip_address || null,
+      deviceConfig.model || null,
+      deviceSerial,
+      deviceSerial,
+      staged.ingest_key
     );
-    return { employee_name: empName, employee_code: emp.employee_id, employee_id: emp.id, check_time: sqliteDate, check_type: checkType, is_overtime: incomingOvertime, device_name: deviceConfig.name, device_ip: deviceConfig.ip_address, id: emp.id, message: `Recorded ${checkType}${otLabel} for ${empName}` };
-  } catch (err) {
-    console.error(`[SyncService] Failed to insert attendance for ${empName}:`, err.message);
-    return null;
+
+    deviceEventRepository.markStatus(staged.ingest_key, 'imported', {
+      employeeId: emp.id,
+      attendanceRecordId: insertResult.lastInsertRowid,
+      checkType: incomingType,
+      isOvertime: incomingOvertime,
+    });
+
+    const stored = attendanceRepository.findById(insertResult.lastInsertRowid);
+    return {
+      ...baseOutcome,
+      status: 'imported',
+      employee: emp,
+      record: buildAttendanceEventDto(stored, deviceInfoPayload(deviceConfig)),
+      attendanceRecordId: insertResult.lastInsertRowid,
+    };
+  } catch (error) {
+    if (String(error.message || '').includes('UNIQUE')) {
+      const existing = db().prepare('SELECT id FROM attendance_records WHERE ingest_key = ? LIMIT 1').get(staged.ingest_key);
+      if (existing) {
+        deviceEventRepository.markStatus(staged.ingest_key, 'imported', {
+          employeeId: emp.id,
+          attendanceRecordId: existing.id,
+          checkType: incomingType,
+          isOvertime: incomingOvertime,
+        });
+        return { ...baseOutcome, status: 'duplicate', employee: emp, attendanceRecordId: existing.id };
+      }
+    }
+
+    deviceEventRepository.markStatus(staged.ingest_key, 'error', {
+      employeeId: emp.id,
+      errorMessage: error.message,
+      checkType: incomingType,
+      isOvertime: incomingOvertime,
+    });
+    console.error(`[SyncService] Failed to insert attendance for ${emp.first_name} ${emp.last_name}:`, error.message);
+    return { ...baseOutcome, status: 'error', employee: emp, error: error.message };
   }
+}
+
+async function processDeviceLogs(logs, deviceConfig, settings, { emitAttendance = true } = {}) {
+  const timezone = settings.timezone || 'Asia/Kathmandu';
+  const sync = {
+    fetched: logs.length,
+    imported: 0,
+    duplicate: 0,
+    skipped: 0,
+    unmatched: 0,
+    unknown_state: 0,
+    errors: 0,
+  };
+  const importedRecords = [];
+  const records = [];
+
+  for (const log of logs) {
+    const outcome = await syncSingleRecord(log, deviceConfig, timezone, settings);
+    if (outcome.status === 'imported') {
+      sync.imported += 1;
+      importedRecords.push(outcome.record);
+      if (emitAttendance) {
+        emitEvent('attendance:new', {
+          record: outcome.record,
+          deviceInfo: deviceInfoPayload(deviceConfig),
+        });
+      }
+    } else if (outcome.status === 'duplicate') {
+      sync.duplicate += 1;
+      sync.skipped += 1;
+    } else if (outcome.status === 'unmatched') {
+      sync.unmatched += 1;
+    } else if (outcome.status === 'unknown_state') {
+      sync.unknown_state += 1;
+    } else if (outcome.status === 'error') {
+      sync.errors += 1;
+    }
+
+    records.push(buildDeviceLogRecord(log, outcome.normalizedCheckTime, outcome));
+  }
+
+  return {
+    records,
+    importedRecords,
+    summary: buildLogSummary(records),
+    employeeSummary: buildEmployeeSummary(records),
+    sync,
+  };
 }
 
 async function pullLogsFromDevice(deviceId) {
@@ -97,26 +358,64 @@ async function pullLogsFromDevice(deviceId) {
   if (!deviceConfig) return { success: false, error: 'Device not found' };
 
   const settings = getCachedSettings();
-  const timezone = settings.timezone || 'Asia/Kathmandu';
   const connector = await connectionManager.ensureConnected(deviceId, deviceConfig);
+  const stateBeforePull = syncStateMap.get(deviceId);
+  const realtimeWasActive = !!stateBeforePull?.realtime;
+  let logs;
 
-  const logs = await connector.pullAttendanceLogsFresh();
-  let imported = 0;
-  const importedRecords = [];
-
-  for (const log of logs) {
-    const result = await syncSingleRecord(log, deviceConfig, timezone);
-    if (result) { imported++; importedRecords.push(result); emitEvent('attendance:new', { record: result, deviceInfo: { id: deviceId, name: deviceConfig.name, ip: deviceConfig.ip_address } }); }
+  if (realtimeWasActive) {
+    // K40-safe explicit pull: close the managed streaming session first so the
+    // command pull is the only terminal session, then restore realtime.
+    stopAutoSync(deviceId);
+    await connectionManager.disconnect(deviceId);
+    try {
+      logs = await connector.pullAttendanceLogsFresh();
+    } finally {
+      if (Number(deviceConfig.auto_sync_enabled) === 1 && Number(deviceConfig.is_active) === 1) {
+        await connectionManager.connect(deviceId).catch((error) => {
+          console.warn(`[SyncService] Unable to restore device after Pull Logs device=${deviceId}: ${error.message}`);
+        });
+        if (connectionManager.getStatus(deviceId).online) {
+          await startAutoSync(deviceId, { skipInitialRecovery: true });
+        }
+      }
+    }
+  } else {
+    // No realtime stream is active, so the managed session can safely execute
+    // the command without opening a competing terminal session.
+    logs = await connector.pullAttendanceLogs();
   }
 
-  if (importedRecords.length > 0) {
-    try { await resyncPunchedEmployees(importedRecords); } catch (err) { console.error(`[SyncService] Sandwich resync failed:`, err.message); }
+  const processed = await processDeviceLogs(logs, deviceConfig, settings);
+
+  if (processed.importedRecords.length > 0) {
+    try {
+      await resyncPunchedEmployees(processed.importedRecords);
+    } catch (error) {
+      console.error('[SyncService] Sandwich resync failed:', error.message);
+    }
   }
 
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
   db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?').run(now, deviceId);
+  saveDatabase();
 
-  return { success: true, totalRecords: logs.length, importedRecords: imported, records: importedRecords };
+  const responseLimit = Math.min(
+    Math.max(parseInt(process.env.DEVICE_PULL_RESPONSE_LIMIT || '2000', 10) || 2000, 100),
+    10000
+  );
+  const responseRecords = processed.records.slice(-responseLimit);
+
+  return {
+    success: true,
+    records: responseRecords,
+    records_total: processed.records.length,
+    records_truncated: processed.records.length > responseRecords.length,
+    records_response_limit: responseLimit,
+    summary: processed.summary,
+    employeeSummary: processed.employeeSummary,
+    sync: processed.sync,
+  };
 }
 
 async function syncLogsToDatabase(deviceId) {
@@ -135,26 +434,37 @@ async function processRealtimeRecord(deviceId, deviceConfig, record) {
   return withDeviceLock(deviceId, async () => {
     const settings = getCachedSettings();
     const timezone = settings.timezone || 'Asia/Kathmandu';
-    const result = await syncSingleRecord(record, deviceConfig, timezone);
-    if (!result) return null;
-
-    emitEvent('attendance:new', {
-      record: result,
-      deviceInfo: { id: deviceId, name: deviceConfig.name, ip: deviceConfig.ip_address },
-    });
-
-    try {
-      await resyncPunchedEmployees([result]);
-    } catch (error) {
-      console.error(`[SyncService] Realtime sandwich resync failed device=${deviceId}:`, error.message);
-    }
+    const outcome = await syncSingleRecord(record, deviceConfig, timezone, settings);
+    saveDatabase();
 
     const state = syncStateMap.get(deviceId);
     if (state) {
       state.lastSyncAt = new Date();
-      state.lastSyncCount = 1;
+      state.lastSyncCount = outcome.status === 'imported' ? 1 : 0;
+      state.lastDiagnostics = {
+        fetched: 1,
+        imported: outcome.status === 'imported' ? 1 : 0,
+        duplicate: outcome.status === 'duplicate' ? 1 : 0,
+        unmatched: outcome.status === 'unmatched' ? 1 : 0,
+        unknown_state: outcome.status === 'unknown_state' ? 1 : 0,
+        errors: outcome.status === 'error' ? 1 : 0,
+      };
     }
-    return result;
+
+    if (outcome.status !== 'imported' || !outcome.record) return outcome;
+
+    emitEvent('attendance:new', {
+      record: outcome.record,
+      deviceInfo: deviceInfoPayload(deviceConfig),
+    });
+
+    try {
+      await resyncPunchedEmployees([outcome.record]);
+    } catch (error) {
+      console.error(`[SyncService] Realtime sandwich resync failed device=${deviceId}:`, error.message);
+    }
+
+    return outcome;
   });
 }
 
@@ -185,6 +495,13 @@ async function ensureRealtimeStream(deviceId, deviceConfig, connector, syncState
     syncState.realtimeConnector = null;
     if (syncState.status !== 'syncing') syncState.status = 'idle';
     connectionManager.setStreaming(deviceId, false);
+    emitEvent('device:status', {
+      deviceId,
+      deviceName: deviceConfig.name,
+      status: 'polling',
+      lastSyncAt: syncState.lastSyncAt,
+      error: `Realtime unavailable: ${error.message}`,
+    });
     console.warn(`[SyncService] Realtime unavailable device=${deviceId}; polling fallback remains active: ${error.message}`);
   } finally {
     syncState.realtimeStarting = false;
@@ -192,16 +509,21 @@ async function ensureRealtimeStream(deviceId, deviceConfig, connector, syncState
 }
 
 
-async function startAutoSync(deviceId) {
+async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
   if (autoSyncIntervals.has(deviceId)) return;
+  const configured = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
+  if (!configured || Number(configured.is_active) !== 1 || Number(configured.auto_sync_enabled) !== 1) return;
+
   const settings = getCachedSettings();
-  const intervalMs = (parseInt(settings.sync_interval_seconds || '10', 10) || 10) * 1000;
+  const intervalSeconds = Math.max(60, parseInt(settings.sync_interval_seconds || '300', 10) || 300);
+  const intervalMs = intervalSeconds * 1000;
 
   const syncState = {
     lastSyncAt: null,
     lastSyncCount: 0,
     status: 'idle',
     lastPollTime: null,
+    lastDiagnostics: null,
     realtime: false,
     realtimeStarting: false,
     realtimeConnector: null,
@@ -217,46 +539,82 @@ async function startAutoSync(deviceId) {
       let connector;
       try {
         connector = await connectionManager.ensureConnected(deviceId, deviceConfig);
-      } catch {
+      } catch (error) {
         syncState.realtime = false;
         syncState.realtimeConnector = null;
         syncState.status = 'error';
+        emitEvent('device:status', {
+          deviceId,
+          deviceName: deviceConfig.name,
+          status: 'error',
+          lastSyncAt: syncState.lastSyncAt,
+          error: error.message || 'Device connection failed',
+        });
         return;
       }
 
-      if (syncState.realtimeConnector !== connector) {
-        await ensureRealtimeStream(deviceId, deviceConfig, connector, syncState);
+      if (Number(deviceConfig.auto_sync_enabled) !== 1 || Number(deviceConfig.is_active) !== 1) {
+        stopAutoSync(deviceId);
+        return;
+      }
+
+      // Realtime is the primary ingest path. Never open a second full-history
+      // command session while a healthy realtime stream is active.
+      if (syncState.realtime && syncState.realtimeConnector === connector) {
+        syncState.status = 'realtime';
+        return;
       }
 
       syncState.status = 'syncing';
-      emitEvent('device:status', { deviceId, deviceName: deviceConfig.name, status: 'syncing', lastSyncAt: syncState.lastSyncAt });
+      emitEvent('device:status', {
+        deviceId,
+        deviceName: deviceConfig.name,
+        status: 'syncing',
+        lastSyncAt: syncState.lastSyncAt,
+      });
 
-      const logs = await connector.pullAttendanceLogsFresh();
-      let imported = 0;
-      const importedRecords = [];
+      // When realtime is down/not-yet-started, use the managed connection for
+      // one recovery pull. There is no competing realtime packet stream here.
+      const logs = await connector.pullAttendanceLogs();
       const settings2 = getCachedSettings();
-      const timezone = settings2.timezone || 'Asia/Kathmandu';
+      const processed = await processDeviceLogs(logs, deviceConfig, settings2);
 
-      for (const log of logs) {
-        const result = await syncSingleRecord(log, deviceConfig, timezone);
-        if (result) { imported++; importedRecords.push(result); emitEvent('attendance:new', { record: result, deviceInfo: { id: deviceId, name: deviceConfig.name, ip: deviceConfig.ip_address } }); }
-      }
-
-      if (importedRecords.length > 0) {
-        try { await resyncPunchedEmployees(importedRecords); } catch (err) { console.error(`[SyncService] Sandwich resync failed device=${deviceId}:`, err.message); }
+      if (processed.importedRecords.length > 0) {
+        try {
+          await resyncPunchedEmployees(processed.importedRecords);
+        } catch (error) {
+          console.error(`[SyncService] Sandwich resync failed device=${deviceId}:`, error.message);
+        }
       }
 
       const now = new Date();
       syncState.lastSyncAt = now;
-      syncState.lastSyncCount = imported;
+      syncState.lastSyncCount = processed.sync.imported;
       syncState.lastPollTime = now;
-      db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?').run(now.toISOString().slice(0, 19).replace('T', ' '), deviceId).catch?.(() => {});
+      syncState.lastDiagnostics = processed.sync;
+      db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?')
+        .run(now.toISOString().slice(0, 19).replace('T', ' '), deviceId);
+      saveDatabase();
 
-      if (imported > 0) emitEvent('device:synced', { deviceId, deviceName: deviceConfig.name, importedRecords: imported, lastSyncAt: now });
+      emitEvent('device:synced', {
+        deviceId,
+        deviceName: deviceConfig.name,
+        importedRecords: processed.sync.imported,
+        sync: processed.sync,
+        lastSyncAt: now,
+      });
 
-      syncState.status = syncState.realtime ? 'realtime' : 'idle';
+      await ensureRealtimeStream(deviceId, deviceConfig, connector, syncState);
+      syncState.status = syncState.realtime ? 'realtime' : 'polling';
     } catch (err) {
       syncState.status = syncState.realtime ? 'realtime' : 'error';
+      emitEvent('device:status', {
+        deviceId,
+        deviceName: db().prepare('SELECT name FROM device_configs WHERE id = ?').get(deviceId)?.name || null,
+        status: syncState.status,
+        lastSyncAt: syncState.lastSyncAt,
+        error: err.message || 'Device sync failed',
+      });
       console.error(`[SyncService] Auto-sync device=${deviceId} failed:`, err.message);
     }
   };
@@ -264,16 +622,16 @@ async function startAutoSync(deviceId) {
   autoSyncIntervals.set(deviceId, setInterval(doSync, intervalMs));
 
   const deviceConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
-  if (deviceConfig) {
+  if (skipInitialRecovery && deviceConfig) {
     try {
       const connector = await connectionManager.ensureConnected(deviceId, deviceConfig);
       await ensureRealtimeStream(deviceId, deviceConfig, connector, syncState);
     } catch (error) {
-      console.warn(`[SyncService] Initial realtime setup skipped device=${deviceId}: ${error.message}`);
+      console.warn(`[SyncService] Initial realtime restore skipped device=${deviceId}: ${error.message}`);
     }
+  } else {
+    await doSync();
   }
-
-  doSync();
 }
 
 function stopAutoSync(deviceId) {
@@ -292,7 +650,7 @@ function getAutoSyncStatus(deviceId) {
   const syncState = syncStateMap.get(deviceId);
   if (!syncState) return { active: false, deviceId, status: 'inactive', lastSyncAt: null, lastSyncCount: 0, lastPollTime: null };
   const settings = getCachedSettings();
-  const intervalMs = (parseInt(settings.sync_interval_seconds || '10', 10) || 10) * 1000;
+  const intervalMs = Math.max(60, parseInt(settings.sync_interval_seconds || '300', 10) || 300) * 1000;
   return {
     active: true,
     deviceId,
@@ -302,6 +660,7 @@ function getAutoSyncStatus(deviceId) {
     lastSyncAt: syncState.lastSyncAt,
     lastSyncCount: syncState.lastSyncCount,
     lastPollTime: syncState.lastPollTime,
+    lastDiagnostics: syncState.lastDiagnostics || null,
   };
 }
 
@@ -315,4 +674,6 @@ module.exports = {
   setSocketIO, emitEvent, pullLogsFromDevice, syncLogsToDatabase,
   importAttendanceFromDevice, startAutoSync, stopAutoSync,
   getAutoSyncStatus, restartAutoSync, shutdown,
+  // Exported for isolated contract/integration regression tests.
+  syncSingleRecord, processDeviceLogs,
 };

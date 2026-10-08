@@ -1,4 +1,5 @@
 const { getDb } = require('../config/database');
+const { EFFECTIVE_JOIN_SQL } = require('../services/employeeEligibility');
 function db() { return getDb(); }
 
 const RECORD_SELECT = `
@@ -10,7 +11,7 @@ const RECORD_SELECT = `
   LEFT JOIN departments d ON e.department_id = d.id
 `;
 
-function list({ employee_id, date, from, to, department_id } = {}) {
+function buildListWhere({ employee_id, date, from, to, department_id } = {}) {
   const where = [];
   const params = [];
   if (employee_id) { where.push('ar.employee_id = ?'); params.push(employee_id); }
@@ -24,11 +25,61 @@ function list({ employee_id, date, from, to, department_id } = {}) {
     params.push(/^\d{4}-\d{2}-\d{2}$/.test(from) ? from + ' 00:00:00' : from);
   }
   if (to) {
-    where.push('ar.check_time <= ?');
-    params.push(/^\d{4}-\d{2}-\d{2}$/.test(to) ? to + ' 23:59:59' : to);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      where.push('ar.check_time < ?');
+      params.push(nextDay(to) + ' 00:00:00');
+    } else {
+      where.push('ar.check_time <= ?');
+      params.push(to);
+    }
   }
-  const whereClause = where.length > 0 ? 'WHERE ' + where.join(' AND ') : '';
+  return {
+    whereClause: where.length > 0 ? 'WHERE ' + where.join(' AND ') : '',
+    params,
+  };
+}
+
+function list(filters = {}) {
+  const { whereClause, params } = buildListWhere(filters);
   return db().prepare(`${RECORD_SELECT} ${whereClause} ORDER BY ar.check_time DESC`).all(...params);
+}
+
+function listPage(filters = {}, { limit = 250, offset = 0 } = {}) {
+  const safeLimit = Math.min(Math.max(Number(limit) || 250, 1), 5000);
+  const safeOffset = Math.max(Number(offset) || 0, 0);
+  const { whereClause, params } = buildListWhere(filters);
+  const records = db().prepare(
+    `${RECORD_SELECT} ${whereClause} ORDER BY ar.check_time DESC LIMIT ? OFFSET ?`
+  ).all(...params, safeLimit, safeOffset);
+  const count = db().prepare(
+    `SELECT COUNT(*) AS count
+       FROM attendance_records ar
+       JOIN employees e ON ar.employee_id = e.id
+       LEFT JOIN departments d ON e.department_id = d.id
+       ${whereClause}`
+  ).get(...params);
+  return { records, total: Number(count?.count || 0) };
+}
+
+function countByType(filters = {}) {
+  const { whereClause, params } = buildListWhere(filters);
+  const row = db().prepare(
+    `SELECT
+       COUNT(*) AS total,
+       COUNT(DISTINCT ar.employee_id) AS employees,
+       SUM(CASE WHEN ar.check_type = 'check_in' THEN 1 ELSE 0 END) AS check_ins,
+       SUM(CASE WHEN ar.check_type = 'check_out' THEN 1 ELSE 0 END) AS check_outs
+     FROM attendance_records ar
+     JOIN employees e ON ar.employee_id = e.id
+     LEFT JOIN departments d ON e.department_id = d.id
+     ${whereClause}`
+  ).get(...params);
+  return {
+    total: Number(row?.total || 0),
+    employees: Number(row?.employees || 0),
+    check_ins: Number(row?.check_ins || 0),
+    check_outs: Number(row?.check_outs || 0),
+  };
 }
 
 function findById(id) {
@@ -37,7 +88,10 @@ function findById(id) {
 
 function create({ employee_id, check_time, check_type, notes, is_overtime }) {
   const overtime = is_overtime ? 1 : 0;
-  const type = ['check_in', 'check_out'].includes(check_type) ? check_type : 'check_in';
+  if (!['check_in', 'check_out'].includes(check_type)) {
+    throw new Error('Invalid attendance check_type.');
+  }
+  const type = check_type;
   try {
     const result = db().prepare(
       `INSERT INTO attendance_records (employee_id, check_time, check_type, is_overtime, source, notes)
@@ -52,13 +106,17 @@ function create({ employee_id, check_time, check_type, notes, is_overtime }) {
 
 function update(id, { check_time, check_type, notes, is_overtime }) {
   db().prepare(`UPDATE attendance_records SET
-    check_time = COALESCE(?, check_time), check_type = COALESCE(?, check_type),
-    notes = COALESCE(?, notes), is_overtime = COALESCE(?, is_overtime),
+    check_time = ?,
+    check_type = ?,
+    notes = ?,
+    is_overtime = ?,
     source = 'override'
     WHERE id = ?`).run(
-    check_time || null, check_type || null,
-    notes !== undefined ? notes : null,
-    is_overtime !== undefined ? (is_overtime ? 1 : 0) : null, id
+    check_time,
+    check_type,
+    notes,
+    is_overtime ? 1 : 0,
+    id
   );
 }
 
@@ -175,9 +233,9 @@ function dailySummary({ date, department_id } = {}) {
     LEFT JOIN attendance_records ar
       ON e.id = ar.employee_id AND ar.check_time >= ? AND ar.check_time < ?
     LEFT JOIN departments d ON e.department_id = d.id
-    WHERE e.is_active = 1 AND (DATE(e.hire_date) <= ? OR DATE(e.created_at) <= ?)
+    WHERE e.is_active = 1 AND ${EFFECTIVE_JOIN_SQL} <= ?
   `;
-  const params = [date + ' 00:00:00', nextDay(date) + ' 00:00:00', date, date];
+  const params = [date + ' 00:00:00', nextDay(date) + ' 00:00:00', date];
   if (department_id) { sql += ' AND e.department_id = ?'; params.push(department_id); }
   sql += ' GROUP BY e.id ORDER BY e.employee_id';
   return db().prepare(sql).all(...params);
@@ -187,8 +245,8 @@ function dailyStats(date) {
   const targetStart = date + ' 00:00:00';
   const targetEnd = nextDay(date) + ' 00:00:00';
   const total = db().prepare(
-    `SELECT COUNT(*) AS count FROM employees WHERE is_active = 1 AND (DATE(hire_date) <= ? OR DATE(created_at) <= ?)`
-  ).get(date, date);
+    `SELECT COUNT(*) AS count FROM employees e WHERE is_active = 1 AND ${EFFECTIVE_JOIN_SQL} <= ?`
+  ).get(date);
   const present = db().prepare(
     `SELECT COUNT(DISTINCT employee_id) AS count FROM attendance_records WHERE check_type = 'check_in' AND is_overtime = 0 AND check_time >= ? AND check_time < ?`
   ).get(targetStart, targetEnd);
@@ -206,7 +264,7 @@ function nextDay(dateStr) {
 }
 
 module.exports = {
-  list, findById, create, update, remove,
+  list, listPage, countByType, findById, create, update, remove,
   findExactDuplicate, findExistingKeys, findNearDuplicate,
   bulkInsertManual, bulkInsertDevice, countCheckInsForDate,
   findRecordByKey, dailySummary, dailyStats, touchDeviceLastSync,

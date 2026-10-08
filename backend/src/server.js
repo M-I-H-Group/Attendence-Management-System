@@ -179,6 +179,7 @@ function runMigrations() {
       device_display_name TEXT,
       hire_date TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
+      archived_at TEXT,
       shift_start TEXT,
       shift_end TEXT,
       grace_period_minutes INTEGER,
@@ -196,8 +197,12 @@ function runMigrations() {
       check_time TEXT NOT NULL,
       check_type TEXT NOT NULL DEFAULT 'check_in' CHECK(check_type IN ('check_in', 'check_out')),
       is_overtime INTEGER NOT NULL DEFAULT 0,
+      device_id INTEGER,
       device_ip TEXT,
+      device_model TEXT,
+      device_serial TEXT,
       device_sn TEXT,
+      ingest_key TEXT,
       source TEXT NOT NULL DEFAULT 'device' CHECK(source IN ('device', 'manual', 'import', 'override')),
       notes TEXT,
       created_at TEXT DEFAULT (datetime('now')),
@@ -208,6 +213,36 @@ function runMigrations() {
     CREATE INDEX IF NOT EXISTS idx_employee_check_time ON attendance_records(employee_id, check_time);
     CREATE INDEX IF NOT EXISTS idx_emp_time_type ON attendance_records(employee_id, check_time, check_type);
 
+    CREATE TABLE IF NOT EXISTS raw_device_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ingest_key TEXT NOT NULL UNIQUE,
+      device_id INTEGER,
+      device_name TEXT,
+      device_ip TEXT,
+      enroll_id TEXT,
+      device_record_id TEXT,
+      raw_state TEXT,
+      verify_mode TEXT,
+      raw_check_time TEXT,
+      normalized_check_time TEXT,
+      check_type TEXT,
+      is_overtime INTEGER,
+      ingest_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK(ingest_status IN ('pending', 'imported', 'duplicate', 'unmatched', 'unknown_state', 'error')),
+      employee_id INTEGER,
+      attendance_record_id INTEGER,
+      error_message TEXT,
+      raw_payload TEXT,
+      seen_count INTEGER NOT NULL DEFAULT 1,
+      first_seen_at TEXT DEFAULT (datetime('now')),
+      last_seen_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_raw_device_events_status
+      ON raw_device_events(ingest_status, last_seen_at);
+    CREATE INDEX IF NOT EXISTS idx_raw_device_events_device_time
+      ON raw_device_events(device_id, normalized_check_time);
+
     CREATE TABLE IF NOT EXISTS attendance_audit_log (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       attendance_record_id INTEGER NOT NULL,
@@ -217,6 +252,9 @@ function runMigrations() {
       before_json TEXT NOT NULL,
       after_json TEXT,
       metadata_json TEXT,
+      actor_user_id INTEGER,
+      actor_username TEXT,
+      actor_session_id INTEGER,
       created_at TEXT DEFAULT (datetime('now'))
     );
 
@@ -285,6 +323,7 @@ function runMigrations() {
       model TEXT DEFAULT 'ZKTeco K40 Pro',
       location TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
+      auto_sync_enabled INTEGER NOT NULL DEFAULT 1,
       last_sync_at TEXT,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
@@ -344,14 +383,49 @@ function runMigrations() {
     CREATE INDEX IF NOT EXISTS idx_status_priority ON sync_queue(status, priority, created_at);
   `);
 
+  const ensureColumn = (tableName, columnName, definition) => {
+    const columns = getDb().prepare(`PRAGMA table_info(${tableName})`).all();
+    if (!columns.some((column) => column.name === columnName)) {
+      getDb().exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
+    }
+  };
+
+  // Backward-compatible upgrades for databases created before Phase A.
+  ensureColumn('employees', 'archived_at', 'TEXT');
+  ensureColumn('device_configs', 'auto_sync_enabled', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('attendance_records', 'device_id', 'INTEGER');
+  ensureColumn('attendance_records', 'device_model', 'TEXT');
+  ensureColumn('attendance_records', 'device_serial', 'TEXT');
+  ensureColumn('attendance_records', 'ingest_key', 'TEXT');
+  ensureColumn('attendance_audit_log', 'actor_user_id', 'INTEGER');
+  ensureColumn('attendance_audit_log', 'actor_username', 'TEXT');
+  ensureColumn('attendance_audit_log', 'actor_session_id', 'INTEGER');
+  getDb().exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_attendance_ingest_key
+      ON attendance_records(ingest_key)
+      WHERE ingest_key IS NOT NULL;
+  `);
+
   // Seed default settings if empty
   const count = getDb().prepare('SELECT COUNT(*) as cnt FROM system_settings').get();
   if (count.cnt === 0) {
     const { DEFAULT_SETTINGS } = require('./services/settings');
-    const insert = getDb().prepare('INSERT OR IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, ?)');
-    for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
-      insert.run(key, String(value));
+    const database = getDb();
+    const insert = database.prepare(
+      'INSERT OR IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, ?)'
+    );
+
+    database.exec('BEGIN');
+    try {
+      for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
+        insert.run(key, String(value));
+      }
+      database.exec('COMMIT');
+    } catch (error) {
+      try { database.exec('ROLLBACK'); } catch (_) {}
+      throw error;
     }
+
     console.log('Default settings seeded');
   }
 
@@ -360,7 +434,7 @@ function runMigrations() {
 
 function autoConnectDevices() {
   try {
-    const rows = getDb().prepare('SELECT id FROM device_configs WHERE is_active = 1').all();
+    const rows = getDb().prepare('SELECT id FROM device_configs WHERE is_active = 1 AND auto_sync_enabled = 1').all();
     if (rows.length === 0) {
       console.log('No active devices to auto-connect');
       return;
@@ -397,6 +471,32 @@ async function shutdown(signal) {
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 
+function listenHttpServer() {
+  return new Promise((resolve, reject) => {
+    const onListening = () => {
+      server.off('error', onError);
+      resolve();
+    };
+
+    const onError = (error) => {
+      server.off('listening', onListening);
+      if (error?.code === 'EADDRINUSE') {
+        const friendly = new Error(
+          `Port ${PORT} is already in use. Another AMS backend (or another app) is already running. Stop that process or set a different PORT.`
+        );
+        friendly.code = 'EADDRINUSE';
+        reject(friendly);
+        return;
+      }
+      reject(error);
+    };
+
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(PORT);
+  });
+}
+
 async function startServer() {
   await initDatabase();
   const dbConnected = testConnection();
@@ -404,17 +504,18 @@ async function startServer() {
     runMigrations();
     await bootstrapInitialUser();
     warmUpSettings();
-    startDailySandwichSync();
   } else {
     console.warn('Starting server without database connection');
   }
 
-  server.listen(PORT, () => {
-    console.log(`Server running on http://localhost:${PORT}`);
-    console.log(`Health check: http://localhost:${PORT}/api/health`);
-    console.log('Company: MIH Group Pvt Ltd');
-    autoConnectDevices();
-  });
+  await listenHttpServer();
+
+  console.log(`Server running on http://localhost:${PORT}`);
+  console.log(`Health check: http://localhost:${PORT}/api/health`);
+  console.log('Company: MIH Group Pvt Ltd');
+
+  if (dbConnected) startDailySandwichSync();
+  autoConnectDevices();
 }
 
 let sandwichSyncRunning = false;

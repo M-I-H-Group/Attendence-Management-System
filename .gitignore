@@ -10,3 +10,10 @@ backend/data/
 *.db-shm
 *.db-wal
 .env.bridge
+
+*.db.bak
+*.db.tmp
+
+# AMS Bridge desktop build artifacts
+bridge-desktop/release/
+bridge-desktop/dist/

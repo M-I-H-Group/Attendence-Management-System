@@ -52,7 +52,7 @@ const DEFAULT_SETTINGS = {
   duplicate_punch_interval_minutes: '0',
 
   auto_sync_interval_minutes: '0',
-  sync_interval_seconds: '10',
+  sync_interval_seconds: '300',
   default_device_model: 'ZKTeco K40 Pro',
   connection_timeout_seconds: '8',
   device_retry_attempts: '2',
@@ -162,8 +162,8 @@ function getEmployeeShift(employee, settings) {
 
 function getDuplicatePunchGapMs(settings) {
   const minutes = parseInt((settings && settings.duplicate_punch_interval_minutes) || '0', 10);
-  if (Number.isFinite(minutes) && minutes > 0) return minutes * 60 * 1000;
-  return 60 * 1000;
+  if (!Number.isFinite(minutes) || minutes <= 0) return 0;
+  return minutes * 60 * 1000;
 }
 
 function getPunchSessionPolicy(settings) {
@@ -302,7 +302,7 @@ const SETTINGS_META = {
   rounding_rule: { label: 'Time Rounding Rule', type: 'select', group: 'attendance_rules', options: [{ value: 'none', label: 'No Rounding' }, { value: '5', label: 'Nearest 5 Minutes' }, { value: '10', label: 'Nearest 10 Minutes' }, { value: '15', label: 'Nearest 15 Minutes' }] },
   duplicate_punch_interval_minutes: { label: 'Duplicate Punch Interval (min)', type: 'number', group: 'attendance_rules', min: 0, max: 60 },
   auto_sync_interval_minutes: { label: 'Auto-Sync Interval (minutes, 0=disabled)', type: 'number', group: 'device', min: 0, max: 1440 },
-  sync_interval_seconds: { label: 'Polling Safety Net Interval (seconds)', type: 'number', group: 'device', min: 5, max: 3600 },
+  sync_interval_seconds: { label: 'Recovery Poll Interval (seconds)', type: 'number', group: 'device', min: 60, max: 3600, help: 'Realtime is primary. This slower poll recovers missed terminal events.' },
   default_device_model: { label: 'Default Device Model', type: 'text', group: 'device' },
   connection_timeout_seconds: { label: 'Connection Timeout (seconds)', type: 'number', group: 'device', min: 1, max: 60 },
   device_retry_attempts: { label: 'Device Retry Attempts', type: 'number', group: 'device', min: 0, max: 10 },
@@ -328,6 +328,15 @@ const HIDDEN_UNIMPLEMENTED_SETTINGS = new Set([
   'notify_on_absent',
   'notify_on_leave_request',
   'notify_admin_on_device_offline',
+  'auto_sync_interval_minutes',
+  'allow_future_attendance',
+  'attendance_cutoff_days',
+  'rounding_rule',
+  'require_check_out',
+  'auto_approve_overtime',
+  'enable_grace_period',
+  'max_early_check_in_minutes',
+  'min_check_in_interval_hours',
 ]);
 
 for (const key of HIDDEN_UNIMPLEMENTED_SETTINGS) {

@@ -16,6 +16,29 @@ function normalizeTime(value) {
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}`;
 }
 
+function normalizeDateTime(value) {
+  if (typeof value !== 'string') return null;
+  const match = value.trim().match(/^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}:\d{2}(?::\d{2})?)$/);
+  if (!match || !isStrictDate(match[1])) return null;
+  const time = normalizeTime(match[2]);
+  return time ? `${match[1]} ${time}` : null;
+}
+
+function normalizePositiveId(value) {
+  const raw = String(value ?? '').trim();
+  if (!/^\d+$/.test(raw)) return null;
+  const id = Number(raw);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+function normalizeNotes(value, maxLength = 2000) {
+  if (value === undefined) return { valid: true, value: undefined };
+  if (value === null || String(value).trim() === '') return { valid: true, value: null };
+  const notes = String(value).trim();
+  if (notes.length > maxLength) return { valid: false, error: `Notes must be ${maxLength} characters or fewer.` };
+  return { valid: true, value: notes };
+}
+
 function normalizeIdList(values) {
   if (!Array.isArray(values)) return [];
   const ids = [];
@@ -35,6 +58,88 @@ function ok(value) {
 
 function fail(error) {
   return { valid: false, error };
+}
+
+function normalizeAttendanceCreatePayload(payload = {}) {
+  const employeeId = normalizePositiveId(payload.employee_id);
+  if (!employeeId) return fail('A valid employee_id is required.');
+
+  const checkTime = normalizeDateTime(payload.check_time);
+  if (!checkTime) return fail('check_time must be a valid local date/time.');
+
+  if (!['check_in', 'check_out'].includes(payload.check_type)) {
+    return fail('check_type must be check_in or check_out.');
+  }
+
+  const notes = normalizeNotes(payload.notes);
+  if (!notes.valid) return notes;
+
+  return ok({
+    employee_id: employeeId,
+    check_time: checkTime,
+    check_type: payload.check_type,
+    notes: notes.value ?? null,
+    is_overtime: payload.is_overtime ? 1 : 0,
+  });
+}
+
+function normalizeAttendanceUpdatePayload(payload = {}) {
+  const value = {};
+
+  if (payload.check_time !== undefined) {
+    const checkTime = normalizeDateTime(payload.check_time);
+    if (!checkTime) return fail('check_time must be a valid local date/time.');
+    value.check_time = checkTime;
+  }
+
+  if (payload.check_type !== undefined) {
+    if (!['check_in', 'check_out'].includes(payload.check_type)) {
+      return fail('check_type must be check_in or check_out.');
+    }
+    value.check_type = payload.check_type;
+  }
+
+  const notes = normalizeNotes(payload.notes);
+  if (!notes.valid) return notes;
+  if (notes.value !== undefined) value.notes = notes.value;
+
+  if (payload.is_overtime !== undefined) {
+    value.is_overtime = payload.is_overtime ? 1 : 0;
+  }
+
+  return ok(value);
+}
+
+const DAY_STATUSES = new Set([
+  'present',
+  'absent',
+  'half_day',
+  'official_duty',
+  'work_from_home',
+  'training',
+  'business_trip',
+  'leave',
+]);
+
+function normalizeDayStatusPayload(payload = {}) {
+  const employeeId = normalizePositiveId(payload.employee_id);
+  if (!employeeId) return fail('A valid employee_id is required.');
+  if (!isStrictDate(payload.date)) return fail('A valid date in YYYY-MM-DD format is required.');
+
+  const status = payload.status == null || payload.status === '' ? null : String(payload.status);
+  if (status !== null && !DAY_STATUSES.has(status)) {
+    return fail('Invalid day status.');
+  }
+
+  const note = normalizeNotes(payload.note, 1000);
+  if (!note.valid) return note;
+
+  return ok({
+    employee_id: employeeId,
+    date: payload.date,
+    status,
+    note: note.value ?? null,
+  });
 }
 
 function normalizeBulkMarkPayload(payload = {}) {
@@ -115,7 +220,12 @@ function normalizeBulkDeletePayload(payload = {}) {
 module.exports = {
   isStrictDate,
   normalizeTime,
+  normalizeDateTime,
+  normalizePositiveId,
   normalizeIdList,
+  normalizeAttendanceCreatePayload,
+  normalizeAttendanceUpdatePayload,
+  normalizeDayStatusPayload,
   normalizeBulkMarkPayload,
   normalizeBulkDeletePayload,
   normalizeOverrideReason,
