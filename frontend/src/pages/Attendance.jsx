@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import api from '../services/api';
 import { useDateSystem } from '../context/DateSystemContext';
 import { todayLocal, toDateStrLocal } from '../utils/date';
@@ -12,7 +11,6 @@ import PageHeader from '../components/ui/PageHeader';
 import { Input, Select } from '../components/ui/Input';
 import EmptyState from '../components/ui/EmptyState';
 import Alert from '../components/ui/Alert';
-import Card from '../components/ui/Card';
 import { LoadingScreen } from '../components/ui/Spinner';
 import { useToast } from '../context/ToastContext';
 
@@ -613,11 +611,52 @@ export default function Attendance() {
 
   const tabBtn = (active) => `${active ? 'tab tab-active' : 'tab'}`;
 
+  function selectPreset(preset) {
+    const today = todayLocal();
+    setDate(today);
+
+    if (preset === 'today') {
+      setPeriod('day');
+      if (recordView === 'employees') setRecordView('records');
+      return;
+    }
+    if (preset === 'week') {
+      setPeriod('week');
+      setRecordView('records');
+      return;
+    }
+    if (preset === 'month') {
+      setPeriod('month');
+      setRecordView('records');
+      return;
+    }
+    if (preset === 'last3') {
+      const start = new Date(`${today}T00:00:00`);
+      start.setMonth(start.getMonth() - 3);
+      setCustomFrom(toDateStrLocal(start));
+      setCustomTo(today);
+      setPeriod('custom');
+      setRecordView('records');
+    }
+  }
+
+  const pageDateLabel = period === 'day' && date
+    ? new Date(`${date}T00:00:00`).toLocaleDateString('en-US', {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric',
+        year: 'numeric',
+      })
+    : rangeLabel;
+
+  const selectedRangeFrom = selectedRange.from || '';
+  const selectedRangeTo = selectedRange.to || '';
+
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Records"
-        subtitle={`${rangeLabel} · ${recordCounts.total} punch record${recordCounts.total === 1 ? '' : 's'}`}
+        title="Attendance Records"
+        subtitle={pageDateLabel}
         actions={
           <>
             <Button
@@ -629,11 +668,11 @@ export default function Attendance() {
               }}
             >
               {ICONS.bulk}
-              Bulk mark
+              Bulk Mark
             </Button>
             <Button onClick={() => { setError(''); setShowAdd(true); }}>
               {ICONS.add}
-              Add record
+              Add Record
             </Button>
           </>
         }
@@ -655,310 +694,270 @@ export default function Attendance() {
         </Alert>
       )}
 
-      <Card
-        title="Records workspace"
-        subtitle="Choose the view, period, filters, exports, and related analysis from one place."
-        bodyClassName="p-0"
-      >
-        <div className="grid grid-cols-2 border-b border-slate-100 lg:grid-cols-4">
+      <div className="card !rounded-xl !shadow-none">
+        <div className="flex flex-wrap items-center gap-2 p-2">
           {[
-            ['Punch records', recordCounts.total],
-            ['Employees', uniqueEmployees],
-            ['Check-ins', totalCheckIns],
-            ['Check-outs', totalCheckOuts],
-          ].map(([label, value], index) => (
-            <div
-              key={label}
-              className={`px-5 py-4 ${index % 2 === 0 ? 'border-r border-slate-100' : ''} ${index < 2 ? 'border-b border-slate-100 lg:border-b-0' : ''} lg:border-r lg:last:border-r-0`}
-            >
-              <p className="text-xs font-medium text-slate-500">{label}</p>
-              <p className="mt-1 text-2xl font-semibold tracking-tight text-slate-950">{value}</p>
-            </div>
-          ))}
-        </div>
+            ['today', 'Today'],
+            ['week', 'This Week'],
+            ['month', 'This Month'],
+            ['last3', 'Last 3 Months'],
+          ].map(([key, label]) => {
+            const active =
+              (key === 'today' && period === 'day' && date === todayLocal()) ||
+              (key === 'week' && period === 'week') ||
+              (key === 'month' && period === 'month');
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => selectPreset(key)}
+                className={`rounded-lg border px-3.5 py-2 text-sm font-medium transition-colors ${
+                  active
+                    ? 'border-blue-200 bg-blue-50 text-blue-700'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
 
-        <div className="border-b border-slate-100 px-5 py-4">
-          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-            <div>
-              <p className="label">View</p>
-              <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1" role="group" aria-label="Record views">
-                {period === 'day' && (
-                  <button
-                    type="button"
-                    aria-pressed={recordView === 'day'}
-                    onClick={() => setRecordView('day')}
-                    className={tabBtn(recordView === 'day')}
-                  >
-                    Day summary
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-pressed={recordView === 'records'}
-                  onClick={() => setRecordView('records')}
-                  className={tabBtn(recordView === 'records')}
-                >
-                  Punch records
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={recordView === 'employees'}
-                  onClick={() => setRecordView('employees')}
-                  className={tabBtn(recordView === 'employees')}
-                >
-                  Employee summary
-                </button>
-              </div>
-            </div>
+          <div className="mx-1 hidden h-7 w-px bg-slate-200 lg:block" />
 
-            <div className="max-w-2xl">
-              <p className="text-sm leading-6 text-slate-500">
-                {recordView === 'day'
-                  ? 'Daily attendance status, hours, punch sessions, and HR corrections.'
-                  : recordView === 'employees'
-                    ? 'Period totals grouped by employee for quick review.'
-                    : 'Every raw punch in the selected period for audit and correction work.'}
-              </p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                <Link to="/punctuality" className="btn-ghost btn-xs">Punctuality</Link>
-                <Link to="/monthly-summary" className="btn-ghost btn-xs">Monthly summary</Link>
-                <Link to="/leaves" className="btn-ghost btn-xs">Leave review</Link>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="px-5 py-5">
-          <div className="grid gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.75fr)]">
-            <div className="space-y-5">
-              <div>
-                <p className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">Browse records</p>
-                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                  <div className="md:col-span-2 xl:col-span-1">
-                    <label className="label">Period</label>
-                    <div className="flex flex-wrap gap-1" role="group" aria-label="Attendance period">
-                      {[
-                        ['day', 'Day'],
-                        ['week', 'Week'],
-                        ['month', 'Month'],
-                        ['custom', 'Custom'],
-                        ['all', 'All'],
-                      ].map(([key, label]) => (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => {
-                            setPeriod(key);
-                            setRecordView(key === 'day' ? 'day' : 'records');
-                          }}
-                          aria-pressed={period === key}
-                          className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${period === key
-                            ? 'border-blue-600 bg-blue-600 text-white'
-                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {(period === 'day' || period === 'week' || period === 'month') && (
-                    <div>
-                      <label className="label">{period === 'day' ? 'Date' : 'Reference date'}</label>
-                      <div className="flex items-center overflow-hidden rounded-lg border border-slate-300 bg-white">
-                        {period !== 'day' && (
-                          <button
-                            type="button"
-                            onClick={() => shiftPeriod(-1)}
-                            className="px-2.5 py-2.5 text-slate-500 hover:bg-slate-50"
-                            aria-label="Previous period"
-                          >
-                            ‹
-                          </button>
-                        )}
-                        {isBs ? (
-                          <BsDatePicker
-                            value={date ? adToBs(date) : ''}
-                            onChange={(bs) => setDate(bsToAd(bs))}
-                            className="flex-1"
-                          />
-                        ) : (
-                          <input
-                            type="date"
-                            value={date}
-                            onChange={(event) => setDate(event.target.value)}
-                            className="min-w-0 flex-1 px-3 py-2.5 text-sm outline-none"
-                          />
-                        )}
-                        {period !== 'day' && (
-                          <button
-                            type="button"
-                            onClick={() => shiftPeriod(1)}
-                            className="border-l border-slate-200 px-2.5 py-2.5 text-slate-500 hover:bg-slate-50"
-                            aria-label="Next period"
-                          >
-                            ›
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {period === 'custom' && (
-                    <>
-                      <div>
-                        <label className="label">From</label>
-                        {isBs ? (
-                          <BsDatePicker
-                            value={customFrom ? adToBs(customFrom) : ''}
-                            onChange={(bs) => setCustomFrom(bsToAd(bs))}
-                            className="w-full"
-                          />
-                        ) : (
-                          <input
-                            type="date"
-                            value={customFrom}
-                            onChange={(event) => setCustomFrom(event.target.value)}
-                            className="input"
-                          />
-                        )}
-                      </div>
-                      <div>
-                        <label className="label">To</label>
-                        {isBs ? (
-                          <BsDatePicker
-                            value={customTo ? adToBs(customTo) : ''}
-                            onChange={(bs) => setCustomTo(bsToAd(bs))}
-                            className="w-full"
-                          />
-                        ) : (
-                          <input
-                            type="date"
-                            value={customTo}
-                            onChange={(event) => setCustomTo(event.target.value)}
-                            className="input"
-                          />
-                        )}
-                      </div>
-                    </>
-                  )}
-
-                  {period === 'all' && (
-                    <div className="flex items-end">
-                      <p className="pb-2 text-sm text-slate-500">Showing all available attendance dates.</p>
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="label">Department</label>
-                    <select
-                      value={filterDept}
-                      onChange={(event) => setFilterDept(event.target.value)}
-                      className="select"
-                      aria-label="Filter by department"
-                    >
-                      <option value="">All departments</option>
-                      {departments.map((department) => (
-                        <option key={department.id} value={department.id}>{department.name}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="label">Employee</label>
-                    <select
-                      value={filterEmp}
-                      onChange={(event) => setFilterEmp(event.target.value)}
-                      className="select"
-                      aria-label="Filter by employee"
-                    >
-                      <option value="">All employees</option>
-                      {employees.map((employee) => (
-                        <option key={employee.id} value={employee.id}>
-                          {employee.employee_id} · {employee.first_name} {employee.last_name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    loadRecords();
-                    if (recordView === 'day') loadDailySummary();
+          <div className="flex min-w-[330px] flex-1 flex-wrap items-center gap-2">
+            {isBs ? (
+              <>
+                <BsDatePicker
+                  value={selectedRangeFrom ? adToBs(selectedRangeFrom) : ''}
+                  onChange={(bs) => {
+                    setCustomFrom(bsToAd(bs));
+                    setCustomTo(selectedRangeTo || bsToAd(bs));
+                    setPeriod('custom');
+                    setRecordView('records');
                   }}
-                >
-                  {ICONS.refresh}
-                  Refresh
-                </Button>
-                {(filterDept || filterEmp) && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setFilterDept('');
-                      setFilterEmp('');
-                    }}
-                  >
-                    Clear filters
-                  </Button>
-                )}
-                <span className="text-xs text-slate-400">{rangeLabel}</span>
-              </div>
-            </div>
+                  className="min-w-36 flex-1"
+                />
+                <span className="text-xs text-slate-400">to</span>
+                <BsDatePicker
+                  value={selectedRangeTo ? adToBs(selectedRangeTo) : ''}
+                  onChange={(bs) => {
+                    setCustomFrom(selectedRangeFrom || bsToAd(bs));
+                    setCustomTo(bsToAd(bs));
+                    setPeriod('custom');
+                    setRecordView('records');
+                  }}
+                  className="min-w-36 flex-1"
+                />
+              </>
+            ) : (
+              <>
+                <input
+                  type="date"
+                  value={selectedRangeFrom}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setCustomFrom(next);
+                    setCustomTo(selectedRangeTo || next);
+                    setPeriod('custom');
+                    setRecordView('records');
+                  }}
+                  className="min-w-36 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
+                />
+                <span className="text-xs text-slate-400">to</span>
+                <input
+                  type="date"
+                  value={selectedRangeTo}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setCustomFrom(selectedRangeFrom || next);
+                    setCustomTo(next);
+                    setPeriod('custom');
+                    setRecordView('records');
+                  }}
+                  className="min-w-36 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
+                />
+              </>
+            )}
+          </div>
 
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+          <div className="mx-1 hidden h-7 w-px bg-slate-200 xl:block" />
+
+          <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">Data</span>
+          <select
+            value={exportData}
+            onChange={(event) => setExportData(event.target.value)}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none"
+          >
+            <option value="both">Organized + Raw</option>
+            <option value="organized">Organized Only</option>
+            <option value="raw">Raw Only</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => handleExportAttendance('xlsx')}
+            disabled={exporting || period === 'all' || !!rangeValidationError}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-sm font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-40"
+          >
+            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14a2 2 0 002-2v-4M3 15v4a2 2 0 002 2" />
+            </svg>
+            Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => handleExportAttendance('csv')}
+            disabled={exporting || period === 'all' || !!rangeValidationError}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-40"
+          >
+            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 3h7l5 5v13H7a2 2 0 01-2-2V5a2 2 0 012-2zm7 0v6h6" />
+            </svg>
+            CSV
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        {[
+          {
+            label: 'Total Records',
+            value: recordCounts.total,
+            tone: 'blue',
+            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5h6m-6 4h6m-6 4h4M7 3h10a2 2 0 012 2v14a2 2 0 01-2 2H7a2 2 0 01-2-2V5a2 2 0 012-2z" /></svg>,
+          },
+          {
+            label: 'Employees',
+            value: recordCounts.employees,
+            tone: 'indigo',
+            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2m7-10a4 4 0 100-8 4 4 0 000 8zm13 10v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" /></svg>,
+          },
+          {
+            label: 'Check Ins',
+            value: recordCounts.check_ins,
+            tone: 'emerald',
+            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>,
+          },
+          {
+            label: 'Check Outs',
+            value: recordCounts.check_outs,
+            tone: 'blue',
+            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12H9m0 0 3-3m-3 3 3 3m9-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>,
+          },
+        ].map((stat) => {
+          const toneClasses = {
+            blue: 'bg-blue-50 text-blue-600',
+            indigo: 'bg-indigo-50 text-indigo-600',
+            emerald: 'bg-emerald-50 text-emerald-600',
+          };
+          return (
+            <div key={stat.label} className="card flex min-h-28 items-center gap-4 px-5 py-4">
+              <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${toneClasses[stat.tone]}`}>
+                {stat.icon}
+              </div>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">Export</p>
-                <p className="mt-1 text-sm leading-5 text-slate-500">
-                  {period === 'all'
-                    ? 'Choose a bounded period before exporting attendance.'
-                    : 'Download the selected attendance period without leaving this workspace.'}
-                </p>
-              </div>
-
-              <div className="mt-4 space-y-4">
-                <div>
-                  <label className="label">Export data</label>
-                  <select
-                    value={exportData}
-                    onChange={(event) => setExportData(event.target.value)}
-                    className="select"
-                  >
-                    <option value="both">Organized + raw</option>
-                    <option value="organized">Organized only</option>
-                    <option value="raw">Raw punches only</option>
-                  </select>
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => handleExportAttendance('xlsx')}
-                    loading={exporting}
-                    disabled={period === 'all' || !!rangeValidationError}
-                  >
-                    Export Excel
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => handleExportAttendance('csv')}
-                    disabled={exporting || period === 'all' || !!rangeValidationError}
-                  >
-                    Export CSV
-                  </Button>
-                </div>
+                <p className="text-xs font-bold uppercase tracking-[0.04em] text-slate-500">{stat.label}</p>
+                <p className="mt-1 text-3xl font-semibold tracking-tight text-slate-950">{stat.value}</p>
               </div>
             </div>
+          );
+        })}
+      </div>
+
+      <div className="card !p-4">
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+          <div className="flex min-w-0 flex-1 flex-col gap-3 lg:flex-row lg:items-center">
+            <div className="flex shrink-0 rounded-xl bg-slate-100 p-1" role="group" aria-label="Attendance record view">
+              <button
+                type="button"
+                aria-pressed={recordView === 'records'}
+                onClick={() => setRecordView('records')}
+                className={tabBtn(recordView === 'records')}
+              >
+                Raw Records
+              </button>
+              <button
+                type="button"
+                aria-pressed={recordView === 'day'}
+                onClick={() => {
+                  if (period !== 'day') {
+                    setDate(selectedRangeTo || todayLocal());
+                    setPeriod('day');
+                  }
+                  setRecordView('day');
+                }}
+                className={tabBtn(recordView === 'day')}
+              >
+                Daily Summary
+              </button>
+            </div>
+
+            <p className="max-w-xl text-xs leading-5 text-slate-400">
+              {recordView === 'day'
+                ? 'Organized view — device mistakes like a second check-in where a check-out was intended are auto-fixed, and overtime counts only after office hours.'
+                : 'Raw view — every punch exactly as recorded by the device, with auto-fixed and excluded entries flagged.'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-end gap-2">
+            {recordView === 'day' && (
+              <div>
+                <label className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">Date</label>
+                <div className="flex items-center overflow-hidden rounded-lg border border-slate-200 bg-white">
+                  <button type="button" onClick={() => setDate(addDays(date, -1))} className="px-2.5 py-2 text-slate-500 hover:bg-slate-50" aria-label="Previous day">‹</button>
+                  {isBs ? (
+                    <BsDatePicker value={date ? adToBs(date) : ''} onChange={(bs) => setDate(bsToAd(bs))} className="min-w-36" />
+                  ) : (
+                    <input
+                      type="date"
+                      value={date}
+                      onChange={(event) => setDate(event.target.value)}
+                      className="min-w-36 border-x border-slate-200 px-3 py-2 text-sm outline-none"
+                    />
+                  )}
+                  <button type="button" onClick={() => setDate(addDays(date, 1))} className="px-2.5 py-2 text-slate-500 hover:bg-slate-50" aria-label="Next day">›</button>
+                </div>
+              </div>
+            )}
+
+            <div className="min-w-48">
+              <label className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">Department</label>
+              <select value={filterDept} onChange={(event) => setFilterDept(event.target.value)} className="select !py-2">
+                <option value="">All departments</option>
+                {departments.map((department) => (
+                  <option key={department.id} value={department.id}>{department.name}</option>
+                ))}
+              </select>
+            </div>
+
+            {recordView === 'records' && (
+              <div className="min-w-48">
+                <label className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">Employee</label>
+                <select value={filterEmp} onChange={(event) => setFilterEmp(event.target.value)} className="select !py-2">
+                  <option value="">All employees</option>
+                  {employees.map((employee) => (
+                    <option key={employee.id} value={employee.id}>
+                      {employee.employee_id} · {employee.first_name} {employee.last_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                loadRecords();
+                if (recordView === 'day') loadDailySummary();
+              }}
+            >
+              {ICONS.refresh}
+              Refresh
+            </Button>
           </div>
         </div>
-      </Card>
+      </div>
 
       {recordView === 'records' && selected.size > 0 && (
         <div className="sticky top-20 z-10 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 shadow-sm">
@@ -1440,7 +1439,7 @@ export default function Attendance() {
                   <th className="th">Status</th>
                   <th className="th">
                     <button type="button" onClick={() => toggleSort(recordSort, setRecordSort, 'check_time')} aria-label={`Sort records by date and time ${sortIndicator(recordSort, 'check_time')}`} className="font-semibold hover:text-blue-700">
-                      Date &amp; Time {sortIndicator(recordSort, 'check_time')}
+                      {period === 'day' ? 'Time' : 'Date & Time'} {sortIndicator(recordSort, 'check_time')}
                     </button>
                   </th>
                   <th className="th">Source</th>
@@ -1469,10 +1468,15 @@ export default function Attendance() {
                             <td className="td font-medium"><span className="text-gray-400 text-xs mr-1 font-mono">{rec.emp_code}</span>{rec.emp_name}</td>
                             <td className="td text-gray-500 text-xs">{rec.department_name || '—'}</td>
                             <td className="td">
+                              <span className={`badge !text-[10px] ${editForm.is_overtime ? 'badge-orange' : 'badge-gray'}`}>
+                                {editForm.is_overtime ? 'OT' : 'Std'}
+                              </span>
+                            </td>
+                            <td className="td">
                               <select
                                 value={editForm.check_type === 'check_out' ? (editForm.is_overtime ? 'ot_out' : 'check_out') : (editForm.is_overtime ? 'ot_in' : 'check_in')}
                                 onChange={(e) => { const v = e.target.value; if (v === 'ot_in') setEditForm({ ...editForm, check_type: 'check_in', is_overtime: true }); else if (v === 'ot_out') setEditForm({ ...editForm, check_type: 'check_out', is_overtime: true }); else setEditForm({ ...editForm, check_type: v, is_overtime: false }); }}
-                                className="select !py-1.5 !text-xs !w-32"
+                                className="select !w-32 !py-1.5 !text-xs"
                               >
                                 <option value="check_in">Check In</option>
                                 <option value="check_out">Check Out</option>
@@ -1480,22 +1484,27 @@ export default function Attendance() {
                                 <option value="ot_out">Overtime Out</option>
                               </select>
                             </td>
-                            <td className="td"><span className="text-gray-400 text-xs">—</span></td>
+                            <td className="td"><span className="text-xs text-gray-400">—</span></td>
                             <td className="td">
                               {isBs ? (
                                 <div className="flex items-center gap-1">
                                   <BsDatePicker value={editForm.check_time ? adToBs(editForm.check_time.split('T')[0]) : ''} onChange={(bs) => setEditForm({ ...editForm, check_time: bsToAd(bs) + (editForm.check_time?.split('T')[1] ? 'T' + editForm.check_time.split('T')[1] : '') })} className="!w-28" />
-                                  <input type="time" value={editForm.check_time?.split('T')[1] || ''} onChange={(e) => setEditForm({ ...editForm, check_time: (editForm.check_time?.split('T')[0] || todayLocal()) + 'T' + e.target.value })} className="input !py-1.5 !text-xs !w-24" />
+                                  <input type="time" value={editForm.check_time?.split('T')[1] || ''} onChange={(e) => setEditForm({ ...editForm, check_time: (editForm.check_time?.split('T')[0] || todayLocal()) + 'T' + e.target.value })} className="input !w-24 !py-1.5 !text-xs" />
                                 </div>
                               ) : (
-                                <input type="datetime-local" value={editForm.check_time} onChange={(e) => setEditForm({ ...editForm, check_time: e.target.value })} className="input !py-1.5 !text-xs !w-44" />
+                                <input type="datetime-local" value={editForm.check_time} onChange={(e) => setEditForm({ ...editForm, check_time: e.target.value })} className="input !w-44 !py-1.5 !text-xs" />
                               )}
                             </td>
-                            <td className="td"><input value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} className="input !py-1.5 !text-xs !w-24" placeholder="Notes" /></td>
-                            <td className="td"><input value={editForm.override_reason} onChange={(e) => setEditForm({ ...editForm, override_reason: e.target.value })} className="input !py-1.5 !text-xs !w-32 !border-red-300" placeholder="Reason *" required /></td>
-                            <td className="td text-right space-x-2">
-                              <button onClick={() => saveEdit(rec.id)} className="text-emerald-600 hover:underline text-sm font-medium">Save</button>
-                              <button onClick={cancelEdit} className="text-gray-400 hover:underline text-sm">Cancel</button>
+                            <td className="td text-xs text-gray-500">{rec.source || 'manual'}</td>
+                            <td className="td">
+                              <div className="flex min-w-44 flex-col gap-1">
+                                <input value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} className="input !py-1.5 !text-xs" placeholder="Notes" />
+                                <input value={editForm.override_reason} onChange={(e) => setEditForm({ ...editForm, override_reason: e.target.value })} className="input !border-red-300 !py-1.5 !text-xs" placeholder="Audit reason *" required />
+                              </div>
+                            </td>
+                            <td className="td text-right whitespace-nowrap">
+                              <button onClick={() => saveEdit(rec.id)} className="mr-3 text-sm font-medium text-emerald-600 hover:underline">Save</button>
+                              <button onClick={cancelEdit} className="text-sm text-gray-400 hover:underline">Cancel</button>
                             </td>
                           </>
                         ) : (
@@ -1535,8 +1544,17 @@ export default function Attendance() {
                               {status === 'late' ? <span className="badge-yellow !text-[10px]">Late</span> : status === 'on_time' ? <span className="badge-green !text-[10px]">On Time</span> : <span className="text-gray-400 text-xs">—</span>}
                             </td>
                             <td className="td text-xs">
-                              <span className="block text-gray-700">{formatEnglishDate(rec.check_time)}</span>
-                              <span className="block font-mono text-gray-500">{formatBsDate(rec.check_time)} · {formatClock(rec.check_time)}</span>
+                              {period === 'day' ? (
+                                <>
+                                  <span className="block font-mono font-medium text-gray-700">{formatClock(rec.check_time)}</span>
+                                  {isBs && <span className="block text-[10px] text-indigo-500">{formatBsDate(rec.check_time)}</span>}
+                                </>
+                              ) : (
+                                <>
+                                  <span className="block text-gray-700">{formatEnglishDate(rec.check_time)}</span>
+                                  <span className="block font-mono text-gray-500">{isBs ? `${formatBsDate(rec.check_time)} · ` : ''}{formatClock(rec.check_time)}</span>
+                                </>
+                              )}
                             </td>
                             <td className="td">
                               <span className={`text-xs font-medium ${rec.source === 'device' ? 'text-purple-600' : rec.source === 'override' ? 'text-orange-600' : 'text-gray-500'}`}>{rec.source}</span>
