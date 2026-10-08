@@ -254,14 +254,40 @@ async function resetUserPassword(usernameValue, passwordValue) {
   return publicUser(user);
 }
 
+function authUserCount() {
+  ensureAuthSchema();
+  const row = getDb().prepare('SELECT COUNT(*) AS count FROM auth_users').get();
+  return Number(row?.count || 0);
+}
+
+async function createInitialUser(usernameValue, passwordValue) {
+  ensureAuthSchema();
+  if (authUserCount() > 0) {
+    const error = new Error('Authentication has already been initialized.');
+    error.code = 'AUTH_ALREADY_INITIALIZED';
+    throw error;
+  }
+
+  const username = validateUsername(usernameValue || 'admin');
+  const passwordHash = await hashPassword(passwordValue);
+  const result = getDb().prepare(
+    'INSERT INTO auth_users (username, password_hash, is_active) VALUES (?, ?, 1)'
+  ).run(username, passwordHash);
+  saveDatabase();
+
+  return {
+    id: Number(result.lastInsertRowid),
+    username,
+  };
+}
+
 async function bootstrapInitialUser() {
   ensureAuthSchema();
   cleanupExpiredSessions();
 
-  const count = getDb().prepare('SELECT COUNT(*) AS count FROM auth_users').get();
-  if (Number(count?.count || 0) > 0) return null;
+  if (authUserCount() > 0) return null;
 
-  const username = validateUsername(process.env.AUTH_ADMIN_USERNAME || 'admin');
+  const username = process.env.AUTH_ADMIN_USERNAME || 'admin';
   const password = process.env.AUTH_ADMIN_PASSWORD;
   if (!password) {
     throw new Error(
@@ -269,17 +295,9 @@ async function bootstrapInitialUser() {
     );
   }
 
-  const passwordHash = await hashPassword(password);
-  const result = getDb().prepare(
-    'INSERT INTO auth_users (username, password_hash, is_active) VALUES (?, ?, 1)'
-  ).run(username, passwordHash);
-  saveDatabase();
-
-  console.log(`Authentication initialized for user "${username}".`);
-  return {
-    id: Number(result.lastInsertRowid),
-    username,
-  };
+  const user = await createInitialUser(username, password);
+  console.log(`Authentication initialized for user "${user.username}".`);
+  return user;
 }
 
 function getLoginAttempt(clientKey) {
@@ -383,6 +401,8 @@ module.exports = {
   destroyUserSessions,
   markLogin,
   resetUserPassword,
+  authUserCount,
+  createInitialUser,
   bootstrapInitialUser,
   cleanupExpiredSessions,
   hashSessionToken,
