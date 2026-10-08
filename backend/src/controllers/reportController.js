@@ -7,6 +7,7 @@ const { pairPunchSessions, normalizePunchSequence } = require('../services/punch
 const { adToBs, bsMonthRange, bsMonthName } = require('../utils/bikramSambat');
 const { classifyDay, STATUS_LABELS } = require('../services/dayStatus');
 const { buildAttendancePeriod, sessionTimes } = require('../services/attendancePeriodService');
+const { effectiveJoinDate } = require('../services/employeeEligibility');
 
 // Resolve the inclusive AD date range for a requested year/month, honoring the
 // organization's date system. In BS mode, year/month are treated as Bikram
