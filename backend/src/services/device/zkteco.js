@@ -117,7 +117,6 @@ class ZKTecoDevice {
             isOvertime: m.isOvertime,
             typeLabel: m.label,
             unknownState: !!m.unknownState,
-            unknownState: !!m.unknownState,
           };
         });
         return records;
@@ -149,6 +148,7 @@ class ZKTecoDevice {
             checkType: m.checkType,
             isOvertime: m.isOvertime,
             typeLabel: m.label,
+            unknownState: !!m.unknownState,
           };
           if (this.realTimeCallback) this.realTimeCallback(event);
         }
