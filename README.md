@@ -153,7 +153,7 @@ Before starting a database that does not yet contain an authentication user, set
 
 ```env
 AUTH_ADMIN_USERNAME=admin
-AUTH_ADMIN_PASSWORD=<unique-password-with-at-least-12-characters>
+AUTH_ADMIN_PASSWORD=<unique-password-with-at-least-8-characters>
 ```
 
 The bootstrap values create the first user only. They do not overwrite an existing user's password on later startups.
