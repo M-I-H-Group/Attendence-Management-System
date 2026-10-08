@@ -30,6 +30,7 @@ class BridgeRuntime extends EventEmitter {
     WebSocketImpl = WebSocket,
     DeviceClass = ZKTecoDevice,
     logger = null,
+    metadata = {},
   } = {}) {
     super();
     this.url = String(url || '').trim();
@@ -37,6 +38,11 @@ class BridgeRuntime extends EventEmitter {
     this.WebSocketImpl = WebSocketImpl;
     this.DeviceClass = DeviceClass;
     this.logger = logger;
+    this.metadata = {
+      appVersion: metadata?.appVersion ? String(metadata.appVersion).slice(0, 64) : null,
+      machineName: metadata?.machineName ? String(metadata.machineName).slice(0, 128) : null,
+      platform: metadata?.platform ? String(metadata.platform).slice(0, 64) : process.platform,
+    };
 
     this.devices = new Map();
     this.queues = new Map();
@@ -446,6 +452,15 @@ class BridgeRuntime extends EventEmitter {
       this.lastError = null;
       this._setState('connected');
       this._log('info', '[Bridge] connected to AMS');
+      try {
+        socket.send(JSON.stringify({
+          type: 'hello',
+          protocolVersion: 1,
+          appVersion: this.metadata.appVersion,
+          machineName: this.metadata.machineName,
+          platform: this.metadata.platform,
+        }));
+      } catch (_) {}
     });
 
     socket.on('message', async (raw) => {
