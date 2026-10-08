@@ -262,7 +262,6 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
     ) || null;
 
     return {
-      id: Number(record.id),
       date: toDateKey(record.check_time),
       employee_id: Number(record.employee_id),
       emp_code: record.emp_code,
