@@ -147,7 +147,7 @@ async function deleteEmployee(req, res) {
 
     db().prepare('DELETE FROM device_user_mapping WHERE employee_id = ?').run(id);
     employeeRepository.remove(id);
-    res.json({ message: 'Employee deleted', device_removal: deviceRemoval });
+    res.json({ message: 'Employee archived', archived: true, device_removal: deviceRemoval });
   } catch (error) {
     console.error('Delete employee error:', error);
     res.status(500).json({ error: 'Internal server error' });
