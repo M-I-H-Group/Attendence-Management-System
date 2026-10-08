@@ -1,6 +1,6 @@
 {
   "name": "@mih/ams-desktop",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Portless Windows desktop edition of MIH Group AMS.",
   "private": true,
   "main": "src/main.js",
@@ -53,7 +53,8 @@
           ]
         }
       ],
-      "artifactName": "AMS-Desktop-Setup-${version}.${ext}"
+      "artifactName": "AMS-Desktop-Setup-${version}.${ext}",
+      "icon": "build/icon.svg"
     },
     "nsis": {
       "oneClick": false,
