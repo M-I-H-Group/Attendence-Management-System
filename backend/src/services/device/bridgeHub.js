@@ -155,9 +155,10 @@ class BridgeHub {
 
     if (message?.type === 'hello') {
       this.bridgeInfo = {
-        protocol_version: Number.isInteger(Number(message.protocolVersion))
-          ? Number(message.protocolVersion)
-          : null,
+        protocol_version:
+          message.protocolVersion != null && Number.isInteger(Number(message.protocolVersion))
+            ? Number(message.protocolVersion)
+            : null,
         app_version: message.appVersion ? String(message.appVersion).slice(0, 64) : null,
         machine_name: message.machineName ? String(message.machineName).slice(0, 128) : null,
         platform: message.platform ? String(message.platform).slice(0, 64) : null,
@@ -240,4 +241,7 @@ class BridgeHub {
   }
 }
 
-module.exports = new BridgeHub();
+const bridgeHub = new BridgeHub();
+
+module.exports = bridgeHub;
+module.exports.BridgeHub = BridgeHub;
