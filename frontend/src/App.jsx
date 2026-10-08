@@ -31,6 +31,7 @@ function AuthenticatedRoutes() {
           <Route path="/holidays" element={<Holidays />} />
           <Route path="/leaves" element={<Leaves />} />
           <Route path="/devices" element={<Devices />} />
+          <Route path="/devices/:deviceId" element={<Devices />} />
           <Route path="/settings" element={<Settings />} />
         </Route>
       </Routes>
