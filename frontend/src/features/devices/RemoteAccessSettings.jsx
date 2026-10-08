@@ -62,7 +62,7 @@ export default function RemoteAccessSettings() {
     const onPairing = (value) => setPairing(value || null);
     const onRemote = (status) => setRemote(status || null);
     const onGateways = (gateways) => {
-      setRemote((previous) => ({ ...(previous || {}), gateways: gateways || [] }));
+      setRemote((previous) => ({ ...previous, gateways: gateways || [] }));
     };
 
     socket.on('gateway:status', onGateway);
