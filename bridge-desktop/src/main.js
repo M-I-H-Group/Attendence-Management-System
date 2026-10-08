@@ -269,10 +269,10 @@ async function reconnectBridge() {
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 880,
-    height: 700,
-    minWidth: 760,
-    minHeight: 620,
+    width: 780,
+    height: 620,
+    minWidth: 640,
+    minHeight: 520,
     show: false,
     title: APP_NAME,
     autoHideMenuBar: true,
