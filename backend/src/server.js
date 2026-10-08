@@ -197,7 +197,10 @@ function runMigrations() {
       check_time TEXT NOT NULL,
       check_type TEXT NOT NULL DEFAULT 'check_in' CHECK(check_type IN ('check_in', 'check_out')),
       is_overtime INTEGER NOT NULL DEFAULT 0,
+      device_id INTEGER,
       device_ip TEXT,
+      device_model TEXT,
+      device_serial TEXT,
       device_sn TEXT,
       ingest_key TEXT,
       source TEXT NOT NULL DEFAULT 'device' CHECK(source IN ('device', 'manual', 'import', 'override')),
@@ -385,6 +388,9 @@ function runMigrations() {
 
   // Backward-compatible upgrades for databases created before Phase A.
   ensureColumn('employees', 'archived_at', 'TEXT');
+  ensureColumn('attendance_records', 'device_id', 'INTEGER');
+  ensureColumn('attendance_records', 'device_model', 'TEXT');
+  ensureColumn('attendance_records', 'device_serial', 'TEXT');
   ensureColumn('attendance_records', 'ingest_key', 'TEXT');
   getDb().exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_attendance_ingest_key
