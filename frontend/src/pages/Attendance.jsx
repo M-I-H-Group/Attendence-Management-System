@@ -13,6 +13,7 @@ import EmptyState from '../components/ui/EmptyState';
 import Alert from '../components/ui/Alert';
 import { LoadingScreen } from '../components/ui/Spinner';
 import { useToast } from '../context/ToastContext';
+import FormattedAttendanceTable from '../features/attendance/FormattedAttendanceTable';
 
 const ICONS = {
   add: <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>,
@@ -47,7 +48,7 @@ export default function Attendance() {
   const [deleteReason, setDeleteReason] = useState('');
   const [exporting, setExporting] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const [recordView, setRecordView] = useState('records');
+  const [recordView, setRecordView] = useState('formatted');
   const [dailySummary, setDailySummary] = useState([]);
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [expandedEmp, setExpandedEmp] = useState(null);
@@ -172,6 +173,10 @@ export default function Attendance() {
   }
 
   async function loadRecords() {
+    if (recordView === 'formatted') {
+      setLoading(false);
+      return;
+    }
     const range = getSelectedRange();
     if (period !== 'all' && (!range.from || !range.to || range.from > range.to)) {
       setRecords([]);
@@ -248,7 +253,9 @@ export default function Attendance() {
   useEffect(() => { loadMeta(); }, []);
   useEffect(() => { setRecordPage(1); }, [date, period, customFrom, customTo, filterDept, filterEmp, isBs, recordView]);
   useEffect(() => { loadRecords(); }, [date, period, customFrom, customTo, filterDept, filterEmp, isBs, recordView, recordPage]);
-  useEffect(() => { loadDailySummary(); }, [date, filterDept]);
+  useEffect(() => {
+    if (recordView === 'day') loadDailySummary();
+  }, [date, filterDept, recordView]);
   useEffect(() => { setSelected(new Set()); }, [date, period, customFrom, customTo, filterDept, filterEmp, recordPage]);
   useEffect(() => {
     if (settings) {
@@ -671,6 +678,7 @@ export default function Attendance() {
         </Alert>
       )}
 
+      {recordView !== 'formatted' && (
       <div className="card !rounded-xl !shadow-none">
         <div className="flex flex-wrap items-center gap-2 p-2">
           {[
@@ -844,7 +852,9 @@ export default function Attendance() {
           </div>
         </div>
       </div>
+      )}
 
+      {recordView !== 'formatted' && (
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {[
           {
@@ -890,11 +900,20 @@ export default function Attendance() {
           );
         })}
       </div>
+      )}
 
       <div className="card !p-4">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
           <div className="flex min-w-0 flex-1 flex-col gap-3 lg:flex-row lg:items-center">
             <div className="flex shrink-0 rounded-xl bg-slate-100 p-1" role="group" aria-label="Attendance record view">
+              <button
+                type="button"
+                aria-pressed={recordView === 'formatted'}
+                onClick={() => setRecordView('formatted')}
+                className={tabBtn(recordView === 'formatted')}
+              >
+                Attendance Table
+              </button>
               <button
                 type="button"
                 aria-pressed={recordView === 'records'}
@@ -920,12 +939,15 @@ export default function Attendance() {
             </div>
 
             <p className="max-w-xl text-xs leading-5 text-slate-400">
-              {recordView === 'day'
-                ? 'Organized view — device mistakes like a second check-in where a check-out was intended are auto-fixed, and overtime counts only after office hours.'
-                : 'Raw view — every punch exactly as recorded by the device, with auto-fixed and excluded entries flagged.'}
+              {recordView === 'formatted'
+                ? 'Editable four-slot attendance table — Auto keeps device-derived mapping, 0 explicitly leaves a slot unused, and manual slot choices never rewrite raw device punches.'
+                : recordView === 'day'
+                  ? 'Organized view — device mistakes like a second check-in where a check-out was intended are auto-fixed, and overtime counts only after office hours.'
+                  : 'Raw view — every punch exactly as recorded by the device, with auto-fixed and excluded entries flagged.'}
             </p>
           </div>
 
+          {recordView !== 'formatted' && (
           <div className="flex flex-wrap items-end gap-2">
             {recordView === 'day' && (
               <div>
@@ -983,6 +1005,7 @@ export default function Attendance() {
               Refresh
             </Button>
           </div>
+          )}
         </div>
       </div>
 
@@ -1137,7 +1160,20 @@ export default function Attendance() {
         </div>
       )}
 
-      {recordView === 'day' ? (
+      {recordView === 'formatted' ? (
+        <FormattedAttendanceTable
+          initialFrom={selectedRange.from || todayLocal()}
+          initialTo={selectedRange.to || todayLocal()}
+          initialEmployeeId={filterEmp}
+          initialDepartmentId={filterDept}
+          employees={employees}
+          departments={departments}
+          onAttendanceChanged={async () => {
+            if (recordView !== 'formatted') await loadRecords();
+          }}
+          onSettingsChanged={setSettings}
+        />
+      ) : recordView === 'day' ? (
         <div className="card overflow-hidden">
           {loadingSummary ? (
             <LoadingScreen message="Loading summary..." />
