@@ -13,13 +13,13 @@ const ABSENCE_WINDOW_DAYS = 60;
 function minKey(a, b) { return a == null ? b : (b == null ? a : (a < b ? a : b)); }
 function maxKey(a, b) { return a == null ? b : (b == null ? a : (a > b ? a : b)); }
 
-async function computeEmployeeSandwich(employeeId, { anchorStart, anchorEnd } = {}) {
+async function computeEmployeeSandwich(employeeId, { anchorStart, anchorEnd, today } = {}) {
   const settings = getCachedSettings();
   const policy = getSandwichPolicy(settings);
   if (!policy.enabled) return { winStart: null, winEnd: null, sandwichRows: [], absenceRows: [] };
 
   const weekendDays = getWeekendDays(settings);
-  const todayStr = todayInTimezone(settings.timezone);
+  const todayStr = today || todayInTimezone(settings.timezone);
 
   const leaveRows = db().prepare(
     `SELECT start_date, end_date FROM leave_requests WHERE employee_id = ? AND status = 'approved' AND auto_generated = 0`
