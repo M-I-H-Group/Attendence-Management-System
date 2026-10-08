@@ -161,6 +161,38 @@ test('relay pairs installations, enforces allowlist, routes commands, and blocks
     assert.equal(result.ok, true);
     assert.deepEqual(result.result.devices, [{ id: 1, name: 'Office K40' }]);
 
+    const revokedAtGateway = nextMessage(gatewaySocket, (message) => (
+      message.type === 'pairing.revoked' && message.clientId === clientId
+    ));
+    const revokedAtClient = nextMessage(clientSocket, (message) => (
+      message.type === 'gateway.revoked' && message.gatewayId === gatewayId
+    ));
+    gatewaySocket.send(JSON.stringify(signed(
+      gatewayKeys.privateKeyPem,
+      'pairing.revoke',
+      gatewayId,
+      { payload: { clientId } }
+    )));
+    assert.equal((await revokedAtGateway).revoked, true);
+    await revokedAtClient;
+    assert.equal(relay.store.isAuthorized(gatewayId, clientId), false);
+
+    const unauthorizedAfterRevoke = nextMessage(clientSocket, (message) => (
+      message.type === 'error' && message.code === 'GATEWAY_NOT_AUTHORIZED'
+    ));
+    clientSocket.send(JSON.stringify(signed(
+      clientKeys.privateKeyPem,
+      'command.request',
+      clientId,
+      {
+        gatewayId,
+        requestId: crypto.randomUUID(),
+        action: 'device.status',
+        payload: { deviceId: 1, payload: {} },
+      }
+    )));
+    await unauthorizedAfterRevoke;
+
     const rejectedAction = nextMessage(clientSocket, (message) => (
       message.type === 'error' && message.code === 'REMOTE_ACTION_NOT_ALLOWED'
     ));
