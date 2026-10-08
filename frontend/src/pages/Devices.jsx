@@ -262,7 +262,20 @@ export default function Devices() {
       if (res.data.sync) setSyncResult(res.data.sync);
       setDeviceSection('activity');
       const imported = res.data.sync?.imported || 0;
-      toast.success(`Pulled ${(res.data.records || []).length} device log${(res.data.records || []).length === 1 ? '' : 's'}${imported ? ` · ${imported} new attendance record${imported === 1 ? '' : 's'} saved` : ''}.`);
+      const unmatched = res.data.sync?.unmatched || 0;
+      const unknown = res.data.sync?.unknown_state || 0;
+      const errors = res.data.sync?.errors || 0;
+      const details = [
+        imported ? `${imported} saved` : null,
+        unmatched ? `${unmatched} unmatched` : null,
+        unknown ? `${unknown} unknown-state` : null,
+        errors ? `${errors} errors` : null,
+      ].filter(Boolean).join(' · ');
+      if (unmatched || unknown || errors) {
+        toast.warning(`Pulled ${(res.data.records || []).length} device logs${details ? ` · ${details}` : ''}.`);
+      } else {
+        toast.success(`Pulled ${(res.data.records || []).length} device log${(res.data.records || []).length === 1 ? '' : 's'}${details ? ` · ${details}` : ''}.`);
+      }
     } catch (err) { setError(err.response?.data?.error || 'Failed to pull logs'); }
     finally { setPulling(false); }
   }
@@ -670,7 +683,9 @@ export default function Devices() {
                               : 'border-emerald-100 bg-emerald-50 text-emerald-700'}`}>
                               Synced {syncResult.imported} new record{syncResult.imported === 1 ? '' : 's'}.
                               {syncResult.skipped > 0 ? ` ${syncResult.skipped} duplicate record${syncResult.skipped === 1 ? '' : 's'} skipped.` : ''}
-                              {syncResult.unmatched > 0 ? ` ${syncResult.unmatched} record${syncResult.unmatched === 1 ? '' : 's'} had no matching employee.` : ''}
+                              {syncResult.unmatched > 0 ? ` ${syncResult.unmatched} record${syncResult.unmatched === 1 ? '' : 's'} had no device-specific employee mapping.` : ''}
+                              {syncResult.unknown_state > 0 ? ` ${syncResult.unknown_state} record${syncResult.unknown_state === 1 ? '' : 's'} had an unknown device state and was quarantined.` : ''}
+                              {syncResult.errors > 0 ? ` ${syncResult.errors} record${syncResult.errors === 1 ? '' : 's'} failed to import and remain staged for retry.` : ''}
                             </div>
                           )}
 
