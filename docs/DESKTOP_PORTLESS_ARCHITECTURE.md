@@ -48,7 +48,7 @@ This keeps page components shared and allows APIs to move from Express controlle
 
 ### Phase 1 — Portless foundation
 
-Status: in progress on `feature/desktop-portless-foundation`.
+Status: implemented; pending/covered by local Desktop verification on `feature/desktop-portless-foundation`.
 
 Current scope:
 - custom `ams://app` protocol serves the production React build
@@ -106,11 +106,31 @@ Remaining Desktop-specific limitation after Phase 2:
 
 ### Phase 3 — Desktop local data packaging
 
-- Desktop DB under Windows user AppData
-- upgrade-safe backups
-- first-run bootstrap/import path
-- installer packaging
-- `npm run release:desktop`
+Status: implemented; pending local installer verification.
+
+Implemented:
+- packaged database path: `%APPDATA%\MIH Group\AMS\data\ams.db`
+- rotating backups under `%APPDATA%\MIH Group\AMS\backups`
+- forced pre-migration backup when the Desktop app version changes
+- crash-recovery behavior remains provided by the shared sql.js database layer
+- fresh-install administrator setup in the existing login UI
+- optional first-run import of an existing AMS `.db` file
+- database import is queued and applied only before the database is opened
+- Electron Builder NSIS x64 installer
+- application runtime staging includes backend source + built React frontend, but no database or `.env`
+- installer/uninstaller does not delete AppData
+- release output copied to `Documents\AMS-Releases` with SHA-256 manifest
+
+Commands:
+
+```powershell
+npm run desktop:install
+npm run verify:desktop
+npm run desktop:dev
+npm run release:desktop
+```
+
+The installed application is still portless: React is loaded through `ams://app` and application calls use Electron IPC rather than a localhost Express listener.
 
 ### Phase 4 — Direct device + realtime IPC
 
