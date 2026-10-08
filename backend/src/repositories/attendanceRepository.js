@@ -11,7 +11,7 @@ const RECORD_SELECT = `
   LEFT JOIN departments d ON e.department_id = d.id
 `;
 
-function list({ employee_id, date, from, to, department_id } = {}) {
+function buildListWhere({ employee_id, date, from, to, department_id } = {}) {
   const where = [];
   const params = [];
   if (employee_id) { where.push('ar.employee_id = ?'); params.push(employee_id); }
@@ -25,11 +25,61 @@ function list({ employee_id, date, from, to, department_id } = {}) {
     params.push(/^\d{4}-\d{2}-\d{2}$/.test(from) ? from + ' 00:00:00' : from);
   }
   if (to) {
-    where.push('ar.check_time <= ?');
-    params.push(/^\d{4}-\d{2}-\d{2}$/.test(to) ? to + ' 23:59:59' : to);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      where.push('ar.check_time < ?');
+      params.push(nextDay(to) + ' 00:00:00');
+    } else {
+      where.push('ar.check_time <= ?');
+      params.push(to);
+    }
   }
-  const whereClause = where.length > 0 ? 'WHERE ' + where.join(' AND ') : '';
+  return {
+    whereClause: where.length > 0 ? 'WHERE ' + where.join(' AND ') : '',
+    params,
+  };
+}
+
+function list(filters = {}) {
+  const { whereClause, params } = buildListWhere(filters);
   return db().prepare(`${RECORD_SELECT} ${whereClause} ORDER BY ar.check_time DESC`).all(...params);
+}
+
+function listPage(filters = {}, { limit = 250, offset = 0 } = {}) {
+  const safeLimit = Math.min(Math.max(Number(limit) || 250, 1), 5000);
+  const safeOffset = Math.max(Number(offset) || 0, 0);
+  const { whereClause, params } = buildListWhere(filters);
+  const records = db().prepare(
+    `${RECORD_SELECT} ${whereClause} ORDER BY ar.check_time DESC LIMIT ? OFFSET ?`
+  ).all(...params, safeLimit, safeOffset);
+  const count = db().prepare(
+    `SELECT COUNT(*) AS count
+       FROM attendance_records ar
+       JOIN employees e ON ar.employee_id = e.id
+       LEFT JOIN departments d ON e.department_id = d.id
+       ${whereClause}`
+  ).get(...params);
+  return { records, total: Number(count?.count || 0) };
+}
+
+function countByType(filters = {}) {
+  const { whereClause, params } = buildListWhere(filters);
+  const row = db().prepare(
+    `SELECT
+       COUNT(*) AS total,
+       COUNT(DISTINCT ar.employee_id) AS employees,
+       SUM(CASE WHEN ar.check_type = 'check_in' THEN 1 ELSE 0 END) AS check_ins,
+       SUM(CASE WHEN ar.check_type = 'check_out' THEN 1 ELSE 0 END) AS check_outs
+     FROM attendance_records ar
+     JOIN employees e ON ar.employee_id = e.id
+     LEFT JOIN departments d ON e.department_id = d.id
+     ${whereClause}`
+  ).get(...params);
+  return {
+    total: Number(row?.total || 0),
+    employees: Number(row?.employees || 0),
+    check_ins: Number(row?.check_ins || 0),
+    check_outs: Number(row?.check_outs || 0),
+  };
 }
 
 function findById(id) {
@@ -214,7 +264,7 @@ function nextDay(dateStr) {
 }
 
 module.exports = {
-  list, findById, create, update, remove,
+  list, listPage, countByType, findById, create, update, remove,
   findExactDuplicate, findExistingKeys, findNearDuplicate,
   bulkInsertManual, bulkInsertDevice, countCheckInsForDate,
   findRecordByKey, dailySummary, dailyStats, touchDeviceLastSync,
