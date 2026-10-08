@@ -16,6 +16,7 @@ function ensureDesktopDataLayout(rootDir) {
     backupsDir,
     dbPath: path.join(dataDir, 'ams.db'),
     pendingImportPath: path.join(root, 'pending-database-import.json'),
+    versionStatePath: path.join(root, 'desktop-version.json'),
   };
 }
 
@@ -93,6 +94,32 @@ function createDatabaseBackup({
   return target;
 }
 
+function readRecordedVersion(versionStatePath) {
+  if (!versionStatePath || !fs.existsSync(versionStatePath)) return null;
+  try {
+    const value = JSON.parse(fs.readFileSync(versionStatePath, 'utf8'));
+    return typeof value?.version === 'string' ? value.version : null;
+  } catch {
+    return null;
+  }
+}
+
+function needsVersionBackup(versionStatePath, currentVersion) {
+  const current = String(currentVersion || '').trim();
+  if (!current) return false;
+  const previous = readRecordedVersion(versionStatePath);
+  return previous !== current;
+}
+
+function recordDesktopVersion(versionStatePath, currentVersion) {
+  const current = String(currentVersion || '').trim();
+  if (!versionStatePath || !current) return;
+  fs.writeFileSync(versionStatePath, JSON.stringify({
+    version: current,
+    recorded_at: new Date().toISOString(),
+  }, null, 2), 'utf8');
+}
+
 function queueDatabaseImport({ sourcePath, pendingImportPath } = {}) {
   const source = path.resolve(String(sourcePath || ''));
   if (!isSqliteDatabase(source)) {
@@ -165,6 +192,9 @@ module.exports = {
   listBackups,
   pruneBackups,
   createDatabaseBackup,
+  readRecordedVersion,
+  needsVersionBackup,
+  recordDesktopVersion,
   queueDatabaseImport,
   applyPendingDatabaseImport,
 };
