@@ -10,3 +10,6 @@ backend/data/
 *.db-shm
 *.db-wal
 .env.bridge
+
+*.db.bak
+*.db.tmp
