@@ -757,7 +757,7 @@ async function exportMonthlySummary(req, res) {
     ];
     const rawHeaders = [
       'Date', 'Employee ID', 'Name', 'Department', 'Punch Time', 'Type',
-      'Fixed', 'Source', 'Device IP', 'Device Model', 'Notes',
+      'Fixed', 'Source', 'Device ID', 'Device IP', 'Device Model', 'Device Serial', 'Notes',
     ];
 
     const toCsv = (headers, rows) => {
