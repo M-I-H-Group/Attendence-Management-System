@@ -9,6 +9,7 @@ import PageHeader from '../components/ui/PageHeader';
 import { LoadingScreen } from '../components/ui/Spinner';
 import { useDateSystem } from '../context/DateSystemContext';
 import { useToast } from '../context/ToastContext';
+import RemoteAccessSettings from '../features/devices/RemoteAccessSettings';
 
 const WEEKDAYS = [
   { label: 'Sun', value: 0 },
@@ -438,12 +439,15 @@ export default function Settings() {
           )}
 
           {activeGroup === 'device' && (
-            <Card
-              title="Physical device management"
-              subtitle="Connection defaults live here. Device users, mappings, live state, and log pulls are managed in Devices."
-            >
-              <Link to="/devices" className="btn-secondary btn-sm">Open Devices</Link>
-            </Card>
+            <>
+              <Card
+                title="Physical device management"
+                subtitle="Connection defaults live here. Device users, mappings, live state, and log pulls are managed in Devices."
+              >
+                <Link to="/devices" className="btn-secondary btn-sm">Open Devices</Link>
+              </Card>
+              <RemoteAccessSettings />
+            </>
           )}
         </div>
       </div>
