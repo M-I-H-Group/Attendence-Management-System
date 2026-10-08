@@ -12,6 +12,8 @@ const {
   findUserByUsername,
   verifyPassword,
   publicUser,
+  authUserCount,
+  createInitialUser,
   createSession,
   getSessionByToken,
   destroySession,
@@ -232,6 +234,37 @@ class DesktopApi {
   async request({ method = 'GET', url = '', params = {}, data = {} } = {}) {
     const verb = String(method || 'GET').toUpperCase();
     const path = String(url || '').split('?')[0];
+
+    if (verb === 'GET' && path === '/desktop/setup-status') {
+      return response(200, { required: authUserCount() === 0 });
+    }
+    if (verb === 'POST' && path === '/desktop/setup-admin') {
+      if (authUserCount() > 0) {
+        return response(409, {
+          error: 'Desktop authentication is already initialized.',
+          code: 'AUTH_ALREADY_INITIALIZED',
+        });
+      }
+
+      try {
+        const user = await createInitialUser(data.username || 'admin', data.password);
+        markLogin(user.id);
+        const session = createSession(user.id, {
+          ipAddress: 'desktop',
+          userAgent: 'AMS Desktop',
+        });
+        this.sessionToken = session.token;
+        return response(201, {
+          user,
+          session: { expires_at: session.expiresAt },
+        });
+      } catch (error) {
+        return response(400, {
+          error: error.message || 'Unable to create the Desktop administrator.',
+          code: error.code || 'DESKTOP_SETUP_FAILED',
+        });
+      }
+    }
 
     if (verb === 'POST' && path === '/auth/login') return this.login(data);
     if (verb === 'GET' && path === '/auth/me') return this.me();
