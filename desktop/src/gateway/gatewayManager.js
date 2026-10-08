@@ -170,10 +170,29 @@ class GatewayManager extends EventEmitter {
     this.lastActivityAt = new Date().toISOString();
   }
 
-  async createPairingCode() {
+  async createPairingCode(timeoutMs = 10000) {
     if (this.state !== 'connected') throw new Error('Remote Gateway is not connected to the relay.');
-    this._send(this._signed('pairing.create'));
-    return { requested: true };
+
+    return new Promise((resolve, reject) => {
+      const onPairing = (pairing) => {
+        clearTimeout(timer);
+        resolve(pairing);
+      };
+      const timer = setTimeout(() => {
+        this.off('pairing', onPairing);
+        reject(new Error('Pairing code request timed out.'));
+      }, timeoutMs);
+      timer.unref?.();
+
+      this.once('pairing', onPairing);
+      try {
+        this._send(this._signed('pairing.create'));
+      } catch (error) {
+        clearTimeout(timer);
+        this.off('pairing', onPairing);
+        reject(error);
+      }
+    });
   }
 
   async _handleMessage(raw) {
