@@ -4,6 +4,8 @@ const {
   cleanPunches,
   calculateDiffs,
   halfDayCalc,
+  computeTotals,
+  projectFormattedAttendanceRow,
   sortFormattedRecords,
   validateFormattedRange,
 } = require('../src/services/formattedAttendanceService');
@@ -98,4 +100,194 @@ test('formatted attendance reproduces reference second-half-day duration', () =>
   assert.equal(result.working_hour_excl, '4h 18m');
   assert.equal(result.total_diff, '0h 33m');
   assert.equal(result.e, '0h 33m');
+});
+
+
+test('formatted attendance keeps a perfect standard day at 7h30 excl and 8h incl lunch', () => {
+  const result = calculateDiffs({
+    checkIn: '2026-09-08 10:00:00',
+    out1: '2026-09-08 14:00:00',
+    in2: '2026-09-08 14:30:00',
+    out2: '2026-09-08 18:00:00',
+    shiftStart: '10:00',
+    shiftEnd: '18:00',
+    standardLunchMinutes: 30,
+  });
+
+  assert.equal(result.d1, '0h 00m');
+  assert.equal(result.d2, '0h 00m');
+  assert.equal(result.d3, '0h 00m');
+  assert.equal(result.e, '0h 00m');
+  assert.equal(result.total_diff, '0h 00m');
+  assert.equal(result.working_hour_excl, '7h 30m');
+  assert.equal(result.working_hour_incl, '8h 00m');
+});
+
+test('formatted attendance matches reference long-lunch row with positive E credits', () => {
+  const result = calculateDiffs({
+    checkIn: '2026-09-10 09:46:00',
+    out1: '2026-09-10 14:06:00',
+    in2: '2026-09-10 14:43:00',
+    out2: '2026-09-10 18:27:00',
+    shiftStart: '10:00',
+    shiftEnd: '18:00',
+    standardLunchMinutes: 30,
+  });
+
+  assert.equal(result.d1, '0h 00m');
+  assert.equal(result.d2, '-0h 07m');
+  assert.equal(result.d3, '0h 00m');
+  assert.equal(result.e, '0h 41m');
+  assert.equal(result.total_diff, '-0h 07m');
+  assert.equal(result.working_hour_excl, '7h 23m');
+  assert.equal(result.working_hour_incl, '7h 53m');
+});
+
+test('formatted attendance matches reference late-arrival row without applying E to paid hours', () => {
+  const result = calculateDiffs({
+    checkIn: '2026-09-29 11:39:00',
+    out1: '2026-09-29 14:43:00',
+    in2: '2026-09-29 15:03:00',
+    out2: '2026-09-29 18:25:00',
+    shiftStart: '10:00',
+    shiftEnd: '18:00',
+    standardLunchMinutes: 30,
+  });
+
+  assert.equal(result.d1, '-1h 39m');
+  assert.equal(result.d2, '0h 00m');
+  assert.equal(result.d3, '0h 00m');
+  assert.equal(result.e, '0h 35m');
+  assert.equal(result.total_diff, '-1h 39m');
+  assert.equal(result.working_hour_excl, '5h 51m');
+  assert.equal(result.working_hour_incl, '6h 21m');
+});
+
+test('formatted attendance matches reference early-departure and long-lunch deductions together', () => {
+  const result = calculateDiffs({
+    checkIn: '2026-09-15 09:27:00',
+    out1: '2026-09-15 12:35:00',
+    in2: '2026-09-15 13:16:00',
+    out2: '2026-09-15 14:10:00',
+    shiftStart: '10:00',
+    shiftEnd: '18:00',
+    standardLunchMinutes: 30,
+  });
+
+  assert.equal(result.d1, '0h 00m');
+  assert.equal(result.d2, '-0h 11m');
+  assert.equal(result.d3, '-3h 50m');
+  assert.equal(result.e, '0h 33m');
+  assert.equal(result.total_diff, '-4h 01m');
+  assert.equal(result.working_hour_excl, '3h 29m');
+  assert.equal(result.working_hour_incl, '3h 59m');
+});
+
+test('formatted attendance first-half-day uses the same half-day baseline', () => {
+  const result = halfDayCalc(
+    '2026-09-08 10:00:00',
+    '2026-09-08 13:45:00',
+    '10:00',
+    '18:00',
+    30
+  );
+
+  assert.equal(result.working_hour_excl, '3h 45m');
+  assert.equal(result.working_hour_incl, '3h 45m');
+  assert.equal(result.total_diff, '0h 00m');
+  assert.equal(result.e, '0h 00m');
+});
+
+test('formatted attendance totals ignore incomplete rows and sum complete calculations', () => {
+  const totals = computeTotals([
+    {
+      incomplete: false,
+      attendance_fraction: 1,
+      _d1_min: -10,
+      _d2_min: -5,
+      _d3_min: 0,
+      _e_min: 20,
+      _working_hour_excl_min: 435,
+      _working_hour_incl_min: 465,
+      _total_diff_min: -15,
+    },
+    {
+      incomplete: false,
+      attendance_fraction: 0.5,
+      _d1_min: 0,
+      _d2_min: 0,
+      _d3_min: 0,
+      _e_min: 15,
+      _working_hour_excl_min: 240,
+      _working_hour_incl_min: 240,
+      _total_diff_min: 15,
+    },
+    {
+      incomplete: true,
+      attendance_fraction: 0,
+      _d1_min: -999,
+      _d2_min: -999,
+      _d3_min: -999,
+      _e_min: 999,
+      _working_hour_excl_min: 999,
+      _working_hour_incl_min: 999,
+      _total_diff_min: -999,
+    },
+  ]);
+
+  assert.equal(totals.complete_records, 2);
+  assert.equal(totals.incomplete_records, 1);
+  assert.equal(totals.attendance_fraction, 1.5);
+  assert.equal(totals.d1, '-0h 10m');
+  assert.equal(totals.d2, '-0h 05m');
+  assert.equal(totals.d3, '0h 00m');
+  assert.equal(totals.e, '0h 35m');
+  assert.equal(totals.working_hour_excl, '11h 15m');
+  assert.equal(totals.working_hour_incl, '11h 45m');
+  assert.equal(totals.total_diff, '0h 00m');
+});
+
+test('formatted export projection matches the values displayed by the attendance table', () => {
+  const row = projectFormattedAttendanceRow({
+    employee_name: 'Employee 14',
+    emp_code: '14',
+    department_name: 'Operations',
+    date: '2026-10-08',
+    date_bs: '2083/06/22',
+    day: 'Thursday',
+    check_in: '10:57',
+    out1: '14:15',
+    in2: '14:45',
+    out2: null,
+    incomplete: true,
+    selection_note: 'Needs review',
+    d1: '0h 00m',
+    d2: '0h 00m',
+    d3: null,
+    e: null,
+    working_hour_excl: null,
+    working_hour_incl: null,
+    total_diff: null,
+  });
+
+  assert.deepEqual(row, {
+    'Employee': 'Employee 14',
+    'Employee ID': '14',
+    'Department': 'Operations',
+    'Date (AD)': '08/10/2026',
+    'Status': 'Needs review',
+    'Nepali Date (BS)': '2083/06/22',
+    'Day': 'Thursday',
+    'Check In': '10:57',
+    'Out 1': '14:15',
+    'In 2': '14:45',
+    'Out 2': '—',
+    'D1': '—',
+    'D2': '—',
+    'D3': '—',
+    'E': '—',
+    'Working Hour (Excl. Lunch)': '—',
+    'Total Working Hour (Incl. Lunch)': '—',
+    'Total Diff': '—',
+  });
 });
