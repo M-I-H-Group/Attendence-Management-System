@@ -25,6 +25,15 @@ function requireDevice(deviceId) {
 }
 
 async function executeRemoteDeviceCommand({ action, deviceId, payload = {} } = {}) {
+  if (action === 'devices.list') {
+    const devices = deviceRepository.list().map((device) => ({
+      ...device,
+      connection_status: connectionManager.getStatus(device.id),
+      sync_status: syncService.getAutoSyncStatus(device.id),
+    }));
+    return { devices };
+  }
+
   const { id, device } = requireDevice(deviceId);
 
   switch (action) {
