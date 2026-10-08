@@ -35,28 +35,28 @@ npm run release:cpanel
 The command:
 - runs the AMS verification gate
 - builds the production frontend
+- builds the Windows AMS Bridge installer
 - copies only production backend files
 - excludes `.env`, databases, `node_modules`, and Git metadata
 - includes `backend/app.js` for cPanel/Passenger startup
+- bundles the Bridge installer into the hosted frontend
 - writes a deployment README and release manifest
 - creates a ZIP under `Documents\AMS-Releases`
 - leaves the local AMS database untouched
 
-If a Bridge installer already exists under `bridge-desktop\release`, it is automatically included as:
+The Bridge installer is bundled as:
 
 ```text
 frontend/dist/downloads/AMS-Bridge-Setup.exe
 ```
 
-To build the Bridge installer first:
+If you intentionally want a website-only ZIP without rebuilding the Windows Bridge installer:
 
 ```powershell
-cd E:\AMS
-npm run bridge:installer
-npm run release:cpanel
+npm run release:cpanel:web-only
 ```
 
-The installer download is then available from the hosted AMS at:
+The installer download is available from the hosted AMS at:
 
 ```text
 https://YOUR-AMS-DOMAIN/downloads/AMS-Bridge-Setup.exe
