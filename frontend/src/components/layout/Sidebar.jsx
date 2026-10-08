@@ -77,9 +77,12 @@ export default function Sidebar({ isOpen, onClose }) {
       >
         <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 px-4">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-sm font-bold text-white">
-              M
-            </div>
+            <img
+              src="/attendance-logo.svg"
+              alt=""
+              aria-hidden="true"
+              className="h-10 w-10 shrink-0 object-contain"
+            />
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-slate-950">MIH Group</p>
               <p className="truncate text-xs text-slate-500">Attendance Management</p>
@@ -129,8 +132,18 @@ export default function Sidebar({ isOpen, onClose }) {
         </nav>
 
         <div className="shrink-0 border-t border-slate-200 px-4 py-3">
-          <p className="text-xs font-medium text-slate-500">MIH Group Pvt Ltd</p>
-          <p className="mt-0.5 text-[11px] text-slate-400">Internal attendance workspace</p>
+          <p className="text-xs text-slate-400">
+            Made with <span aria-label="love" role="img">❤️</span> by{' '}
+            <a
+              href="https://www.mihgroup.com.np/"
+              target="_blank"
+              rel="noreferrer"
+              className="font-semibold text-slate-500 transition-colors hover:text-blue-600"
+            >
+              MIH Group
+            </a>
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-400">Attendance Management System</p>
         </div>
       </aside>
     </>
