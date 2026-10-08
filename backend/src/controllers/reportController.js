@@ -7,8 +7,7 @@ const { pairPunchSessions, normalizePunchSequence } = require('../services/punch
 const { adToBs, bsMonthRange, bsMonthName } = require('../utils/bikramSambat');
 const { classifyDay, STATUS_LABELS } = require('../services/dayStatus');
 const { buildAttendancePeriod, sessionTimes } = require('../services/attendancePeriodService');
-const { effectiveJoinDate } = require('../services/employeeEligibility');
-const { getFormattedAttendance } = require('../services/formattedAttendanceService');
+const { effectiveJoinDate } = require('../services/employeeEligibility');\nconst { getFormattedAttendance } = require('../services/formattedAttendanceService');
 const { daySpan } = require('../services/pagination');
 
 // Resolve the inclusive AD date range for a requested year/month, honoring the
@@ -86,45 +85,6 @@ function maxReportDays() {
 function maxReportRows() {
   const configured = Number.parseInt(process.env.REPORT_MAX_ROWS || '100000', 10);
   return Number.isFinite(configured) ? Math.min(Math.max(configured, 1000), 1000000) : 100000;
-}
-
-function sortReportRows(rows, { field = 'employee', direction = 'asc', rowType = 'daily' } = {}) {
-  const sortField = ['employee', 'date', 'department', 'status', 'hours'].includes(field)
-    ? field
-    : 'employee';
-  const sortDirection = direction === 'desc' ? -1 : 1;
-
-  return [...rows].sort((left, right) => {
-    const valueFor = (row) => {
-      if (sortField === 'employee') return String(row.emp_name || '').toLowerCase();
-      if (sortField === 'date') return row.date || '';
-      if (sortField === 'department') return String(row.department_name || '').toLowerCase();
-      if (sortField === 'status') return String(row.status_label || row.category || '').toLowerCase();
-      if (sortField === 'hours') {
-        if (rowType === 'summary') return Number(row.total_hours || 0);
-        if (rowType === 'daily') return Number(row.row?.working_hours || 0);
-        return 0;
-      }
-      return '';
-    };
-
-    const a = valueFor(left);
-    const b = valueFor(right);
-    let result;
-    if (typeof a === 'number' && typeof b === 'number') result = a - b;
-    else result = String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
-
-    if (result === 0 && sortField !== 'employee') {
-      result = String(left.emp_name || '').localeCompare(String(right.emp_name || ''), undefined, {
-        numeric: true,
-        sensitivity: 'base',
-      });
-    }
-    if (result === 0 && rowType !== 'summary' && sortField !== 'date') {
-      result = String(left.date || '').localeCompare(String(right.date || ''));
-    }
-    return result * sortDirection;
-  });
 }
 
 function validateReportVolume(startDate, endDate, { department_id, employee_id } = {}) {
@@ -889,9 +849,6 @@ async function exportMonthlySummary(req, res) {
       department_id,
       format,
       data,
-      view,
-      sort_by,
-      sort_dir,
       startDate: queryStartDate,
       endDate: queryEndDate,
     } = req.query;
@@ -930,14 +887,7 @@ async function exportMonthlySummary(req, res) {
       department_id,
     });
 
-    const reportView = ['details', 'summary', 'raw'].includes(view) ? view : 'details';
-    const sortOptions = { field: sort_by, direction: sort_dir };
-
-    const sortedSummaryRows = sortReportRows(period.summary, { ...sortOptions, rowType: 'summary' });
-    const sortedDailyRows = sortReportRows(period.daily_breakdown, { ...sortOptions, rowType: 'daily' });
-    const sortedRawRows = sortReportRows(period.raw_punch_log, { ...sortOptions, rowType: 'raw' });
-
-    const summaryData = sortedSummaryRows.map((row) => ({
+    const summaryData = period.summary.map((row) => ({
       'Employee ID': row.emp_code,
       'Name': row.emp_name,
       'Department': row.department_name || '',
@@ -960,7 +910,7 @@ async function exportMonthlySummary(req, res) {
       'Attendance %': row.attendance_rate,
     }));
 
-    const dailyData = sortedDailyRows.map((entry) => {
+    const dailyData = period.daily_breakdown.map((entry) => {
       const row = entry.row;
       const regular = sessionTimes(row?.sessions || []);
       const overtime = sessionTimes(row?.ot_sessions || []);
@@ -983,7 +933,7 @@ async function exportMonthlySummary(req, res) {
       };
     });
 
-    const rawLogData = sortedRawRows.map((record) => ({
+    const rawLogData = period.raw_punch_log.map((record) => ({
       'Date': exportDate(record.date, settings),
       'Employee ID': record.emp_code,
       'Name': record.emp_name,
@@ -1038,18 +988,8 @@ async function exportMonthlySummary(req, res) {
     };
 
     if (exportFormat === 'csv') {
-      let headers;
-      let rows;
-      if (exportData === 'raw' || reportView === 'raw') {
-        headers = rawHeaders;
-        rows = rawLogData;
-      } else if (reportView === 'details') {
-        headers = dailyHeaders;
-        rows = dailyData;
-      } else {
-        headers = summaryHeaders;
-        rows = summaryData;
-      }
+      const headers = exportData === 'raw' ? rawHeaders : summaryHeaders;
+      const rows = exportData === 'raw' ? rawLogData : summaryData;
       const csv = '\uFEFF' + toCsv(headers, rows);
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', 'attachment; filename=' + filename + '.csv');
@@ -1063,47 +1003,35 @@ async function exportMonthlySummary(req, res) {
     workbook.created = new Date();
 
     if (exportData !== 'raw') {
-      const addSummarySheet = () => {
-        const summarySheet = workbook.addWorksheet('Monthly Summary', {
-          pageSetup: { orientation: 'landscape', fitToPage: true },
-        });
-        const summaryWidths = [13, 26, 20, 20, 14, 14, 12, 12, 14, 20, 16, 14, 12, 12, 14, 12, 14, 16, 16, 14];
-        addStyleHeader(summarySheet, summaryHeaders, 1);
-        setColWidths(summarySheet, summaryWidths);
-        summaryData.forEach((row, index) => {
-          addDataRow(summarySheet, index + 2, summaryHeaders.map((header) => row[header]), summaryWidths);
-        });
-        summarySheet.views = [{ state: 'frozen', ySplit: 1 }];
-        summarySheet.autoFilter = {
-          from: { row: 1, column: 1 },
-          to: { row: 1, column: summaryHeaders.length },
-        };
+      const summarySheet = workbook.addWorksheet('Monthly Summary', {
+        pageSetup: { orientation: 'landscape', fitToPage: true },
+      });
+      const summaryWidths = [13, 26, 20, 20, 14, 14, 12, 12, 14, 20, 16, 14, 12, 12, 14, 12, 14, 16, 16, 14];
+      addStyleHeader(summarySheet, summaryHeaders, 1);
+      setColWidths(summarySheet, summaryWidths);
+      summaryData.forEach((row, index) => {
+        addDataRow(summarySheet, index + 2, summaryHeaders.map((header) => row[header]), summaryWidths);
+      });
+      summarySheet.views = [{ state: 'frozen', ySplit: 1 }];
+      summarySheet.autoFilter = {
+        from: { row: 1, column: 1 },
+        to: { row: 1, column: summaryHeaders.length },
       };
 
-      const addDailySheet = () => {
-        const dailySheet = workbook.addWorksheet('Attendance Details', {
-          pageSetup: { orientation: 'landscape', fitToPage: true },
-        });
-        const dailyWidths = [15, 13, 26, 20, 8, 18, 14, 14, 14, 14, 14, 14, 12, 10, 12];
-        addStyleHeader(dailySheet, dailyHeaders, 1);
-        setColWidths(dailySheet, dailyWidths);
-        dailyData.forEach((row, index) => {
-          addDataRow(dailySheet, index + 2, dailyHeaders.map((header) => row[header]), dailyWidths);
-        });
-        dailySheet.views = [{ state: 'frozen', ySplit: 1 }];
-        dailySheet.autoFilter = {
-          from: { row: 1, column: 1 },
-          to: { row: 1, column: dailyHeaders.length },
-        };
+      const dailySheet = workbook.addWorksheet('Daily Breakdown', {
+        pageSetup: { orientation: 'landscape', fitToPage: true },
+      });
+      const dailyWidths = [15, 13, 26, 20, 8, 18, 14, 14, 14, 14, 14, 14, 12, 10, 12];
+      addStyleHeader(dailySheet, dailyHeaders, 1);
+      setColWidths(dailySheet, dailyWidths);
+      dailyData.forEach((row, index) => {
+        addDataRow(dailySheet, index + 2, dailyHeaders.map((header) => row[header]), dailyWidths);
+      });
+      dailySheet.views = [{ state: 'frozen', ySplit: 1 }];
+      dailySheet.autoFilter = {
+        from: { row: 1, column: 1 },
+        to: { row: 1, column: dailyHeaders.length },
       };
-
-      if (reportView === 'details') {
-        addDailySheet();
-        addSummarySheet();
-      } else {
-        addSummarySheet();
-        addDailySheet();
-      }
     }
 
     if (exportData !== 'organized') {
@@ -1136,10 +1064,8 @@ async function exportMonthlySummary(req, res) {
 module.exports = {
   getMonthlySummary,
   exportAttendance,
-  exportMonthlySummary,
-  exportFormattedAttendance,
+  exportMonthlySummary,\n  exportFormattedAttendance,
   resolveExportRange,
   validateReportRange,
   validateReportVolume,
-  sortReportRows,
 };
