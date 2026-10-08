@@ -139,27 +139,6 @@ export default function Attendance() {
     return parsed.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
   }
 
-  function shiftPeriod(delta) {
-    if (period === 'week') {
-      setDate(addDays(date, delta * 7));
-      return;
-    }
-    if (period === 'month') {
-      if (isBs) {
-        const [year, month] = adToBs(date).split('-').map(Number);
-        const nextMonth = new Date(year, month - 1 + delta, 1);
-        const nextYear = nextMonth.getFullYear();
-        const nextMonthNumber = nextMonth.getMonth() + 1;
-        setDate(bsToAd(`${nextYear}-${String(nextMonthNumber).padStart(2, '0')}-01`));
-        return;
-      }
-      const [year, month] = date.split('-').map(Number);
-      setDate(toDateStrLocal(new Date(year, month - 1 + delta, 1)));
-      return;
-    }
-    setDate(addDays(date, delta));
-  }
-
   function getSelectedRange() {
     if (period === 'all') return { from: null, to: null };
     if (period === 'custom') return { from: customFrom, to: customTo };
@@ -477,9 +456,6 @@ export default function Attendance() {
     : period === 'custom' && selectedRange.from > selectedRange.to
       ? 'The start date must be on or before the end date.'
       : '';
-  const totalCheckIns = recordCounts.check_ins;
-  const totalCheckOuts = recordCounts.check_outs;
-  const uniqueEmployees = recordCounts.employees;
   const filteredDailySummary = dailySummary.filter(emp => !filterEmp || String(emp.employee_id) === filterEmp);
   const employeeSummary = Array.from(records.reduce((groups, record) => {
     const current = groups.get(record.employee_id) || {
