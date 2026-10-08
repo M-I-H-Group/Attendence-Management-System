@@ -178,6 +178,11 @@ IMPORTANT
 
 Set-Content -Path (Join-Path $releaseDir 'DEPLOY-README.txt') -Value $deployReadme -Encoding UTF8
 
+$bridgeInstallerName = $null
+if ($bridgeInstaller) {
+  $bridgeInstallerName = $bridgeInstaller.Name
+}
+
 $manifest = [ordered]@{
   product = 'MIH Group Attendance Management System'
   branch = $branch
@@ -185,7 +190,7 @@ $manifest = [ordered]@{
   created_at = (Get-Date).ToString('o')
   node_used_to_build = $nodeVersion
   bridge_installer_included = [bool]$bridgeInstaller
-  bridge_installer_name = if ($bridgeInstaller) { $bridgeInstaller.Name } else { $null }
+  bridge_installer_name = $bridgeInstallerName
 }
 $manifest | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $releaseDir 'release-manifest.json') -Encoding UTF8
 
