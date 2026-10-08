@@ -24,6 +24,7 @@ const { normalizePagination, paginationMeta } = require('../services/pagination'
 const {
   getFormattedAttendance,
   saveFormattedSelection,
+  releaseAttendanceRecordSelection,
 } = require('../services/formattedAttendanceService');
 
 async function resyncEmployee(employeeId, anchorStart, anchorEnd) {
@@ -321,6 +322,9 @@ async function updateAttendance(req, res) {
 
     const oldDay = String(existing.check_time).split(' ')[0].split('T')[0];
     const newDay = String(nextCheckTime).split(' ')[0].split('T')[0];
+    if (oldDay !== newDay || existing.check_type !== nextCheckType) {
+      releaseAttendanceRecordSelection(id);
+    }
     await Promise.all([
       resyncEmployee(existing.employee_id, oldDay, oldDay),
       newDay === oldDay ? Promise.resolve() : resyncEmployee(existing.employee_id, newDay, newDay),
@@ -354,6 +358,7 @@ async function deleteAttendance(req, res) {
         actor: auditActor(req),
       });
       attendanceRepository.remove(id);
+      releaseAttendanceRecordSelection(id);
       db().exec('COMMIT');
     } catch (error) {
       try { db().exec('ROLLBACK'); } catch (_) {}
@@ -434,6 +439,7 @@ async function bulkDeleteAttendance(req, res) {
           actor: auditActor(req),
         });
         attendanceRepository.remove(record.id);
+        releaseAttendanceRecordSelection(record.id);
         const day = String(record.check_time).split(' ')[0].split('T')[0];
         affected.add(`${record.employee_id}|${day}`);
       }
