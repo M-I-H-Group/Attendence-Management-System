@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const {
   cleanPunches,
   calculateDiffs,
+  halfDayCalc,
   sortFormattedRecords,
   validateFormattedRange,
 } = require('../src/services/formattedAttendanceService');
@@ -81,4 +82,20 @@ test('formatted attendance sorting keeps employee rows grouped by date', () => {
 test('formatted attendance rejects unsafe wide date ranges', () => {
   assert.deepEqual(validateFormattedRange('2026-09-01', '2026-10-01'), { valid: true });
   assert.equal(validateFormattedRange('2026-01-01', '2026-10-01').valid, false);
+});
+
+
+test('formatted attendance reproduces reference second-half-day duration', () => {
+  const result = halfDayCalc(
+    '2026-08-24 15:22:00',
+    '2026-08-24 19:40:00',
+    '10:00',
+    '18:00',
+    30
+  );
+
+  assert.equal(result.working_hour_incl, '4h 18m');
+  assert.equal(result.working_hour_excl, '4h 18m');
+  assert.equal(result.total_diff, '0h 33m');
+  assert.equal(result.e, '0h 33m');
 });
