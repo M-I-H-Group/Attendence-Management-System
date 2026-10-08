@@ -38,7 +38,10 @@ function findById(id) {
 
 function create({ employee_id, check_time, check_type, notes, is_overtime }) {
   const overtime = is_overtime ? 1 : 0;
-  const type = ['check_in', 'check_out'].includes(check_type) ? check_type : 'check_in';
+  if (!['check_in', 'check_out'].includes(check_type)) {
+    throw new Error('Invalid attendance check_type.');
+  }
+  const type = check_type;
   try {
     const result = db().prepare(
       `INSERT INTO attendance_records (employee_id, check_time, check_type, is_overtime, source, notes)
@@ -53,13 +56,17 @@ function create({ employee_id, check_time, check_type, notes, is_overtime }) {
 
 function update(id, { check_time, check_type, notes, is_overtime }) {
   db().prepare(`UPDATE attendance_records SET
-    check_time = COALESCE(?, check_time), check_type = COALESCE(?, check_type),
-    notes = COALESCE(?, notes), is_overtime = COALESCE(?, is_overtime),
+    check_time = ?,
+    check_type = ?,
+    notes = ?,
+    is_overtime = ?,
     source = 'override'
     WHERE id = ?`).run(
-    check_time || null, check_type || null,
-    notes !== undefined ? notes : null,
-    is_overtime !== undefined ? (is_overtime ? 1 : 0) : null, id
+    check_time,
+    check_type,
+    notes,
+    is_overtime ? 1 : 0,
+    id
   );
 }
 
