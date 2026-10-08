@@ -102,6 +102,17 @@ export default function AttendanceDetailTable({
 
   const rawPunchLog = summary?.raw_punch_log || [];
 
+  const rawPunchMap = useMemo(() => {
+    const map = new Map();
+    for (const record of rawPunchLog) {
+      const key = `${Number(record.employee_id)}|${record.date}`;
+      const list = map.get(key) || [];
+      list.push(record);
+      map.set(key, list);
+    }
+    return map;
+  }, [rawPunchLog]);
+
   const detailRows = useMemo(() => {
     const rows = [...(summary?.daily_breakdown || [])];
     rows.sort((left, right) => {
@@ -126,10 +137,7 @@ export default function AttendanceDetailTable({
   }, [summary, sort]);
 
   function punchesFor(entry) {
-    return rawPunchLog.filter((record) =>
-      Number(record.employee_id) === Number(entry.employee_id) &&
-      record.date === entry.date
-    );
+    return rawPunchMap.get(`${Number(entry.employee_id)}|${entry.date}`) || [];
   }
 
   function loadPunchIntoForm(punch, previous = {}) {
