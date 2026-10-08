@@ -19,6 +19,7 @@ const {
   normalizeOverrideReason,
 } = require('../services/attendanceContracts');
 const { buildDaySummary } = require('../services/attendanceDayService');
+const { isPresentLike } = require('../services/dayStatus');
 
 async function resyncEmployee(employeeId, anchorStart, anchorEnd) {
   try { await syncEmployee(employeeId, { anchorStart, anchorEnd }); } catch (err) { console.error('Sandwich resync failed:', err.message); }
@@ -397,14 +398,19 @@ async function getDailyStats(req, res) {
     const settings2 = getCachedSettings();
     const { date } = req.query;
     const targetDate = date || todayInTimezone(settings2.timezone);
-    const stats = attendanceRepository.dailyStats(targetDate);
+    if (!isStrictDate(targetDate)) return res.status(400).json({ error: 'Invalid date.' });
     const { summary, is_weekend, is_holiday } = await buildDaySummary(targetDate);
+    const totalEmployees = summary.length;
+    const presentCount = summary.filter((employee) => isPresentLike(employee.status)).length;
     const absentCount = summary.filter((employee) => employee.status === 'absent').length;
     const lateCount = summary.filter((employee) => employee.is_late).length;
-    const onTimeCount = summary.filter((employee) => employee.first_check_in && !employee.is_late).length;
+    const onTimeCount = summary.filter(
+      (employee) => employee.first_check_in && isPresentLike(employee.status) && !employee.is_late
+    ).length;
     res.json({
       date: targetDate,
-      ...stats,
+      totalEmployees,
+      presentCount,
       absentCount,
       lateCount,
       onTimeCount,
