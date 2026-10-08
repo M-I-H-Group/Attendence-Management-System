@@ -76,6 +76,10 @@ if (-not $SkipVerify) {
 }
 
 if ($BuildBridgeInstaller) {
+  Invoke-Step "Checking AMS Bridge desktop app" {
+    npm --prefix bridge-desktop run check
+  }
+
   Invoke-Step "Building AMS Bridge Windows installer" {
     npm --prefix bridge-desktop run dist:win
   }
