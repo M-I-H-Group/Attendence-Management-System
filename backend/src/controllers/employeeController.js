@@ -4,6 +4,7 @@ const employeeRepository = require('../repositories/employeeRepository');
 const deviceRepository = require('../repositories/deviceRepository');
 const departmentRepository = require('../repositories/departmentRepository');
 const { parseId, isValidEmail } = require('../utils/validate');
+const { normalizePagination, paginationMeta } = require('../services/pagination');
 
 function nullIfEmpty(v) {
   return v === '' || v === null || v === undefined ? null : v;
@@ -19,8 +20,24 @@ function nullableNumber(value, parser) {
 async function listEmployees(req, res) {
   try {
     const { department_id, is_active, search } = req.query;
-    const employees = employeeRepository.list({ department_id, is_active, search });
-    res.json({ employees });
+    const filters = { department_id, is_active, search };
+    const paging = normalizePagination(req.query, {
+      defaultPageSize: 100,
+      maxPageSize: 5000,
+    });
+    const { employees, total } = employeeRepository.listPage(filters, {
+      limit: paging.pageSize,
+      offset: paging.offset,
+    });
+    res.json({
+      employees,
+      pagination: paginationMeta({
+        page: paging.page,
+        pageSize: paging.pageSize,
+        total,
+      }),
+      summary: employeeRepository.directorySummary(),
+    });
   } catch (error) {
     console.error('List employees error:', error);
     res.status(500).json({ error: 'Internal server error' });
