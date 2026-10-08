@@ -252,6 +252,9 @@ function runMigrations() {
       before_json TEXT NOT NULL,
       after_json TEXT,
       metadata_json TEXT,
+      actor_user_id INTEGER,
+      actor_username TEXT,
+      actor_session_id INTEGER,
       created_at TEXT DEFAULT (datetime('now'))
     );
 
@@ -394,6 +397,9 @@ function runMigrations() {
   ensureColumn('attendance_records', 'device_model', 'TEXT');
   ensureColumn('attendance_records', 'device_serial', 'TEXT');
   ensureColumn('attendance_records', 'ingest_key', 'TEXT');
+  ensureColumn('attendance_audit_log', 'actor_user_id', 'INTEGER');
+  ensureColumn('attendance_audit_log', 'actor_username', 'TEXT');
+  ensureColumn('attendance_audit_log', 'actor_session_id', 'INTEGER');
   getDb().exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_attendance_ingest_key
       ON attendance_records(ingest_key)
