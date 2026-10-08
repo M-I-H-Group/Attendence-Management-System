@@ -4,7 +4,7 @@ const { getDb, saveDatabase } = require('../config/database');
 
 const scryptAsync = promisify(crypto.scrypt);
 
-const PASSWORD_MIN_LENGTH = 12;
+const PASSWORD_MIN_LENGTH = 8;
 const PASSWORD_MAX_LENGTH = 256;
 const USERNAME_MAX_LENGTH = 100;
 const SESSION_COOKIE_NAME = process.env.AUTH_COOKIE_NAME || 'ams_session';
@@ -265,7 +265,7 @@ async function bootstrapInitialUser() {
   const password = process.env.AUTH_ADMIN_PASSWORD;
   if (!password) {
     throw new Error(
-      'Authentication setup required. Set AUTH_ADMIN_PASSWORD (at least 12 characters) in backend/.env before the first authenticated startup.'
+      `Authentication setup required. Set AUTH_ADMIN_PASSWORD (at least ${PASSWORD_MIN_LENGTH} characters) in backend/.env before the first authenticated startup.`
     );
   }
 
