@@ -324,6 +324,27 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle('ams:gateway-clients', async () => {
+    try {
+      const status = gatewayManager?.getStatus?.();
+      const clients = status?.connected
+        ? await gatewayManager.refreshAuthorizedClients()
+        : status?.authorized_clients || [];
+      return { ok: true, clients };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Unable to load authorized remote clients.' };
+    }
+  });
+
+  ipcMain.handle('ams:gateway-revoke', async (_event, clientId) => {
+    try {
+      const result = await gatewayManager.revokeClient(String(clientId || ''));
+      return { ok: true, ...result };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Unable to revoke remote access.' };
+    }
+  });
+
   ipcMain.handle('ams:gateway-pairing', async () => {
     try {
       const pairing = await gatewayManager.createPairingCode();
