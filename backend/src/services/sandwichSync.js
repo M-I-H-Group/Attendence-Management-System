@@ -4,6 +4,8 @@ const leaveRepository = require('../repositories/leaveRepository');
 const { getCachedSettings, getSandwichPolicy, getWeekendDays } = require('./settings');
 const { isPresentLike, isAwayLike } = require('./dayStatus');
 const { computeSandwichUnpaidDays, addDays, toDateKey, dayOfWeek } = require('./sandwichPolicy');
+const { holidayDatesInRange } = require('./holidayCalendar');
+const { effectiveJoinDate } = require('./employeeEligibility');
 
 const PAD_DAYS = 40;
 const ABSENCE_WINDOW_DAYS = 60;
@@ -43,13 +45,12 @@ async function computeEmployeeSandwich(employeeId, { anchorStart, anchorEnd } = 
   if (anchorStart) winStart = minKey(winStart, addDays(anchorStart, -PAD_DAYS));
   if (anchorEnd) winEnd = maxKey(winEnd, addDays(anchorEnd, PAD_DAYS));
 
-  const holidays = db().prepare('SELECT date FROM holidays WHERE date >= ? AND date <= ?').all(winStart, winEnd);
-  const holidaySet = new Set(holidays.map(h => toDateKey(h.date)));
+  const holidaySet = holidayDatesInRange(winStart, winEnd);
 
   const isWorkingDay = (key) => !weekendDays.includes(dayOfWeek(key)) && !holidaySet.has(key);
 
   const emp = db().prepare('SELECT hire_date, created_at FROM employees WHERE id = ?').get(employeeId);
-  const joinKey = emp ? maxKey(toDateKey(emp.hire_date), toDateKey(emp.created_at)) : null;
+  const joinKey = emp ? effectiveJoinDate(emp) : null;
 
   const attRows = db().prepare(
     `SELECT DISTINCT DATE(check_time) AS d FROM attendance_records WHERE employee_id = ? AND is_overtime = 0 AND check_time >= ? AND check_time < ?`
