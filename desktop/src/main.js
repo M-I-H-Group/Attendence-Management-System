@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, protocol, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
@@ -22,6 +22,11 @@ let unsubscribeConnectionEvents = null;
 let unsubscribeSyncEvents = null;
 let runtimeShutdownComplete = false;
 let runtimeShutdownStarted = false;
+let gatewayConfigStore = null;
+let gatewayManager = null;
+let remoteGatewayClient = null;
+let installationIdentity = null;
+let gatewayProtocol = null;
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -58,6 +63,12 @@ function requireBackend(...parts) {
 function frontendDistPath() {
   if (app.isPackaged) return appBundlePath('runtime', 'frontend');
   return repoPath('frontend', 'dist');
+}
+
+function sharedRuntimePath(...parts) {
+  return app.isPackaged
+    ? appBundlePath('runtime', 'shared', ...parts)
+    : repoPath('shared', ...parts);
 }
 
 function loadDesktopEnvironment() {
@@ -204,12 +215,62 @@ async function initializeRuntime() {
 
   desktopApi = new DesktopApi();
 
+  const gatewayRoot = desktopLayout?.root || repoPath('desktop', '.devdata');
+  fs.mkdirSync(gatewayRoot, { recursive: true });
+
+  const { InstallationIdentityStore } = require('./gateway/identityStore');
+  const { GatewayConfigStore } = require('./gateway/configStore');
+  const { GatewayManager } = require('./gateway/gatewayManager');
+  const { RemoteGatewayClient } = require('./gateway/remoteClient');
+  const { executeRemoteDeviceCommand } = requireBackend('services', 'device', 'remoteCommandService');
+  const WebSocket = require('ws');
+
+  gatewayProtocol = require(sharedRuntimePath('gatewayProtocol.js'));
+  gatewayConfigStore = new GatewayConfigStore(path.join(gatewayRoot, 'gateway-config.json'));
+  installationIdentity = new InstallationIdentityStore({
+    filePath: path.join(gatewayRoot, 'gateway-identity.json'),
+    protect: (value) => {
+      if (!safeStorage.isEncryptionAvailable()) {
+        throw new Error('Windows secure key storage is unavailable on this computer.');
+      }
+      return safeStorage.encryptString(String(value));
+    },
+    unprotect: (buffer) => {
+      if (!safeStorage.isEncryptionAvailable()) {
+        throw new Error('Windows secure key storage is unavailable on this computer.');
+      }
+      return safeStorage.decryptString(buffer);
+    },
+  });
+
+  const gatewayConfig = gatewayConfigStore.read();
+  gatewayManager = new GatewayManager({
+    WebSocketImpl: WebSocket,
+    identityStore: installationIdentity,
+    protocol: gatewayProtocol,
+    executor: executeRemoteDeviceCommand,
+  });
+  gatewayManager.configure(gatewayConfig);
+
+  remoteGatewayClient = new RemoteGatewayClient({
+    WebSocketImpl: WebSocket,
+    identityStore: installationIdentity,
+    protocol: gatewayProtocol,
+  });
+  remoteGatewayClient.configure({ relayUrl: gatewayConfig.relay_url });
+
   const forwardEvent = (event, data) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     mainWindow.webContents.send('ams:event', { event, data });
   };
   unsubscribeConnectionEvents = connectionManager.subscribeEvents(forwardEvent);
   unsubscribeSyncEvents = syncService.subscribeEvents(forwardEvent);
+
+  gatewayManager.on('status', (status) => forwardEvent('gateway:status', status));
+  gatewayManager.on('pairing', (pairing) => forwardEvent('gateway:pairing', pairing));
+  remoteGatewayClient.on('status', (status) => forwardEvent('remote-gateway:status', status));
+  remoteGatewayClient.on('paired', (pairing) => forwardEvent('remote-gateway:paired', pairing));
+  remoteGatewayClient.on('gateways', (gateways) => forwardEvent('remote-gateway:list', gateways));
 }
 
 function registerIpc() {
@@ -235,6 +296,74 @@ function registerIpc() {
   ipcMain.handle('ams:device-statuses', () => (
     connectionManager?.getAllStatuses?.() || {}
   ));
+
+  ipcMain.handle('ams:gateway-status', () => ({
+    config: gatewayConfigStore?.read?.() || { gateway_enabled: false, relay_url: '' },
+    gateway: gatewayManager?.getStatus?.() || null,
+    remote: remoteGatewayClient?.getStatus?.() || null,
+  }));
+
+  ipcMain.handle('ams:gateway-config', async (_event, patch = {}) => {
+    if (!gatewayConfigStore || !gatewayManager || !remoteGatewayClient) {
+      return { ok: false, error: 'Remote Gateway runtime is unavailable.' };
+    }
+    try {
+      const config = gatewayConfigStore.write(patch);
+      gatewayManager.configure(config);
+      remoteGatewayClient.configure({ relayUrl: config.relay_url });
+      await gatewayManager.restart(config);
+      await remoteGatewayClient.restart({ relayUrl: config.relay_url });
+      return {
+        ok: true,
+        config,
+        gateway: gatewayManager.getStatus(),
+        remote: remoteGatewayClient.getStatus(),
+      };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Unable to update Remote Gateway settings.' };
+    }
+  });
+
+  ipcMain.handle('ams:gateway-pairing', async () => {
+    try {
+      await gatewayManager.createPairingCode();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Unable to create a pairing code.' };
+    }
+  });
+
+  ipcMain.handle('ams:remote-pair', async (_event, code) => {
+    try {
+      remoteGatewayClient.claimPairingCode(code);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Unable to claim the pairing code.' };
+    }
+  });
+
+  ipcMain.handle('ams:remote-gateways', () => ({
+    ok: true,
+    gateways: remoteGatewayClient?.getStatus?.().gateways || [],
+  }));
+
+  ipcMain.handle('ams:remote-command', async (_event, request = {}) => {
+    try {
+      const result = await remoteGatewayClient.command(
+        String(request.gatewayId || ''),
+        String(request.action || ''),
+        Number(request.deviceId || 0),
+        request.payload || {}
+      );
+      return { ok: true, result };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error.message || 'Remote device command failed.',
+        code: error.code || 'REMOTE_COMMAND_FAILED',
+      };
+    }
+  });
 
   ipcMain.handle('ams:import-database', async () => {
     if (!app.isPackaged || !desktopLayout) {
@@ -277,6 +406,25 @@ function registerIpc() {
   });
 }
 
+async function startDesktopGatewayRuntime() {
+  if (!gatewayConfigStore || !gatewayManager || !remoteGatewayClient) return;
+  const config = gatewayConfigStore.read();
+
+  if (config.relay_url) {
+    remoteGatewayClient.configure({ relayUrl: config.relay_url });
+    remoteGatewayClient.start().catch((error) => {
+      console.warn('[AMS Desktop] Remote relay client startup failed:', error.message);
+    });
+  }
+
+  if (config.gateway_enabled) {
+    gatewayManager.configure(config);
+    gatewayManager.start().catch((error) => {
+      console.warn('[AMS Desktop] Office Gateway startup failed:', error.message);
+    });
+  }
+}
+
 async function startDesktopDeviceRuntime() {
   if (!connectionManager || !syncService) return;
 
@@ -309,6 +457,12 @@ async function shutdownRuntime() {
   unsubscribeConnectionEvents = null;
   unsubscribeSyncEvents = null;
 
+  try { await gatewayManager?.stop?.(); } catch (error) {
+    console.warn('[AMS Desktop] Gateway shutdown failed:', error.message);
+  }
+  try { await remoteGatewayClient?.stop?.(); } catch (error) {
+    console.warn('[AMS Desktop] Remote client shutdown failed:', error.message);
+  }
   try { await syncService?.shutdown?.(); } catch (error) {
     console.warn('[AMS Desktop] Sync shutdown failed:', error.message);
   }
@@ -375,6 +529,7 @@ if (!gotLock) {
     registerIpc();
     await initializeRuntime();
     await createWindow();
+    await startDesktopGatewayRuntime();
     await startDesktopDeviceRuntime();
   }).catch((error) => {
     console.error('[AMS Desktop] startup failed:', error);
