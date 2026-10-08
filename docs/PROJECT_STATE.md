@@ -2406,3 +2406,32 @@ Verification state:
 - Windows installer has NOT yet been produced
 - real K40 validation remains deferred until hardware is available
 - do not merge this feature branch into the Phase F release branch until the new tests and desktop build pass
+
+
+## Bridge MVP + cPanel release checkpoint
+
+Branch: `feature/bridge-mvp-cpanel-ready`
+
+This branch continues from the Attendance Records UI refresh and keeps the earlier Bridge work intact.
+
+Implemented:
+- simplified AMS Bridge desktop UX with four navigation destinations: Home, Device Test, Logs, Settings
+- Home contains only bridge connection state, configured AMS server, last activity, and connect/reconnect/disconnect actions
+- first launch opens Settings only when configuration is missing; configured installs open Home
+- focused desktop window size and existing tray/start-with-Windows behavior retained
+- cPanel startup wrapper at `backend/app.js`
+- production environment template at `backend/.env.production.example`
+- one-command cPanel release builder at `scripts/build-cpanel-release.ps1`
+- root commands `npm run bridge:check`, `npm run bridge:installer`, and `npm run release:cpanel`
+- release ZIP excludes databases, secrets, node_modules, and Git metadata
+- Bridge installer is automatically bundled into `frontend/dist/downloads/` when present
+- Devices page only shows the Bridge download action when the installer is actually bundled
+- cPanel deployment runbook updated to the current desktop-bridge workflow
+
+Verification still required locally:
+- backend test suite after the recent auth/startup/bridge changes
+- frontend lint/build
+- Bridge desktop check and manual UI launch
+- Windows installer build/install/uninstall test
+- cPanel release ZIP generation
+- real K40 validation remains deferred until hardware is available
