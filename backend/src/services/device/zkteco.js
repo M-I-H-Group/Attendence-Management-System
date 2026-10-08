@@ -18,7 +18,12 @@ const ZK_STATE_MAP = {
 
 function mapZkState(state) {
   const st = parseInt(state, 10);
-  return ZK_STATE_MAP[st] || { checkType: 'check_in', isOvertime: 0, label: 'Check In' };
+  return ZK_STATE_MAP[st] || {
+    checkType: null,
+    isOvertime: 0,
+    label: `Unknown state (${String(state)})`,
+    unknownState: true,
+  };
 }
 
 class ZKTecoDevice {
@@ -111,6 +116,8 @@ class ZKTecoDevice {
             checkType: m.checkType,
             isOvertime: m.isOvertime,
             typeLabel: m.label,
+            unknownState: !!m.unknownState,
+            unknownState: !!m.unknownState,
           };
         });
         return records;
