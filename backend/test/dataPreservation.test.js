@@ -163,6 +163,48 @@ test('raw device-event staging is stable across repeated full-history pulls', ()
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('device ingest keys do not treat a reused terminal UID at a different time as the same event', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-ingest-key-'));
+  const dbPath = path.join(dir, 'ams.db');
+
+  const result = runIsolated(`
+    const assert = require('node:assert/strict');
+    const events = require('./src/repositories/deviceEventRepository');
+    const device = { id: 3 };
+    const base = {
+      enrollId: '17',
+      deviceRecordId: 404,
+      inOutMode: 0,
+      verifyMode: 1,
+      checkType: 'check_in',
+      isOvertime: 0,
+    };
+
+    const first = events.createIngestKey(
+      { ...base, checkTime: '2026-10-08T09:01:02.000Z' },
+      device,
+      '2026-10-08 14:46:02'
+    );
+    const replay = events.createIngestKey(
+      { ...base, checkTime: '2026-10-08T09:01:02.000Z' },
+      device,
+      '2026-10-08 14:46:02'
+    );
+    const reusedUid = events.createIngestKey(
+      { ...base, checkTime: '2026-10-09T09:01:02.000Z' },
+      device,
+      '2026-10-09 14:46:02'
+    );
+
+    assert.equal(first, replay);
+    assert.notEqual(first, reusedUid);
+  `, dbPath);
+
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 0, result.stderr);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('sql.js persistence keeps a recoverable previous database image', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-persistence-'));
   const dbPath = path.join(dir, 'ams.db');
