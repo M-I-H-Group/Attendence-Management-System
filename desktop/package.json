@@ -1,6 +1,6 @@
 {
   "name": "@mih/ams-desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Portless Windows desktop edition of MIH Group AMS.",
   "private": true,
   "main": "src/main.js",
@@ -62,8 +62,8 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "MIH Group AMS",
-      "deleteAppDataOnUninstall": false,
-      "useZip": true
-    }
+      "deleteAppDataOnUninstall": false
+    },
+    "compression": "store"
   }
 }
