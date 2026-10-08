@@ -93,8 +93,40 @@ async function updateDevice(req, res) {
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
     const { name, ip_address, port, model, location, is_active } = req.body;
     if (ip_address && !isValidIp(ip_address)) return res.status(400).json({ error: 'Invalid IP address format.' });
-    const device = deviceRepository.update(id, { name, ip_address, port, model, location, is_active });
-    res.json({ message: 'Device updated', device });
+
+    const endpointChanged =
+      (ip_address !== undefined && ip_address !== existing.ip_address) ||
+      (port !== undefined && Number(port) !== Number(existing.port));
+    const shouldRemainManaged =
+      is_active !== false &&
+      !!existing.auto_sync_enabled;
+
+    if (is_active === false || endpointChanged) {
+      stopAutoSync(id);
+      await connectionManager.disconnect(id).catch(() => {});
+    }
+
+    const device = deviceRepository.update(id, {
+      name,
+      ip_address,
+      port,
+      model,
+      location,
+      is_active,
+      auto_sync_enabled: is_active === false ? false : undefined,
+    });
+
+    let lifecycle_warning = null;
+    if (endpointChanged && shouldRemainManaged && device.is_active) {
+      try {
+        await connectionManager.connect(id);
+        await startAutoSync(id);
+      } catch (error) {
+        lifecycle_warning = `Device settings were saved, but reconnect failed: ${error.message}`;
+      }
+    }
+
+    res.json({ message: 'Device updated', device, lifecycle_warning });
   } catch (error) {
     console.error('Update device error:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -124,6 +156,7 @@ async function connectDevice(req, res) {
     if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
     const existing = deviceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
+    deviceRepository.setAutoSyncEnabled(id, true);
     const result = await connectionManager.connect(id);
     await startAutoSync(id);
     const status = connectionManager.getStatus(id);
@@ -140,8 +173,10 @@ async function disconnectDevice(req, res) {
     if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
     const existing = deviceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
+    deviceRepository.setAutoSyncEnabled(id, false);
+    stopAutoSync(id);
     await connectionManager.disconnect(id);
-    res.json({ message: 'Device disconnected' });
+    res.json({ message: 'Device disconnected', auto_sync_enabled: false });
   } catch (error) {
     console.error('Disconnect device error:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -224,12 +259,13 @@ async function toggleAutoSync(req, res) {
     const existing = deviceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
     const { enable } = req.body;
+    deviceRepository.setAutoSyncEnabled(id, !!enable);
     if (enable) {
       await startAutoSync(id);
-      res.json({ message: 'Auto-sync enabled' });
+      res.json({ message: 'Auto-sync enabled', auto_sync_enabled: true });
     } else {
       stopAutoSync(id);
-      res.json({ message: 'Auto-sync disabled' });
+      res.json({ message: 'Auto-sync disabled', auto_sync_enabled: false });
     }
   } catch (error) {
     console.error('Toggle auto sync error:', error);
