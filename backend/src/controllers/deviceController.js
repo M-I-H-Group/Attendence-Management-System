@@ -183,10 +183,10 @@ async function pullLogsFromDevice(req, res) {
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
     const { pullLogsFromDevice } = require('../services/device/syncService');
     const result = await pullLogsFromDevice(id);
-    res.json({ message: 'Logs pulled from device', result });
+    res.json({ message: 'Logs pulled from device', ...result, result });
   } catch (error) {
     console.error('Pull logs error:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    res.status(502).json({ error: error.message || 'Unable to read attendance logs from the device.' });
   }
 }
 
@@ -198,10 +198,10 @@ async function syncLogsToDatabase(req, res) {
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
     const { syncLogsToDatabase } = require('../services/device/syncService');
     const result = await syncLogsToDatabase(id);
-    res.json({ message: 'Logs synced to database', result });
+    res.json({ message: 'Logs synced to database', ...result, result });
   } catch (error) {
     console.error('Sync logs error:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    res.status(502).json({ error: error.message || 'Unable to synchronize attendance logs from the device.' });
   }
 }
 
