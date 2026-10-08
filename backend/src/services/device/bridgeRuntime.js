@@ -103,19 +103,20 @@ class BridgeRuntime extends EventEmitter {
     this.validateConfiguration();
     this.shuttingDown = false;
     this._clearReconnectTimer();
-    if (this.ws) {
-      try { this.ws.close(1000, 'Bridge reconnecting'); } catch (_) {}
-      this.ws = null;
-    }
+    await this._disconnectDevices();
+    await this._disconnectSocket();
     this.reconnectAttempt = 0;
     this.lastError = null;
     this._connect();
   }
 
   async reconnect() {
+    this.shuttingDown = false;
+    this._clearReconnectTimer();
+    await this._disconnectDevices();
     await this._disconnectSocket();
     this.reconnectAttempt = 0;
-    this.shuttingDown = false;
+    this.lastError = null;
     this._connect();
   }
 
