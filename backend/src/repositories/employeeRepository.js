@@ -13,7 +13,7 @@ const EMPLOYEE_SELECT = `
   LEFT JOIN departments d ON e.department_id = d.id
 `;
 
-function list({ department_id, is_active, search } = {}) {
+function buildListWhere({ department_id, is_active, search } = {}) {
   const where = ['e.archived_at IS NULL'];
   const params = [];
   if (department_id) {
@@ -29,8 +29,43 @@ function list({ department_id, is_active, search } = {}) {
     const term = `%${search}%`;
     params.push(term, term, term);
   }
-  const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  return { whereClause: `WHERE ${where.join(' AND ')}`, params };
+}
+
+function list(filters = {}) {
+  const { whereClause, params } = buildListWhere(filters);
   return db().prepare(`${EMPLOYEE_SELECT} ${whereClause} ORDER BY e.created_at DESC`).all(...params);
+}
+
+function listPage(filters = {}, { limit = 100, offset = 0 } = {}) {
+  const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 5000);
+  const safeOffset = Math.max(Number(offset) || 0, 0);
+  const { whereClause, params } = buildListWhere(filters);
+  const employees = db().prepare(
+    `${EMPLOYEE_SELECT} ${whereClause} ORDER BY e.created_at DESC LIMIT ? OFFSET ?`
+  ).all(...params, safeLimit, safeOffset);
+  const count = db().prepare(
+    `SELECT COUNT(*) AS count FROM employees e ${whereClause}`
+  ).get(...params);
+  return { employees, total: Number(count?.count || 0) };
+}
+
+function directorySummary() {
+  const row = db().prepare(`
+    SELECT
+      COUNT(*) AS total,
+      SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS active,
+      SUM(CASE WHEN is_active = 0 THEN 1 ELSE 0 END) AS inactive,
+      SUM(CASE WHEN device_enroll_id IS NOT NULL AND trim(device_enroll_id) <> '' THEN 1 ELSE 0 END) AS device_enrolled
+    FROM employees
+    WHERE archived_at IS NULL
+  `).get();
+  return {
+    total: Number(row?.total || 0),
+    active: Number(row?.active || 0),
+    inactive: Number(row?.inactive || 0),
+    device_enrolled: Number(row?.device_enrolled || 0),
+  };
 }
 
 function findById(id) {
@@ -129,4 +164,4 @@ function findByUserId(userId) {
   return db().prepare('SELECT * FROM employees WHERE user_id = ?').get(userId) || null;
 }
 
-module.exports = { list, findById, existsByCode, create, update, remove, findByDeviceEnrollIds, findByUserId };
+module.exports = { list, listPage, directorySummary, findById, existsByCode, create, update, remove, findByDeviceEnrollIds, findByUserId };
