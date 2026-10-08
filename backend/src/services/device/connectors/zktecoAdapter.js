@@ -31,9 +31,8 @@ class ZKTecoAdapter extends DeviceConnector {
     }
   }
 
-  async connect() {
-    const timeout = parseInt(this.config.connection_timeout_seconds || '8', 10) * 1000;
-    const info = await this._device.connect(timeout);
+  async connect(timeout = 8000, attempts = 1) {
+    const info = await this._device.connect(timeout, attempts);
     this.connected = true;
     return info;
   }
