@@ -1,4 +1,5 @@
 const { getDb } = require('../config/database');
+const { EFFECTIVE_JOIN_SQL } = require('../services/employeeEligibility');
 function db() { return getDb(); }
 
 const RECORD_SELECT = `
@@ -175,9 +176,9 @@ function dailySummary({ date, department_id } = {}) {
     LEFT JOIN attendance_records ar
       ON e.id = ar.employee_id AND ar.check_time >= ? AND ar.check_time < ?
     LEFT JOIN departments d ON e.department_id = d.id
-    WHERE e.is_active = 1 AND (DATE(e.hire_date) <= ? OR DATE(e.created_at) <= ?)
+    WHERE e.is_active = 1 AND ${EFFECTIVE_JOIN_SQL} <= ?
   `;
-  const params = [date + ' 00:00:00', nextDay(date) + ' 00:00:00', date, date];
+  const params = [date + ' 00:00:00', nextDay(date) + ' 00:00:00', date];
   if (department_id) { sql += ' AND e.department_id = ?'; params.push(department_id); }
   sql += ' GROUP BY e.id ORDER BY e.employee_id';
   return db().prepare(sql).all(...params);
@@ -187,8 +188,8 @@ function dailyStats(date) {
   const targetStart = date + ' 00:00:00';
   const targetEnd = nextDay(date) + ' 00:00:00';
   const total = db().prepare(
-    `SELECT COUNT(*) AS count FROM employees WHERE is_active = 1 AND (DATE(hire_date) <= ? OR DATE(created_at) <= ?)`
-  ).get(date, date);
+    `SELECT COUNT(*) AS count FROM employees e WHERE is_active = 1 AND ${EFFECTIVE_JOIN_SQL} <= ?`
+  ).get(date);
   const present = db().prepare(
     `SELECT COUNT(DISTINCT employee_id) AS count FROM attendance_records WHERE check_type = 'check_in' AND is_overtime = 0 AND check_time >= ? AND check_time < ?`
   ).get(targetStart, targetEnd);
