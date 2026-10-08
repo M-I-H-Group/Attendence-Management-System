@@ -326,7 +326,8 @@ async function exportAttendance(req, res) {
     // ── Fetch ALL raw records (same as the UI listAttendance endpoint) ──
     let rawQuery = `
       SELECT
-        ar.check_time, ar.check_type, ar.is_overtime, ar.source, ar.device_ip, ar.device_sn, ar.notes,
+        ar.check_time, ar.check_type, ar.is_overtime, ar.source,
+        ar.device_id, ar.device_ip, ar.device_model, ar.device_serial, ar.device_sn, ar.notes,
         e.id AS employee_id,
         e.employee_id AS emp_code,
         e.first_name || ' ' || e.last_name AS emp_name,
@@ -525,8 +526,10 @@ async function exportAttendance(req, res) {
           ? `Excluded — not counted as overtime (was ${rec.is_overtime ? 'Overtime ' : ''}${rec.check_type === 'check_in' ? 'Check In' : 'Check Out'})`
           : `Treated as ${fix.treated === 'check_in' ? 'Check In' : 'Check Out'} (was ${rec.is_overtime ? 'Overtime ' : ''}${rec.check_type === 'check_in' ? 'Check In' : 'Check Out'})`) : '',
         'Source': rec.source || 'device',
+        'Device ID': rec.device_id || '',
         'Device IP': rec.device_ip || '',
-        'Device Model': rec.device_sn || '',
+        'Device Model': rec.device_model || '',
+        'Device Serial': rec.device_serial || rec.device_sn || '',
         'Notes': rec.notes || '',
       };
     });
@@ -537,7 +540,7 @@ async function exportAttendance(req, res) {
     if (exportFormat === 'csv') {
       // Summary CSV
       const sHeaders = ['Date', 'Employee ID', 'Name', 'Department', 'Designation', 'Shift Start', 'Shift End', 'Check In', 'Check Out', 'Check In 2', 'Check Out 2', 'OT Check In', 'OT Check Out', 'Regular Hours', 'OT Hours', 'Total Hours', 'Status', 'Late'];
-      const rawHeaders = ['Date', 'Employee ID', 'Name', 'Department', 'Designation', 'Punch Time', 'Type', 'Fixed', 'Source', 'Device IP', 'Device Model', 'Notes'];
+      const rawHeaders = ['Date', 'Employee ID', 'Name', 'Department', 'Designation', 'Punch Time', 'Type', 'Fixed', 'Source', 'Device ID', 'Device IP', 'Device Model', 'Device Serial', 'Notes'];
       const exportHeaders = exportData === 'raw' ? rawHeaders : sHeaders;
       const exportRows = exportData === 'raw' ? punchDetailData : summaryData;
       const toCsv = (headers, rows) => {
@@ -564,8 +567,8 @@ async function exportAttendance(req, res) {
     wb.creator = 'AMS';
     wb.created = new Date();
 
-    const punchHeaders = ['Date', 'Employee ID', 'Name', 'Department', 'Designation', 'Punch Time', 'Type', 'Fixed', 'Source', 'Device IP', 'Device Model', 'Notes'];
-    const punchColWidths = [18, 13, 26, 20, 20, 20, 11, 42, 10, 14, 16, 20];
+    const punchHeaders = ['Date', 'Employee ID', 'Name', 'Department', 'Designation', 'Punch Time', 'Type', 'Fixed', 'Source', 'Device ID', 'Device IP', 'Device Model', 'Device Serial', 'Notes'];
+    const punchColWidths = [18, 13, 26, 20, 20, 20, 11, 42, 10, 10, 14, 16, 18, 20];
 
     if (exportData !== 'raw') {
       // ── Sheet 1: Daily Records ──
@@ -729,8 +732,10 @@ async function exportMonthlySummary(req, res) {
           : 'Treated as ' + (record.fixed === 'check_in' ? 'Check In' : 'Check Out'))
         : '',
       'Source': record.source || 'device',
+      'Device ID': record.device_id || '',
       'Device IP': record.device_ip || '',
-      'Device Model': record.device_sn || '',
+      'Device Model': record.device_model || '',
+      'Device Serial': record.device_serial || '',
       'Notes': record.notes || '',
     }));
 
@@ -817,7 +822,7 @@ async function exportMonthlySummary(req, res) {
       const rawSheet = workbook.addWorksheet('Raw Punch Log', {
         pageSetup: { orientation: 'landscape', fitToPage: true },
       });
-      const rawWidths = [15, 13, 26, 20, 20, 13, 42, 10, 14, 16, 20];
+      const rawWidths = [15, 13, 26, 20, 20, 13, 42, 10, 10, 14, 16, 18, 20];
       addStyleHeader(rawSheet, rawHeaders, 1);
       setColWidths(rawSheet, rawWidths);
       rawLogData.forEach((row, index) => {
