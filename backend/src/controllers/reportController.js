@@ -7,7 +7,8 @@ const { pairPunchSessions, normalizePunchSequence } = require('../services/punch
 const { adToBs, bsMonthRange, bsMonthName } = require('../utils/bikramSambat');
 const { classifyDay, STATUS_LABELS } = require('../services/dayStatus');
 const { buildAttendancePeriod, sessionTimes } = require('../services/attendancePeriodService');
-const { effectiveJoinDate } = require('../services/employeeEligibility');\nconst { getFormattedAttendance } = require('../services/formattedAttendanceService');
+const { effectiveJoinDate } = require('../services/employeeEligibility');
+const { getFormattedAttendance } = require('../services/formattedAttendanceService');
 const { daySpan } = require('../services/pagination');
 
 // Resolve the inclusive AD date range for a requested year/month, honoring the
@@ -1064,7 +1065,8 @@ async function exportMonthlySummary(req, res) {
 module.exports = {
   getMonthlySummary,
   exportAttendance,
-  exportMonthlySummary,\n  exportFormattedAttendance,
+  exportMonthlySummary,
+  exportFormattedAttendance,
   resolveExportRange,
   validateReportRange,
   validateReportVolume,
