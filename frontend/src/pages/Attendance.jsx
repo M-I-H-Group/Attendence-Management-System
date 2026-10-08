@@ -49,6 +49,7 @@ export default function Attendance() {
   const [exporting, setExporting] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [recordView, setRecordView] = useState('formatted');
+  const [formattedRefreshToken, setFormattedRefreshToken] = useState(0);
   const [dailySummary, setDailySummary] = useState([]);
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [expandedEmp, setExpandedEmp] = useState(null);
@@ -377,6 +378,7 @@ export default function Attendance() {
   }
 
   async function reloadData() {
+    setFormattedRefreshToken((token) => token + 1);
     loadRecords();
     if (recordView === 'day') loadDailySummary();
   }
@@ -1172,6 +1174,7 @@ export default function Attendance() {
             if (recordView !== 'formatted') await loadRecords();
           }}
           onSettingsChanged={setSettings}
+          refreshToken={formattedRefreshToken}
         />
       ) : recordView === 'day' ? (
         <div className="card overflow-hidden">
