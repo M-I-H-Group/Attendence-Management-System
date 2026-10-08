@@ -450,14 +450,6 @@ export default function FormattedAttendanceTable({
     });
   }
 
-  function openPunchEditor(row, recordId) {
-    const punch = (row.punches || []).find((item) => Number(item.id) === Number(recordId));
-    if (!punch) {
-      toast.error('The selected punch could not be found.');
-      return;
-    }
-    startPunchEdit(punch, row);
-  }
 
   async function savePunchEdit(event) {
     event.preventDefault();
