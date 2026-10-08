@@ -1,6 +1,7 @@
-const { getDb } = require('../../config/database');
+const { getDb, saveDatabase } = require('../../config/database');
 function db() { return getDb(); }
 const connectionManager = require('./connectionManager');
+const deviceEventRepository = require('../../repositories/deviceEventRepository');
 const { getCachedSettings, getTimezoneOffset } = require('../settings');
 const { resyncPunchedEmployees } = require('../sandwichSync');
 
@@ -34,6 +35,15 @@ function emitEvent(event, data) {
   io.to('company').emit(event, data);
 }
 
+function isKnownDeviceState(record) {
+  const rawState = record?.inOutMode ?? record?.state;
+  if (rawState === null || rawState === undefined || rawState === '') {
+    return record?.checkType === 'check_in' || record?.checkType === 'check_out';
+  }
+  const numericState = Number(rawState);
+  return Number.isInteger(numericState) && numericState >= 0 && numericState <= 5;
+}
+
 async function syncSingleRecord(record, deviceConfig, timezone) {
   const offsetMinutes = getTimezoneOffset(timezone || 'Asia/Kathmandu', record.checkTime);
   const pad = n => String(n).padStart(2, '0');
@@ -50,43 +60,139 @@ async function syncSingleRecord(record, deviceConfig, timezone) {
   };
 
   const sqliteDate = toSqliteDate(record.checkTime);
+  const staged = deviceEventRepository.stage(record, deviceConfig, sqliteDate);
+
+  if (!staged.is_new && ['imported', 'duplicate', 'unknown_state'].includes(staged.ingest_status)) {
+    return null;
+  }
+
+  if (!isKnownDeviceState(record)) {
+    deviceEventRepository.markStatus(staged.ingest_key, 'unknown_state', {
+      errorMessage: `Unsupported ZKTeco punch state: ${record?.inOutMode ?? record?.state ?? 'unknown'}`,
+    });
+    return null;
+  }
 
   const mappedEmp = deviceConfig?.id
     ? db().prepare(
         `SELECT e.id, e.first_name, e.last_name, e.employee_id, e.device_enroll_id
            FROM device_user_mapping dum
            JOIN employees e ON e.id = dum.employee_id
-          WHERE dum.device_id = ? AND CAST(dum.device_user_id AS TEXT) = ?
+          WHERE dum.device_id = ?
+            AND CAST(dum.device_user_id AS TEXT) = ?
+            AND e.is_active = 1
+            AND e.archived_at IS NULL
           LIMIT 1`
       ).get(deviceConfig.id, String(record.enrollId))
     : null;
+
   const emp = mappedEmp || db().prepare(
-    'SELECT id, first_name, last_name, employee_id, device_enroll_id FROM employees WHERE device_enroll_id = ? OR employee_id = ? LIMIT 1'
+    `SELECT id, first_name, last_name, employee_id, device_enroll_id
+       FROM employees
+      WHERE archived_at IS NULL
+        AND is_active = 1
+        AND (device_enroll_id = ? OR employee_id = ?)
+      LIMIT 1`
   ).get(record.enrollId, record.enrollId);
-  if (!emp) return null;
+
+  if (!emp) {
+    deviceEventRepository.markStatus(staged.ingest_key, 'unmatched', {
+      errorMessage: `No active employee mapping for enroll ID ${record.enrollId}`,
+    });
+    return null;
+  }
 
   const incomingType = record.checkType;
   const incomingOvertime = record.isOvertime ? 1 : 0;
 
-  const dup = db().prepare('SELECT id FROM attendance_records WHERE employee_id = ? AND check_time = ? AND check_type = ? AND is_overtime = ? LIMIT 1').get(emp.id, sqliteDate, incomingType, incomingOvertime);
-  if (dup) return null;
+  const dup = db().prepare(
+    'SELECT id FROM attendance_records WHERE employee_id = ? AND check_time = ? AND check_type = ? AND is_overtime = ? LIMIT 1'
+  ).get(emp.id, sqliteDate, incomingType, incomingOvertime);
+  if (dup) {
+    deviceEventRepository.markStatus(staged.ingest_key, 'duplicate', {
+      employeeId: emp.id,
+      attendanceRecordId: dup.id,
+      checkType: incomingType,
+      isOvertime: incomingOvertime,
+    });
+    return null;
+  }
 
   const cooldownMin = 1;
-  const windowStart = new Date(new Date(sqliteDate).getTime() - cooldownMin * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ');
-  const nearDup = db().prepare('SELECT id FROM attendance_records WHERE employee_id = ? AND check_time >= ? AND check_time <= ? AND check_type = ? LIMIT 1').get(emp.id, windowStart, sqliteDate, incomingType);
-  if (nearDup) return null;
+  const checkTimestamp = new Date(sqliteDate).getTime();
+  const windowStart = Number.isFinite(checkTimestamp)
+    ? new Date(checkTimestamp - cooldownMin * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ')
+    : sqliteDate;
+  const nearDup = db().prepare(
+    'SELECT id FROM attendance_records WHERE employee_id = ? AND check_time >= ? AND check_time <= ? AND check_type = ? LIMIT 1'
+  ).get(emp.id, windowStart, sqliteDate, incomingType);
+  if (nearDup) {
+    deviceEventRepository.markStatus(staged.ingest_key, 'duplicate', {
+      employeeId: emp.id,
+      attendanceRecordId: nearDup.id,
+      checkType: incomingType,
+      isOvertime: incomingOvertime,
+    });
+    return null;
+  }
 
   const empName = `${emp.first_name} ${emp.last_name}`;
   const otLabel = incomingOvertime ? ' (overtime)' : '';
 
   try {
     const checkType = incomingType === 'check_in' ? 'check_in' : 'check_out';
-    db().prepare('INSERT INTO attendance_records (employee_id, check_time, check_type, is_overtime, device_ip, device_sn, source) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-      emp.id, sqliteDate, checkType, incomingOvertime,
-      deviceConfig.ip_address || null, deviceConfig.id ? String(deviceConfig.id) : null, 'device'
+    const insertResult = db().prepare(
+      'INSERT INTO attendance_records (employee_id, check_time, check_type, is_overtime, device_ip, device_sn, ingest_key, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      emp.id,
+      sqliteDate,
+      checkType,
+      incomingOvertime,
+      deviceConfig.ip_address || null,
+      deviceConfig.id ? String(deviceConfig.id) : null,
+      staged.ingest_key,
+      'device'
     );
-    return { employee_name: empName, employee_code: emp.employee_id, employee_id: emp.id, check_time: sqliteDate, check_type: checkType, is_overtime: incomingOvertime, device_name: deviceConfig.name, device_ip: deviceConfig.ip_address, id: emp.id, message: `Recorded ${checkType}${otLabel} for ${empName}` };
+
+    deviceEventRepository.markStatus(staged.ingest_key, 'imported', {
+      employeeId: emp.id,
+      attendanceRecordId: insertResult.lastInsertRowid,
+      checkType,
+      isOvertime: incomingOvertime,
+    });
+
+    return {
+      employee_name: empName,
+      employee_code: emp.employee_id,
+      employee_id: emp.id,
+      check_time: sqliteDate,
+      check_type: checkType,
+      is_overtime: incomingOvertime,
+      device_name: deviceConfig.name,
+      device_ip: deviceConfig.ip_address,
+      id: emp.id,
+      message: `Recorded ${checkType}${otLabel} for ${empName}`,
+    };
   } catch (err) {
+    if (String(err.message || '').includes('UNIQUE')) {
+      const existing = db().prepare('SELECT id FROM attendance_records WHERE ingest_key = ? LIMIT 1').get(staged.ingest_key);
+      if (existing) {
+        deviceEventRepository.markStatus(staged.ingest_key, 'imported', {
+          employeeId: emp.id,
+          attendanceRecordId: existing.id,
+          checkType: incomingType,
+          isOvertime: incomingOvertime,
+        });
+        return null;
+      }
+    }
+
+    deviceEventRepository.markStatus(staged.ingest_key, 'error', {
+      employeeId: emp.id,
+      errorMessage: err.message,
+      checkType: incomingType,
+      isOvertime: incomingOvertime,
+    });
     console.error(`[SyncService] Failed to insert attendance for ${empName}:`, err.message);
     return null;
   }
@@ -115,6 +221,7 @@ async function pullLogsFromDevice(deviceId) {
 
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
   db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?').run(now, deviceId);
+  saveDatabase();
 
   return { success: true, totalRecords: logs.length, importedRecords: imported, records: importedRecords };
 }
@@ -136,6 +243,7 @@ async function processRealtimeRecord(deviceId, deviceConfig, record) {
     const settings = getCachedSettings();
     const timezone = settings.timezone || 'Asia/Kathmandu';
     const result = await syncSingleRecord(record, deviceConfig, timezone);
+    saveDatabase();
     if (!result) return null;
 
     emitEvent('attendance:new', {
@@ -251,6 +359,7 @@ async function startAutoSync(deviceId) {
       syncState.lastSyncCount = imported;
       syncState.lastPollTime = now;
       db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?').run(now.toISOString().slice(0, 19).replace('T', ' '), deviceId).catch?.(() => {});
+      saveDatabase();
 
       if (imported > 0) emitEvent('device:synced', { deviceId, deviceName: deviceConfig.name, importedRecords: imported, lastSyncAt: now });
 
