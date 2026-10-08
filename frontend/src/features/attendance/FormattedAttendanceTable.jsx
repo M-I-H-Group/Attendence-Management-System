@@ -118,6 +118,7 @@ export default function FormattedAttendanceTable({
   departments = [],
   onAttendanceChanged,
   onSettingsChanged,
+  refreshToken = 0,
 }) {
   const toast = useToast();
   const [draftFrom, setDraftFrom] = useState(initialFrom || '');
@@ -209,6 +210,10 @@ export default function FormattedAttendanceTable({
   useEffect(() => {
     loadData();
   }, [filters, sort]);
+
+  useEffect(() => {
+    if (refreshToken) loadData({ silent: true });
+  }, [refreshToken]);
 
   function applyFilters() {
     if (!draftFrom || !draftTo) {
