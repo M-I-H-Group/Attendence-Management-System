@@ -9,7 +9,7 @@
     "start": "electron .",
     "dist:win": "npm run prepare:runtime && electron-builder --win nsis",
     "test": "node --test test/*.test.js",
-    "check": "node --check src/main.js && node --check src/preload.js && node --check src/dataSafety.js && node --check scripts/prepare-runtime.js && npm test"
+    "check": "node --check src/main.js && node --check src/preload.js && node --check src/dataSafety.js && node --check src/gateway/identityStore.js && node --check src/gateway/configStore.js && node --check src/gateway/gatewayManager.js && node --check src/gateway/remoteClient.js && node --check ../shared/gatewayProtocol.js && node --check scripts/prepare-runtime.js && npm test"
   },
   "devDependencies": {
     "electron": "44.7.0",
