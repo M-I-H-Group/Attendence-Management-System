@@ -24,6 +24,15 @@ async function resyncEmployee(employeeId, anchorStart, anchorEnd) {
   try { await syncEmployee(employeeId, { anchorStart, anchorEnd }); } catch (err) { console.error('Sandwich resync failed:', err.message); }
 }
 
+
+function auditActor(req) {
+  return {
+    userId: req.user?.id ?? null,
+    username: req.user?.username ?? null,
+    sessionId: req.auth?.sessionId ?? null,
+  };
+}
+
 function nextDay(dateStr) {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(y, m - 1, d + 1);
@@ -235,6 +244,7 @@ async function updateAttendance(req, res) {
         before: existing,
         after: updated,
         metadata: { source: 'attendance-api' },
+        actor: auditActor(req),
       });
       db().exec('COMMIT');
     } catch (error) {
@@ -274,6 +284,7 @@ async function deleteAttendance(req, res) {
         before: existing,
         after: null,
         metadata: { source: 'attendance-api', bulk: false },
+        actor: auditActor(req),
       });
       attendanceRepository.remove(id);
       db().exec('COMMIT');
@@ -353,6 +364,7 @@ async function bulkDeleteAttendance(req, res) {
           before: record,
           after: null,
           metadata: { source: 'attendance-api', bulk: true },
+          actor: auditActor(req),
         });
         attendanceRepository.remove(record.id);
         const day = String(record.check_time).split(' ')[0].split('T')[0];
