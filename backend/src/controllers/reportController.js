@@ -8,6 +8,7 @@ const { adToBs, bsMonthRange, bsMonthName } = require('../utils/bikramSambat');
 const { classifyDay, STATUS_LABELS } = require('../services/dayStatus');
 const { buildAttendancePeriod, sessionTimes } = require('../services/attendancePeriodService');
 const { effectiveJoinDate } = require('../services/employeeEligibility');
+const { daySpan } = require('../services/pagination');
 
 // Resolve the inclusive AD date range for a requested year/month, honoring the
 // organization's date system. In BS mode, year/month are treated as Bikram
@@ -75,6 +76,26 @@ function nextDay(dateStr) {
   return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
 }
 
+
+function maxReportDays() {
+  const configured = Number.parseInt(process.env.REPORT_MAX_RANGE_DAYS || '366', 10);
+  return Number.isFinite(configured) ? Math.min(Math.max(configured, 31), 3660) : 366;
+}
+
+function validateReportRange(startDate, endDate) {
+  const span = daySpan(startDate, endDate);
+  if (span == null) return { valid: false, error: 'A valid report date range is required.' };
+  const maxDays = maxReportDays();
+  if (span > maxDays) {
+    return {
+      valid: false,
+      error: `Report range is limited to ${maxDays} days. Narrow the range and retry.`,
+      maxDays,
+      span,
+    };
+  }
+  return { valid: true, span, maxDays };
+}
 
 function resolveExportRange({ date, from, to, startDate, endDate } = {}) {
   const rawStart = startDate || from || date || null;
@@ -163,6 +184,9 @@ async function getMonthlySummary(req, res) {
       targetYear = range.displayYear;
       targetMonth = range.displayMonth;
     }
+
+    const rangeCheck = validateReportRange(startDate, endDate);
+    if (!rangeCheck.valid) return res.status(400).json({ error: rangeCheck.error });
 
     const period = await buildAttendancePeriod({
       startDate,
@@ -338,6 +362,9 @@ async function exportAttendance(req, res) {
       startDateKey: effectiveStartDate,
       endDateKey: effectiveEndDate,
     } = range;
+
+    const rangeCheck = validateReportRange(effectiveStartDate, effectiveEndDate);
+    if (!rangeCheck.valid) return res.status(400).json({ error: rangeCheck.error });
 
     const globalSettings = getCachedSettings();
 
@@ -687,6 +714,9 @@ async function exportMonthlySummary(req, res) {
       targetMonth = range.displayMonth;
     }
 
+    const rangeCheck = validateReportRange(startDate, endDate);
+    if (!rangeCheck.valid) return res.status(400).json({ error: rangeCheck.error });
+
     const period = await buildAttendancePeriod({
       startDate,
       endDate,
@@ -867,4 +897,4 @@ async function exportMonthlySummary(req, res) {
   }
 }
 
-module.exports = { getMonthlySummary, exportAttendance, exportMonthlySummary, resolveExportRange };
+module.exports = { getMonthlySummary, exportAttendance, exportMonthlySummary, resolveExportRange, validateReportRange };
