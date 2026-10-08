@@ -329,6 +329,14 @@ const HIDDEN_UNIMPLEMENTED_SETTINGS = new Set([
   'notify_on_leave_request',
   'notify_admin_on_device_offline',
   'auto_sync_interval_minutes',
+  'allow_future_attendance',
+  'attendance_cutoff_days',
+  'rounding_rule',
+  'require_check_out',
+  'auto_approve_overtime',
+  'enable_grace_period',
+  'max_early_check_in_minutes',
+  'min_check_in_interval_hours',
 ]);
 
 for (const key of HIDDEN_UNIMPLEMENTED_SETTINGS) {
