@@ -23,7 +23,12 @@
     "desktop:dev": "npm run build && npm --prefix desktop start",
     "verify:desktop": "npm run verify && npm run desktop:check",
     "desktop:installer": "npm --prefix desktop run dist:win",
-    "release:desktop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-desktop-release.ps1"
+    "release:desktop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-desktop-release.ps1",
+    "relay:install": "npm --prefix relay install",
+    "relay:check": "npm --prefix relay run check",
+    "relay:dev": "npm --prefix relay start",
+    "verify:remote": "npm run desktop:check && npm run relay:check",
+    "release:bridge": "npm run bridge:installer"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"
