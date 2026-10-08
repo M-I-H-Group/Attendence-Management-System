@@ -262,6 +262,11 @@ class RelayServer {
       this.pairingCodes.delete(code);
       this._clearPairingFailures(context.id);
       this.store.authorize(pairing.gatewayId, context.id);
+      this._send(this.gateways.get(pairing.gatewayId), {
+        type: 'pairing.client-authorized',
+        clientId: context.id,
+        online: true,
+      });
       this._send(ws, {
         type: 'pairing.accepted',
         gatewayId: pairing.gatewayId,
