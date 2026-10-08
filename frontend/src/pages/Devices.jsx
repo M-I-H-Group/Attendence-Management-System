@@ -16,6 +16,7 @@ import { LoadingScreen } from '../components/ui/Spinner';
 import { useToast } from '../context/ToastContext';
 import DeviceUsersPanel from '../features/devices/DeviceUsersPanel';
 import DeviceOverviewPanel from '../features/devices/DeviceOverviewPanel';
+import RemoteGatewaysPanel from '../features/devices/RemoteGatewaysPanel';
 
 const SYNC_BADGE = {
   realtime: { variant: 'green', dot: true, label: 'Real-time' },
@@ -404,6 +405,8 @@ export default function Devices() {
           </Button>
         )}
       />
+
+      {!isDetailView && <RemoteGatewaysPanel />}
 
       {bridgeStatus?.required && (
         <div className={`card !p-4 flex flex-wrap items-center justify-between gap-3 ${
