@@ -103,7 +103,8 @@ class RemoteGatewayClient extends EventEmitter {
     ws.on('message', (raw) => this._handleMessage(raw));
 
     ws.on('close', () => {
-      if (this.ws === ws) this.ws = null;
+      if (this.ws !== ws) return;
+      this.ws = null;
       if (this.stopping) return;
       this._rejectPending(new Error('Relay connection closed.'));
       this.lastError = 'Relay connection closed.';
