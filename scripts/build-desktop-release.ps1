@@ -25,11 +25,12 @@ function Invoke-Step {
 function Ensure-ProjectDependencies {
   param(
     [Parameter(Mandatory = $true)][string]$ProjectName,
-    [Parameter(Mandatory = $true)][string]$ProjectPath
+    [Parameter(Mandatory = $true)][string]$ProjectPath,
+    [switch]$ForceRefresh
   )
 
   $nodeModules = Join-Path $ProjectPath 'node_modules'
-  if (Test-Path $nodeModules) {
+  if ((Test-Path $nodeModules) -and -not $ForceRefresh) {
     return
   }
 
@@ -58,7 +59,7 @@ Write-Host "Git commit: $commit"
 
 Ensure-ProjectDependencies -ProjectName 'backend' -ProjectPath (Join-Path $repoRoot 'backend')
 Ensure-ProjectDependencies -ProjectName 'frontend' -ProjectPath (Join-Path $repoRoot 'frontend')
-Ensure-ProjectDependencies -ProjectName 'AMS Desktop' -ProjectPath (Join-Path $repoRoot 'desktop')
+Ensure-ProjectDependencies -ProjectName 'AMS Desktop' -ProjectPath (Join-Path $repoRoot 'desktop') -ForceRefresh
 
 if (-not $SkipVerify) {
   Invoke-Step "Running shared + Desktop verification" {
