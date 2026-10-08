@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('amsDesktop', Object.freeze({
   gatewayStatus: () => ipcRenderer.invoke('ams:gateway-status'),
   updateGatewayConfig: (config) => ipcRenderer.invoke('ams:gateway-config', config),
   createGatewayPairingCode: () => ipcRenderer.invoke('ams:gateway-pairing'),
+  gatewayClients: () => ipcRenderer.invoke('ams:gateway-clients'),
+  revokeGatewayClient: (clientId) => ipcRenderer.invoke('ams:gateway-revoke', clientId),
   pairRemoteGateway: (code) => ipcRenderer.invoke('ams:remote-pair', code),
   remoteGateways: () => ipcRenderer.invoke('ams:remote-gateways'),
   remoteCommand: (request) => ipcRenderer.invoke('ams:remote-command', request),
