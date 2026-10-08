@@ -350,8 +350,8 @@ export default function FormattedAttendanceTable({
       await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
       const fresh = await api.get('/attendance/formatted', {
         params: {
-          from: manageRow.date,
-          to: manageRow.date,
+          from: editForm.date,
+          to: editForm.date,
           employee_id: manageRow.employee_id,
         },
       });
