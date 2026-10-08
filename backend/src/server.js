@@ -303,6 +303,23 @@ function runMigrations() {
     CREATE INDEX IF NOT EXISTS idx_status_dates ON leave_requests(status, start_date, end_date);
     CREATE INDEX IF NOT EXISTS idx_auto_generated ON leave_requests(auto_generated);
 
+    CREATE TABLE IF NOT EXISTS attendance_slot_selections (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id INTEGER NOT NULL,
+      date TEXT NOT NULL,
+      check_in_record_id INTEGER NOT NULL DEFAULT -1,
+      out1_record_id INTEGER NOT NULL DEFAULT -1,
+      in2_record_id INTEGER NOT NULL DEFAULT -1,
+      out2_record_id INTEGER NOT NULL DEFAULT -1,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+      UNIQUE(employee_id, date)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_attendance_slot_selection_date
+      ON attendance_slot_selections(date, employee_id);
+
     CREATE TABLE IF NOT EXISTS attendance_day_status (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       employee_id INTEGER NOT NULL,
