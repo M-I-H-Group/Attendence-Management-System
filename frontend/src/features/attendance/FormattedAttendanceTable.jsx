@@ -158,8 +158,8 @@ export default function FormattedAttendanceTable({
   });
   const [deleteReason, setDeleteReason] = useState('');
   const [settingsForm, setSettingsForm] = useState({
-    shift_start: '09:00',
-    shift_end: '17:00',
+    standard_check_in: '10:00',
+    standard_check_out: '18:00',
     standard_lunch_minutes: '30',
     formatted_correction_window_minutes: '10',
   });
@@ -195,8 +195,8 @@ export default function FormattedAttendanceTable({
       const current = response.data.settings || {};
       setSettingsForm((previous) => ({
         ...previous,
-        shift_start: current.shift_start || previous.shift_start,
-        shift_end: current.shift_end || previous.shift_end,
+        standard_check_in: current.standard_check_in || previous.standard_check_in,
+        standard_check_out: current.standard_check_out || previous.standard_check_out,
         standard_lunch_minutes: String(current.standard_lunch_minutes ?? previous.standard_lunch_minutes),
         formatted_correction_window_minutes: String(current.correction_window_minutes ?? previous.formatted_correction_window_minutes),
       }));
@@ -280,8 +280,8 @@ export default function FormattedAttendanceTable({
   function openAddPunch(row = null, slot = null) {
     const type = slot && SLOT_META[slot]?.type === 'OUT' ? 'check_out' : 'check_in';
     const fallbackTime = type === 'check_out'
-      ? (row?.shift_end || payload?.settings?.shift_end || '17:00')
-      : (row?.shift_start || payload?.settings?.shift_start || '09:00');
+      ? (row?.shift_end || payload?.settings?.standard_check_out || '18:00')
+      : (row?.shift_start || payload?.settings?.standard_check_in || '10:00');
 
     setAddForm({
       employee_id: row ? String(row.employee_id) : (filters.employeeId || ''),
@@ -389,8 +389,8 @@ export default function FormattedAttendanceTable({
     setSavingSettings(true);
     try {
       const response = await api.put('/settings', {
-        shift_start: settingsForm.shift_start,
-        shift_end: settingsForm.shift_end,
+        formatted_standard_check_in: settingsForm.standard_check_in,
+        formatted_standard_check_out: settingsForm.standard_check_out,
         standard_lunch_minutes: String(Math.max(0, Number(settingsForm.standard_lunch_minutes) || 0)),
         formatted_correction_window_minutes: String(Math.max(0, Number(settingsForm.formatted_correction_window_minutes) || 0)),
       });
@@ -733,21 +733,21 @@ export default function FormattedAttendanceTable({
           <div className="mb-5">
             <h3 className="text-base font-semibold text-slate-950">Attendance table calculation settings</h3>
             <p className="mt-1 text-sm text-slate-500">
-              D1/D2/D3/E use these global defaults. Employee-specific shift start/end values still take priority for that employee.
+              These values are used only by this formatted Records table, matching the reference calculation model without changing normal AMS shift settings.
             </p>
           </div>
           <form onSubmit={saveSettings} className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <Input
               label="Standard Check-in"
               type="time"
-              value={settingsForm.shift_start}
-              onChange={(event) => setSettingsForm((current) => ({ ...current, shift_start: event.target.value }))}
+              value={settingsForm.standard_check_in}
+              onChange={(event) => setSettingsForm((current) => ({ ...current, standard_check_in: event.target.value }))}
             />
             <Input
               label="Standard Check-out"
               type="time"
-              value={settingsForm.shift_end}
-              onChange={(event) => setSettingsForm((current) => ({ ...current, shift_end: event.target.value }))}
+              value={settingsForm.standard_check_out}
+              onChange={(event) => setSettingsForm((current) => ({ ...current, standard_check_out: event.target.value }))}
             />
             <Input
               label="Standard Lunch (minutes)"
