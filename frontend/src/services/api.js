@@ -1,10 +1,54 @@
 import axios from 'axios';
 
+function isDesktopRuntime() {
+  return typeof window !== 'undefined' && !!window.amsDesktop?.request;
+}
+
+function normalizeDesktopData(data) {
+  if (typeof data !== 'string') return data;
+  const trimmed = data.trim();
+  if (!trimmed) return {};
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return data;
+  }
+}
+
+async function desktopAdapter(config) {
+  const result = await window.amsDesktop.request({
+    method: String(config.method || 'get').toUpperCase(),
+    url: config.url,
+    params: config.params || {},
+    data: normalizeDesktopData(config.data),
+    responseType: config.responseType || 'json',
+  });
+
+  const response = {
+    data: result?.data ?? null,
+    status: Number(result?.status || 500),
+    statusText: '',
+    headers: result?.headers || {},
+    config,
+    request: null,
+  };
+
+  if (response.status >= 200 && response.status < 300) return response;
+
+  const error = new Error(response.data?.error || `Desktop request failed with status ${response.status}`);
+  error.config = config;
+  error.request = null;
+  error.response = response;
+  error.isAxiosError = true;
+  throw error;
+}
+
 const api = axios.create({
   baseURL: '/api',
   headers: { 'Content-Type': 'application/json' },
   timeout: 60000,
   withCredentials: true,
+  ...(isDesktopRuntime() ? { adapter: desktopAdapter } : {}),
 });
 
 api.interceptors.response.use(
