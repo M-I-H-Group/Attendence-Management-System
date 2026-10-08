@@ -7,6 +7,7 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [sessionExpiresAt, setSessionExpiresAt] = useState(null);
+  const [setupRequired, setSetupRequired] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const clearSession = useCallback(() => {
@@ -17,6 +18,16 @@ export function AuthProvider({ children }) {
 
   const refreshSession = useCallback(async () => {
     try {
+      if (window.amsDesktop?.isDesktop) {
+        const setup = await api.get('/desktop/setup-status');
+        if (setup.data?.required) {
+          setSetupRequired(true);
+          clearSession();
+          return null;
+        }
+        setSetupRequired(false);
+      }
+
       const res = await api.get('/auth/me');
       setUser(res.data.user || null);
       setSessionExpiresAt(res.data.session?.expires_at || null);
@@ -59,6 +70,16 @@ export function AuthProvider({ children }) {
 
   const login = useCallback(async (username, password) => {
     const res = await api.post('/auth/login', { username, password });
+    setSetupRequired(false);
+    setUser(res.data.user || null);
+    setSessionExpiresAt(res.data.session?.expires_at || null);
+    connectSocket();
+    return res.data.user;
+  }, []);
+
+  const setupAdmin = useCallback(async (username, password) => {
+    const res = await api.post('/desktop/setup-admin', { username, password });
+    setSetupRequired(false);
     setUser(res.data.user || null);
     setSessionExpiresAt(res.data.session?.expires_at || null);
     connectSocket();
@@ -77,10 +98,12 @@ export function AuthProvider({ children }) {
     user,
     sessionExpiresAt,
     loading,
+    setupRequired,
     login,
+    setupAdmin,
     logout,
     refreshSession,
-  }), [user, sessionExpiresAt, loading, login, logout, refreshSession]);
+  }), [user, sessionExpiresAt, loading, setupRequired, login, setupAdmin, logout, refreshSession]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
