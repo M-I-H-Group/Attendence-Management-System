@@ -38,17 +38,41 @@ export default function Employees() {
   const [deleteDialog, setDeleteDialog] = useState({ open: false, id: null, name: '' });
   const [devicePush, setDevicePush] = useState({});
   const [notice, setNotice] = useState(null);
+  const [employeePage, setEmployeePage] = useState(1);
+  const [pagination, setPagination] = useState({
+    page: 1,
+    page_size: 50,
+    total: 0,
+    total_pages: 1,
+    has_previous: false,
+    has_next: false,
+  });
+  const [directorySummary, setDirectorySummary] = useState({
+    total: 0,
+    active: 0,
+    inactive: 0,
+    device_enrolled: 0,
+  });
   const { isBs } = useDateSystem();
   const toast = useToast();
 
   async function loadEmployees() {
     try {
       setLoading(true);
-      const params = {};
+      const params = { page: employeePage, page_size: 50 };
       if (filterDept) params.department_id = filterDept;
       if (search) params.search = search;
       const res = await api.get('/employees', { params });
-      setEmployees(res.data.employees);
+      setEmployees(res.data.employees || []);
+      setPagination(res.data.pagination || {
+        page: employeePage,
+        page_size: 50,
+        total: (res.data.employees || []).length,
+        total_pages: 1,
+        has_previous: false,
+        has_next: false,
+      });
+      if (res.data.summary) setDirectorySummary(res.data.summary);
     } catch (err) {
       console.error(err);
     } finally {
@@ -66,7 +90,8 @@ export default function Employees() {
   }
 
   useEffect(() => { loadDepartments(); }, []);
-  useEffect(() => { loadEmployees(); }, [filterDept, search]);
+  useEffect(() => { setEmployeePage(1); }, [filterDept, search]);
+  useEffect(() => { loadEmployees(); }, [filterDept, search, employeePage]);
 
   function openCreate() {
     setEditingId(null);
@@ -196,9 +221,10 @@ export default function Employees() {
     }
   }
 
-  const activeCount = employees.filter(e => e.is_active).length;
-  const inactiveCount = employees.filter(e => !e.is_active).length;
-  const enrolledCount = employees.filter(e => e.device_enroll_id).length;
+  const activeCount = directorySummary.active;
+  const inactiveCount = directorySummary.inactive;
+  const enrolledCount = directorySummary.device_enrolled;
+  const employeeTotal = directorySummary.total;
 
   return (
     <div className="space-y-6">
@@ -216,13 +242,13 @@ export default function Employees() {
       />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label="Total employees" value={employees.length} accent="blue" />
+        <StatCard label="Total employees" value={employeeTotal} accent="blue" />
         <StatCard label="Active" value={activeCount} accent="green" />
         <StatCard label="Inactive" value={inactiveCount} accent="red" />
         <StatCard
           label="Device enrolled"
           value={enrolledCount}
-          sub={employees.length > 0 ? `${Math.round((enrolledCount / employees.length) * 100)}% coverage` : 'No employees'}
+          sub={employeeTotal > 0 ? `${Math.round((enrolledCount / employeeTotal) * 100)}% coverage` : 'No employees'}
           accent="indigo"
         />
       </div>
@@ -295,7 +321,9 @@ export default function Employees() {
 
       <Card
         title="Employee directory"
-        subtitle={loading ? 'Loading employees…' : `${employees.length} employee${employees.length === 1 ? '' : 's'} shown`}
+        subtitle={loading
+          ? 'Loading employees…'
+          : `${employees.length} shown · ${pagination.total} match${pagination.total === 1 ? '' : 'es'}`}
         bodyClassName="p-0"
       >
         <div className="table-wrap">
@@ -400,6 +428,31 @@ export default function Employees() {
             </tbody>
           </table>
         </div>
+        {pagination.total_pages > 1 && (
+          <div className="flex items-center justify-between gap-3 border-t border-slate-100 px-4 py-3">
+            <p className="text-xs text-slate-500">
+              Page {pagination.page} of {pagination.total_pages} · {pagination.total} matching employees
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!pagination.has_previous || loading}
+                onClick={() => setEmployeePage((page) => Math.max(1, page - 1))}
+              >
+                Previous
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!pagination.has_next || loading}
+                onClick={() => setEmployeePage((page) => page + 1)}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
       </Card>
 
       <Modal
