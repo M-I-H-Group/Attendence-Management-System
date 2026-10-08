@@ -35,6 +35,7 @@ function recordMutation({
   before,
   after,
   metadata,
+  actor,
 }) {
   if (!['update', 'delete'].includes(action)) {
     throw new Error(`Unsupported attendance audit action: ${action}`);
@@ -42,8 +43,12 @@ function recordMutation({
 
   return db().prepare(
     `INSERT INTO attendance_audit_log
-      (attendance_record_id, employee_id, action, reason, before_json, after_json, metadata_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
+      (
+        attendance_record_id, employee_id, action, reason,
+        before_json, after_json, metadata_json,
+        actor_user_id, actor_username, actor_session_id
+      )
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     attendance_record_id || null,
     employee_id,
@@ -51,7 +56,10 @@ function recordMutation({
     reason,
     toJson(snapshot(before)),
     toJson(snapshot(after)),
-    toJson(metadata || null)
+    toJson(metadata || null),
+    actor?.userId ?? null,
+    actor?.username ?? null,
+    actor?.sessionId ?? null
   );
 }
 
