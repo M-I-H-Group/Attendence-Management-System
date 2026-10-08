@@ -2142,3 +2142,224 @@ Source review completed. Consolidated automated execution remains deferred until
 
 ### Next
 Phase F — scale, durability, observability, authentication throttling, runtime/CI, and integration confidence.
+
+
+---
+
+## Phase F — Scale, durability, runtime, CI, and release confidence
+
+Implementation branch: `fix/phase-f-scale-release-confidence`  
+Base: `fix/phase-e-calendar-leave-report-consistency`
+
+### Targeted audit findings
+- AUD-030 unbounded list/report payloads
+- AUD-033 process-memory-only login throttling
+- AUD-034 unpinned Node runtime
+- AUD-035 red CI / runner infrastructure
+- AUD-036 missing high-risk integration coverage
+
+### Implemented — scale bounds
+- added shared pagination helpers
+- public Employees API is paginated with:
+  - page
+  - page_size
+  - total
+  - total_pages
+  - previous/next flags
+- Employees UI uses 50-row pages, preserves global directory KPIs, and resets to page 1 when filters change
+- public raw Attendance API is paginated with total/check-in/check-out/employee counts
+- Records raw-punch UI uses 250-row pages and displays totals from the backend instead of page-local counts
+- Records employee/matrix browser analysis is bounded to 5,000 punches; larger result sets show an explicit warning and direct users to reports/exports
+- Attendance employee metadata fetch is bounded to 5,000 employees
+- explicit Pull Logs still processes every fetched terminal event for ingestion/idempotency, but the browser response is capped to the latest 2,000 records by default
+- Pull Logs response now includes total/truncated/limit metadata and the Devices UI tells the user when a large device history is truncated for display
+- report/monthly/export ranges are limited to 366 days by default (configurable through `REPORT_MAX_RANGE_DAYS`, bounded 31–3660)
+- report/export punch volume is limited to 100,000 rows by default (configurable through `REPORT_MAX_ROWS`, bounded 1,000–1,000,000)
+- oversized reports fail clearly instead of attempting an unbounded in-memory Excel/CSV build
+
+### Implemented — persistence durability
+The Phase A atomic temp/backup file protocol remains in place.
+
+Phase F strengthens it further:
+- every mutation outside a transaction is exported to disk immediately
+- transaction writes remain in memory until COMMIT
+- COMMIT persists the complete committed database image atomically
+- ROLLBACK persists the rolled-back state if the wrapper is dirty
+- the 3-second autosave remains only a safety net
+- this materially narrows the crash-loss window without changing database technology during the remediation cycle
+
+### Implemented — authentication throttle durability
+- login throttle state moved from an in-process `Map` into `auth_login_attempts`
+- failed-attempt/blocked-until state survives backend restart
+- successful authentication clears the persisted client throttle
+- stale attempts are periodically cleaned during login
+- this is durable for the current single-backend-instance deployment
+- multi-instance deployment is still out of scope because the current sql.js database itself is not a safe shared multi-writer store; a shared limiter/WAF or database migration is required before horizontal backend scaling
+
+### Implemented — runtime standardization
+Supported runtime contract:
+- Node.js `>=22.12.0 <23`
+- `.nvmrc` = `22.12.0`
+- root/backend/frontend `package.json` engines aligned
+- root/backend/frontend lockfile root metadata aligned
+- GitHub Actions uses Node `22.12.0`
+- README documents the same requirement
+
+Reason:
+- Vite 8 on this repository requires Node 22.12+ on the Node 22 line
+- backend/device testing and frontend tooling should use one production major
+
+### Implemented — CI workflow coverage
+`.github/workflows/ci.yml` now runs on:
+- master
+- feature/**
+- fix/**
+- security/**
+- ux/**
+- pull requests to master
+- manual workflow dispatch
+
+Backend and frontend jobs have 15-minute job timeouts and use the pinned Node runtime.
+
+### AUD-035 current status — external runner infrastructure remains unresolved
+The new Phase F pushes successfully trigger AMS CI, proving the workflow branch filters are fixed.
+
+However, inspected Phase F runs still fail before executing any step:
+- backend: `steps: []`
+- frontend: `steps: []`
+- `runner_id: 0`
+- `runner_name: ""`
+
+This is the same runner/account/infrastructure class of failure found during the audit, not an application test failure. No application-code workaround is appropriate.
+
+Action required later in GitHub:
+- inspect Actions availability/billing/runner policy for the organization/repository
+- rerun AMS CI after runner execution is restored
+- require a green run on the exact merge/deployment commit
+
+### Regression/integration coverage added in Phase F
+`backend/test/phaseFReleaseConfidence.test.js` covers:
+- pagination bounds/metadata
+- report date-range bounds
+- committed sql.js data visible on disk before process shutdown
+- persisted login-throttle state across separate backend processes
+
+`backend/test/authIntegration.test.js` starts the real AMS server against a temporary database and covers:
+- health/startup
+- bootstrap admin
+- login
+- authenticated protected API
+- authenticated Socket.IO namespace handshake
+- logout
+- protected API rejection after logout
+- Socket.IO rejection with the revoked session
+
+Earlier remediation phases already added coverage for:
+- employee history preservation
+- raw IoT staging/idempotency
+- device-scoped mapping reconciliation
+- canonical realtime DTO
+- lifecycle persistence
+- nullable employee clearing
+- strict attendance mutation contracts
+- authenticated audit actor
+- recurring holidays
+- transactional derived-leave rebuild
+- missing-hire-date behavior
+- export midnight boundary
+
+### Deployment smoke runbook
+Added:
+- `docs/DEPLOYMENT_SMOKE_TEST.md`
+
+It contains:
+- Node/runtime check
+- database backup command
+- backend test commands
+- frontend lint/build commands
+- auth/session smoke cases
+- employee history preservation case
+- attendance-domain cases
+- holiday/leave/report cases
+- pagination/scale cases
+- real K40 direct-mode checks
+- bridge-mode checks
+- production deployment gate
+
+### Verification status
+Source-level consistency review completed.
+
+Not claimed as verified:
+- local backend test suite has not been run by the user on this full remediation chain
+- frontend lint/build has not been run by the user on this full remediation chain
+- GitHub CI cannot currently execute jobs because runner assignment is failing before step 1
+- real K40 hardware verification remains deferred because hardware is unavailable
+
+### Exact local verification commands when ready
+
+```powershell
+cd E:\AMS
+node --version
+git status
+git branch --show-current
+
+cd E:\AMS\backend
+npm ci
+npm test
+
+cd E:\AMS\frontend
+npm ci
+npm run lint
+npm run build
+
+cd E:\AMS
+npm run verify
+```
+
+Expected runtime:
+- Node `v22.12.0` or another supported Node 22.x version >= 22.12.0
+
+Then follow:
+- `docs/DEPLOYMENT_SMOKE_TEST.md`
+
+### Real K40 verification deferred
+Required later:
+- Connect -> realtime
+- real biometric punch -> exactly one attendance row
+- Pull Logs during realtime -> no duplicate/crash
+- outage -> recovery
+- Disconnect remains disconnected
+- restart respects persisted lifecycle state
+- endpoint edit reconnect
+- bridge command isolation if bridge mode is used
+
+### Branch chain
+The remediation branches are intentionally cumulative:
+
+1. `fix/phase-a-data-preservation-iot-evidence`
+2. `fix/phase-b-iot-contract-realtime`
+3. `fix/phase-c-device-lifecycle-bridge-reliability`
+4. `fix/phase-d-attendance-domain-consistency`
+5. `fix/phase-e-calendar-leave-report-consistency`
+6. `fix/phase-f-scale-release-confidence`
+
+Phase F contains all earlier remediation commits because every phase was based on the previous phase.
+
+### Merge policy
+Do not merge yet.
+
+After local software verification and later K40 verification:
+- review the phase diffs in order
+- either merge the sequential phase PRs, or merge the final cumulative Phase F branch after confirming its ancestry/diff
+- rerun CI on the exact candidate commit once GitHub runner execution is restored
+- do not deploy until CI/software smoke tests are green and the K40-specific section has been completed
+
+### Current remediation conclusion
+Application-code remediation for audit findings A-F is implemented on the cumulative branch.
+
+The remaining blockers are verification/operations, not another planned product phase:
+1. run local backend tests
+2. run frontend lint/build
+3. restore GitHub Actions runner execution and obtain a green run
+4. perform the deferred real-K40 smoke tests
+5. only then merge/deploy
