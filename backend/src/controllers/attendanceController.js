@@ -21,6 +21,10 @@ const {
 const { buildDaySummary } = require('../services/attendanceDayService');
 const { isPresentLike } = require('../services/dayStatus');
 const { normalizePagination, paginationMeta } = require('../services/pagination');
+const {
+  getFormattedAttendance,
+  saveFormattedSelection,
+} = require('../services/formattedAttendanceService');
 
 async function resyncEmployee(employeeId, anchorStart, anchorEnd) {
   try { await syncEmployee(employeeId, { anchorStart, anchorEnd }); } catch (err) { console.error('Sandwich resync failed:', err.message); }
@@ -39,6 +43,50 @@ function nextDay(dateStr) {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(y, m - 1, d + 1);
   return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+}
+
+async function getFormattedAttendanceTable(req, res) {
+  try {
+    const { from, to, employee_id, department_id, sort_by, sort_dir } = req.query;
+    const payload = getFormattedAttendance({
+      from,
+      to,
+      employeeId: employee_id ? Number(employee_id) : null,
+      departmentId: department_id ? Number(department_id) : null,
+      sortBy: sort_by,
+      sortDir: sort_dir,
+    });
+    res.json(payload);
+  } catch (error) {
+    console.error('Formatted attendance error:', error);
+    res.status(error.statusCode || 500).json({ error: error.message || 'Internal server error' });
+  }
+}
+
+async function putFormattedAttendanceSelection(req, res) {
+  try {
+    const employeeId = Number(req.body?.employee_id);
+    const date = String(req.body?.date || '');
+    if (!Number.isSafeInteger(employeeId) || employeeId <= 0) {
+      return res.status(400).json({ error: 'A valid employee_id is required.' });
+    }
+
+    const record = saveFormattedSelection({
+      employeeId,
+      date,
+      values: {
+        check_in: req.body?.check_in,
+        out1: req.body?.out1,
+        in2: req.body?.in2,
+        out2: req.body?.out2,
+      },
+    });
+
+    res.json({ message: 'Attendance mapping saved', record });
+  } catch (error) {
+    console.error('Formatted attendance selection error:', error);
+    res.status(error.statusCode || 500).json({ error: error.message || 'Internal server error' });
+  }
 }
 
 async function listAttendance(req, res) {
@@ -455,6 +503,8 @@ async function syncFromDevice(req, res) {
 }
 
 module.exports = {
+  getFormattedAttendanceTable,
+  putFormattedAttendanceSelection,
   listAttendance, getDailySummary, getPunctualitySummary,
   listDayStatuses, setDayStatus, addAttendance, updateAttendance,
   deleteAttendance, bulkMarkAttendance, bulkDeleteAttendance,
