@@ -276,7 +276,7 @@ function runMigrations() {
   // Seed default settings if empty
   const count = getDb().prepare('SELECT COUNT(*) as cnt FROM system_settings').get();
   if (count.cnt === 0) {
-    const { DEFAULT_SETTINGS } = require('./services/settings');
+    const { DEFAULT_SETTINGS } = require('./settings');
     const database = getDb();
     const insert = database.prepare(
       'INSERT OR IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, ?)'
