@@ -326,8 +326,8 @@ function registerIpc() {
 
   ipcMain.handle('ams:gateway-pairing', async () => {
     try {
-      await gatewayManager.createPairingCode();
-      return { ok: true };
+      const pairing = await gatewayManager.createPairingCode();
+      return { ok: true, pairing };
     } catch (error) {
       return { ok: false, error: error.message || 'Unable to create a pairing code.' };
     }
@@ -335,8 +335,8 @@ function registerIpc() {
 
   ipcMain.handle('ams:remote-pair', async (_event, code) => {
     try {
-      remoteGatewayClient.claimPairingCode(code);
-      return { ok: true };
+      const pairing = await remoteGatewayClient.claimPairingCode(code);
+      return { ok: true, pairing };
     } catch (error) {
       return { ok: false, error: error.message || 'Unable to claim the pairing code.' };
     }
