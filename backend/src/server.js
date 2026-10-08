@@ -410,10 +410,22 @@ function runMigrations() {
   const count = getDb().prepare('SELECT COUNT(*) as cnt FROM system_settings').get();
   if (count.cnt === 0) {
     const { DEFAULT_SETTINGS } = require('./services/settings');
-    const insert = getDb().prepare('INSERT OR IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, ?)');
-    for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
-      insert.run(key, String(value));
+    const database = getDb();
+    const insert = database.prepare(
+      'INSERT OR IGNORE INTO system_settings (setting_key, setting_value) VALUES (?, ?)'
+    );
+
+    database.exec('BEGIN');
+    try {
+      for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
+        insert.run(key, String(value));
+      }
+      database.exec('COMMIT');
+    } catch (error) {
+      try { database.exec('ROLLBACK'); } catch (_) {}
+      throw error;
     }
+
     console.log('Default settings seeded');
   }
 
