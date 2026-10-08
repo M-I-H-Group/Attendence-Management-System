@@ -7,6 +7,12 @@ contextBridge.exposeInMainWorld('amsDesktop', Object.freeze({
   request: (request) => ipcRenderer.invoke('ams:request', request),
   runtime: () => ipcRenderer.invoke('ams:runtime'),
   getDeviceStatuses: () => ipcRenderer.invoke('ams:device-statuses'),
+  gatewayStatus: () => ipcRenderer.invoke('ams:gateway-status'),
+  updateGatewayConfig: (config) => ipcRenderer.invoke('ams:gateway-config', config),
+  createGatewayPairingCode: () => ipcRenderer.invoke('ams:gateway-pairing'),
+  pairRemoteGateway: (code) => ipcRenderer.invoke('ams:remote-pair', code),
+  remoteGateways: () => ipcRenderer.invoke('ams:remote-gateways'),
+  remoteCommand: (request) => ipcRenderer.invoke('ams:remote-command', request),
   importExistingDatabase: () => ipcRenderer.invoke('ams:import-database'),
   onEvent: (listener) => {
     if (typeof listener !== 'function') return;
