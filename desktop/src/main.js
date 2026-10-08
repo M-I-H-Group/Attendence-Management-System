@@ -1,7 +1,6 @@
-const { app, BrowserWindow, ipcMain, net, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
 
 const APP_NAME = 'AMS Desktop';
 let mainWindow = null;
@@ -61,6 +60,25 @@ function resolveFrontendFile(requestUrl) {
   return path.join(dist, 'index.html');
 }
 
+function contentTypeFor(filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  return ({
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.mjs': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.ico': 'image/x-icon',
+    '.woff': 'font/woff',
+    '.woff2': 'font/woff2',
+  })[ext] || 'application/octet-stream';
+}
+
 async function registerAppProtocol() {
   protocol.handle('ams', async (request) => {
     const filePath = resolveFrontendFile(request.url);
@@ -70,7 +88,16 @@ async function registerAppProtocol() {
         headers: { 'content-type': 'text/plain; charset=utf-8' },
       });
     }
-    return net.fetch(pathToFileURL(filePath).toString());
+
+    const body = fs.readFileSync(filePath);
+    const immutableAsset = filePath.includes(`${path.sep}assets${path.sep}`);
+    return new Response(body, {
+      status: 200,
+      headers: {
+        'content-type': contentTypeFor(filePath),
+        'cache-control': immutableAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
+      },
+    });
   });
 }
 
