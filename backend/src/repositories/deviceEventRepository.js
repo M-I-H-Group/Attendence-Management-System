@@ -21,17 +21,17 @@ function createIngestKey(record, deviceConfig, normalizedCheckTime) {
   const deviceId = stringValue(deviceConfig?.id);
   const deviceRecordId = record?.deviceRecordId ?? record?.uid ?? null;
 
-  const identity = deviceRecordId !== null && deviceRecordId !== undefined && String(deviceRecordId) !== ''
-    ? ['zk', deviceId, 'uid', stringValue(deviceRecordId)]
-    : [
-        'zk',
-        deviceId,
-        'event',
-        stringValue(record?.enrollId),
-        stringValue(normalizedCheckTime),
-        stringValue(record?.inOutMode ?? record?.state),
-        stringValue(record?.verifyMode ?? record?.type),
-      ];
+  const identity = [
+    'zk',
+    deviceId,
+    'event',
+    stringValue(record?.enrollId),
+    stringValue(normalizedCheckTime),
+    stringValue(record?.inOutMode ?? record?.state),
+    stringValue(record?.verifyMode ?? record?.type),
+    'uid',
+    stringValue(deviceRecordId),
+  ];
 
   return crypto.createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 }
