@@ -627,6 +627,46 @@ function getFormattedAttendance({ from, to, employeeId, departmentId, sortBy, so
   };
 }
 
+function releaseAttendanceRecordSelection(recordId) {
+  const id = Number(recordId);
+  if (!Number.isSafeInteger(id) || id <= 0) return 0;
+
+  const rows = db().prepare(
+    `SELECT * FROM attendance_slot_selections
+      WHERE check_in_record_id = ?
+         OR out1_record_id = ?
+         OR in2_record_id = ?
+         OR out2_record_id = ?`
+  ).all(id, id, id, id);
+
+  let changed = 0;
+  for (const row of rows) {
+    const next = {
+      check_in: Number(row.check_in_record_id) === id ? -1 : Number(row.check_in_record_id),
+      out1: Number(row.out1_record_id) === id ? -1 : Number(row.out1_record_id),
+      in2: Number(row.in2_record_id) === id ? -1 : Number(row.in2_record_id),
+      out2: Number(row.out2_record_id) === id ? -1 : Number(row.out2_record_id),
+    };
+
+    if (SLOT_DEFS.every(([slot]) => next[slot] === -1)) {
+      db().prepare('DELETE FROM attendance_slot_selections WHERE id = ?').run(row.id);
+    } else {
+      db().prepare(
+        `UPDATE attendance_slot_selections
+            SET check_in_record_id = ?,
+                out1_record_id = ?,
+                in2_record_id = ?,
+                out2_record_id = ?,
+                updated_at = datetime('now')
+          WHERE id = ?`
+      ).run(next.check_in, next.out1, next.in2, next.out2, row.id);
+    }
+    changed += 1;
+  }
+
+  return changed;
+}
+
 function saveFormattedSelection({ employeeId, date, values }) {
   const range = validateFormattedRange(date, date);
   if (!range.valid) throw Object.assign(new Error(range.error), { statusCode: 400 });
@@ -682,9 +722,11 @@ module.exports = {
   fmtDuration,
   cleanPunches,
   calculateDiffs,
+  halfDayCalc,
   computeTotals,
   sortFormattedRecords,
   validateFormattedRange,
   getFormattedAttendance,
   saveFormattedSelection,
+  releaseAttendanceRecordSelection,
 };
