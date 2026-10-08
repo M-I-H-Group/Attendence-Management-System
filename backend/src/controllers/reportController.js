@@ -75,6 +75,27 @@ function nextDay(dateStr) {
   return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
 }
 
+
+function resolveExportRange({ date, from, to, startDate, endDate } = {}) {
+  const rawStart = startDate || from || date || null;
+  const rawEnd = endDate || to || date || null;
+  if (!rawStart || !rawEnd) return null;
+
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
+  const startIsDate = dateOnly.test(rawStart);
+  const endIsDate = dateOnly.test(rawEnd);
+
+  const start = startIsDate ? rawStart + ' 00:00:00' : rawStart;
+  const endExclusive = endIsDate ? nextDay(rawEnd) + ' 00:00:00' : rawEnd;
+
+  return {
+    start,
+    endExclusive,
+    startDateKey: startIsDate ? rawStart : dateToStr(rawStart),
+    endDateKey: endIsDate ? rawEnd : dateToStr(rawEnd),
+  };
+}
+
 // Join date (hire_date, falling back to creation date) as an ISO date string.
 function employeeJoinStr(empRow) {
   if (empRow.hire_date) {
@@ -307,20 +328,16 @@ async function exportAttendance(req, res) {
     const exportFormat = format === 'csv' ? 'csv' : 'xlsx';
     const exportData = data === 'raw' ? 'raw' : data === 'organized' ? 'organized' : 'both';
 
-    // Date-only values ("YYYY-MM-DD") are treated as whole days so the upper
-    // bound always reaches the end of that day instead of only 00:00:00.
-    const normalizeBoundary = (v, boundary) => {
-      if (v && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) {
-        return v + (boundary === 'end' ? ' 23:59:59' : ' 00:00:00');
-      }
-      return v;
-    };
-    const effectiveStart = normalizeBoundary(startDate || from || (date ? date + ' 00:00:00' : null), 'start');
-    const effectiveEnd = normalizeBoundary(endDate || to || (date ? nextDay(date) + ' 00:00:00' : null), 'end');
-
-    if (!effectiveStart || !effectiveEnd) {
+    const range = resolveExportRange({ date, from, to, startDate, endDate });
+    if (!range) {
       return res.status(400).json({ error: 'Date range is required. Use startDate & endDate or date.' });
     }
+    const {
+      start: effectiveStart,
+      endExclusive: effectiveEnd,
+      startDateKey: effectiveStartDate,
+      endDateKey: effectiveEndDate,
+    } = range;
 
     const globalSettings = getCachedSettings();
 
@@ -339,7 +356,7 @@ async function exportAttendance(req, res) {
       FROM attendance_records ar
       JOIN employees e ON ar.employee_id = e.id
       LEFT JOIN departments d ON e.department_id = d.id
-      WHERE ar.check_time >= ? AND ar.check_time <= ?
+      WHERE ar.check_time >= ? AND ar.check_time < ?
     `;
     const rawParams = [effectiveStart, effectiveEnd];
     const selfId = await selfEmployeeId(req);
@@ -424,8 +441,8 @@ async function exportAttendance(req, res) {
        WHERE (is_sandwich = 1 OR (status = 'approved' AND auto_generated = 0))
          AND start_date <= ? AND end_date >= ?`
     ).all(
-      effectiveEnd ? effectiveEnd.split(' ')[0] : '',
-      effectiveStart ? effectiveStart.split(' ')[0] : ''
+      effectiveEndDate,
+      effectiveStartDate
     );
     const leaveDates = {};
     leaves.forEach(l => {
@@ -439,7 +456,7 @@ async function exportAttendance(req, res) {
     // Day-status corrections override raw punch classification
     const corrections = db().prepare(
       'SELECT employee_id, date, status FROM attendance_day_status WHERE date >= ? AND date <= ?'
-    ).all(effectiveStart.split(' ')[0], effectiveEnd.split(' ')[0]);
+    ).all(effectiveStartDate, effectiveEndDate);
     const correctionsByKey = {};
     corrections.forEach(c => { correctionsByKey[`${c.employee_id}|${dateToStr(c.date)}`] = c.status; });
 
@@ -539,8 +556,8 @@ async function exportAttendance(req, res) {
       };
     });
 
-    const fnDate = effectiveStart.split(' ')[0];
-    const fnDateEnd = effectiveEnd.split(' ')[0];
+    const fnDate = effectiveStartDate;
+    const fnDateEnd = effectiveEndDate;
 
     if (exportFormat === 'csv') {
       // Summary CSV
@@ -850,4 +867,4 @@ async function exportMonthlySummary(req, res) {
   }
 }
 
-module.exports = { getMonthlySummary, exportAttendance, exportMonthlySummary };
+module.exports = { getMonthlySummary, exportAttendance, exportMonthlySummary, resolveExportRange };
