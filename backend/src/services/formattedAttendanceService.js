@@ -1,5 +1,5 @@
 const { getDb } = require('../config/database');
-const { getCachedSettings, getEmployeeShift } = require('./settings');
+const { getCachedSettings } = require('./settings');
 const { adToBs } = require('../utils/bikramSambat');
 const { daySpan } = require('./pagination');
 
@@ -331,7 +331,8 @@ function buildFormattedRecord(records, selection, settings) {
   if (!records.length) return null;
   const first = records[0];
   const date = String(first.check_time).slice(0, 10);
-  const shift = getEmployeeShift(first, settings);
+  const standardCheckIn = settings.formatted_standard_check_in || '10:00';
+  const standardCheckOut = settings.formatted_standard_check_out || '18:00';
   const correctionWindow = Math.max(0, Number(settings.formatted_correction_window_minutes || 10));
   const standardLunch = Math.max(0, Number(settings.standard_lunch_minutes || 30));
   const autoResult = cleanPunches(records, correctionWindow);
@@ -397,12 +398,12 @@ function buildFormattedRecord(records, selection, settings) {
     attendanceMode = 'half_day_in2';
     attendanceFraction = 0.5;
     incomplete = false;
-    calc = halfDayCalc(in2, out2, shift.shift_start, shift.shift_end, standardLunch);
+    calc = halfDayCalc(in2, out2, standardCheckIn, standardCheckOut, standardLunch);
   } else if (halfDayIn1) {
     attendanceMode = 'half_day_in1';
     attendanceFraction = 0.5;
     incomplete = false;
-    calc = halfDayCalc(checkIn, out1, shift.shift_start, shift.shift_end, standardLunch);
+    calc = halfDayCalc(checkIn, out1, standardCheckIn, standardCheckOut, standardLunch);
   } else if (checkIn && out1 && in2 && out2) {
     attendanceMode = 'full_day';
     attendanceFraction = 1;
@@ -412,8 +413,8 @@ function buildFormattedRecord(records, selection, settings) {
       out1,
       in2,
       out2,
-      shiftStart: shift.shift_start,
-      shiftEnd: shift.shift_end,
+      shiftStart: standardCheckIn,
+      shiftEnd: standardCheckOut,
       standardLunchMinutes: standardLunch,
     }) || emptyCalc();
   }
@@ -437,8 +438,8 @@ function buildFormattedRecord(records, selection, settings) {
     date,
     date_bs: bsDate,
     day,
-    shift_start: shift.shift_start,
-    shift_end: shift.shift_end,
+    shift_start: standardCheckIn,
+    shift_end: standardCheckOut,
     standard_lunch_minutes: standardLunch,
     check_in: timeLabel(checkIn),
     out1: timeLabel(out1),
@@ -607,8 +608,8 @@ function getFormattedAttendance({ from, to, employeeId, departmentId, sortBy, so
     total_row: totals,
     exceptions,
     settings: {
-      shift_start: settings.shift_start,
-      shift_end: settings.shift_end,
+      standard_check_in: settings.formatted_standard_check_in || '10:00',
+      standard_check_out: settings.formatted_standard_check_out || '18:00',
       standard_lunch_minutes: Number(settings.standard_lunch_minutes || 30),
       correction_window_minutes: Number(settings.formatted_correction_window_minutes || 10),
     },
