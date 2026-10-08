@@ -7,7 +7,8 @@
   "scripts": {
     "build:main": "node scripts/build-main.js",
     "start": "npm run build:main && electron .",
-    "dist:win": "npm run build:main && electron-builder --win nsis"
+    "dist:win": "npm run build:main && electron-builder --win nsis",
+    "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer/app.js && npm run build:main"
   },
   "dependencies": {
     "ws": "^8.21.3",
