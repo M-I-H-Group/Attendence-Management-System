@@ -6,7 +6,12 @@ const deviceRepository = require('../repositories/deviceRepository');
 const connectionManager = require('../services/device/connectionManager');
 const bridgeHub = require('../services/device/bridgeHub');
 const { getCachedSettings } = require('../services/settings');
-const { startAutoSync, stopAutoSync, getAutoSyncStatus } = require('../services/device/syncService');
+const {
+  startAutoSync,
+  stopAutoSync,
+  getAutoSyncStatus,
+  getDeviceOperationStatus,
+} = require('../services/device/syncService');
 const { parseId, isValidIp } = require('../utils/validate');
 const { testConnection, normalizePort, getDeviceInformation, managedConnectionTestResult } = require('../services/device/deviceDiagnostics');
 
@@ -99,6 +104,7 @@ async function listDevices(req, res) {
       ...d,
       is_online: connectionManager.getStatus(d.id).online,
       sync_status: getAutoSyncStatus(d.id),
+      operation_status: getDeviceOperationStatus(d.id),
       connection_status: connectionManager.getStatus(d.id).status,
     }));
     res.json({ devices: status });
@@ -194,12 +200,22 @@ async function connectDevice(req, res) {
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
     deviceRepository.setAutoSyncEnabled(id, true);
     const result = await connectionManager.connect(id);
-    await startAutoSync(id);
+
+    // A user-initiated Connect should confirm the device session promptly.
+    // Start realtime without blocking the response on a full historical pull.
+    let lifecycle_warning = null;
+    try {
+      await startAutoSync(id, { skipInitialRecovery: true });
+    } catch (error) {
+      lifecycle_warning = `Device connected, but realtime startup failed: ${error.message}`;
+      console.warn(`[DeviceController] Realtime startup failed device=${id}: ${error.message}`);
+    }
+
     const status = connectionManager.getStatus(id);
-    res.json({ message: 'Device connected', status, result });
+    res.json({ message: 'Device connected', status, result, lifecycle_warning });
   } catch (error) {
     console.error('Connect device error:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    res.status(503).json({ error: error.message || 'Unable to connect to the device.' });
   }
 }
 
@@ -239,7 +255,11 @@ async function deviceStatus(req, res) {
     const id = parseId(req.params.id);
     if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
     const status = connectionManager.getStatus(id);
-    res.json({ status });
+    res.json({
+      status,
+      sync_status: getAutoSyncStatus(id),
+      operation_status: getDeviceOperationStatus(id),
+    });
   } catch (error) {
     console.error('Device status error:', error);
     res.status(500).json({ error: 'Internal server error' });
