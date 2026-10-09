@@ -46,6 +46,7 @@ export default function Devices() {
   const [logSummary, setLogSummary] = useState(null);
   const [empSummary, setEmpSummary] = useState([]);
   const [syncResult, setSyncResult] = useState(null);
+  const [pullTimings, setPullTimings] = useState(null);
   const [liveFeed, setLiveFeed] = useState([]);
   const [sortField, setSortField] = useState('checkTime');
   const [sortDir, setSortDir] = useState('desc');
@@ -286,6 +287,7 @@ export default function Devices() {
         } : current);
         setDeviceLogs([]);
         setSyncResult(null);
+        setPullTimings(null);
         setLogSummary(null);
         setEmpSummary([]);
       }
@@ -295,13 +297,14 @@ export default function Devices() {
   }
 
   async function handlePullLogs(device) {
-    setPulling(true); setDeviceLogs([]); setSyncResult(null); setLogSummary(null); setEmpSummary([]);
+    setPulling(true); setDeviceLogs([]); setSyncResult(null); setPullTimings(null); setLogSummary(null); setEmpSummary([]);
     try {
       const res = await api.get(`/devices/${device.id}/pull-logs`, { timeout: 300000 });
       setDeviceLogs(res.data.records || []);
       setLogSummary(res.data.summary || null);
       setEmpSummary(res.data.employeeSummary || []);
       if (res.data.sync) setSyncResult(res.data.sync);
+      setPullTimings(res.data.timings || null);
       setDeviceSection('activity');
       const imported = res.data.sync?.imported || 0;
       const unmatched = res.data.sync?.unmatched || 0;
@@ -333,6 +336,7 @@ export default function Devices() {
     setLogSummary(null);
     setEmpSummary([]);
     setSyncResult(null);
+    setPullTimings(null);
     setFilterType('');
     setFilterDate('');
     setFilterSearch('');
@@ -786,6 +790,14 @@ export default function Devices() {
                                 ? `${deviceLogs.length} logs loaded · ${dateRange || 'date range unavailable'}`
                                 : 'Pull logs explicitly when you want to read and sync attendance from the terminal.'}
                             </p>
+                            {pullTimings?.total_ms != null && (
+                              <p className="mt-1 text-[11px] text-slate-400">
+                                Last pull: {(pullTimings.total_ms / 1000).toFixed(1)}s total
+                                {' · '}K40 read {(Number(pullTimings.read_ms || 0) / 1000).toFixed(1)}s
+                                {' · '}local processing {(Number(pullTimings.process_ms || 0) / 1000).toFixed(1)}s
+                                {' · '}restore {(Number(pullTimings.restore_ms || 0) / 1000).toFixed(1)}s
+                              </p>
+                            )}
                           </div>
                           {activeDevice.is_online && (
                             <Button variant="secondary" size="sm" onClick={() => handlePullLogs(activeDevice)} loading={pulling}>
@@ -822,11 +834,25 @@ export default function Devices() {
                             <div className={`border-b px-5 py-3 text-sm ${syncResult.unmatched > 0
                               ? 'border-amber-100 bg-amber-50 text-amber-800'
                               : 'border-emerald-100 bg-emerald-50 text-emerald-700'}`}>
-                              Synced {syncResult.imported} new record{syncResult.imported === 1 ? '' : 's'}.
-                              {syncResult.skipped > 0 ? ` ${syncResult.skipped} duplicate record${syncResult.skipped === 1 ? '' : 's'} skipped.` : ''}
-                              {syncResult.unmatched > 0 ? ` ${syncResult.unmatched} record${syncResult.unmatched === 1 ? '' : 's'} had no device-specific employee mapping.` : ''}
-                              {syncResult.unknown_state > 0 ? ` ${syncResult.unknown_state} record${syncResult.unknown_state === 1 ? '' : 's'} had an unknown device state and was quarantined.` : ''}
-                              {syncResult.errors > 0 ? ` ${syncResult.errors} record${syncResult.errors === 1 ? '' : 's'} failed to import and remain staged for retry.` : ''}
+                              <div className="flex flex-wrap items-center justify-between gap-3">
+                                <p>
+                                  Synced {syncResult.imported} new record{syncResult.imported === 1 ? '' : 's'}.
+                                  {syncResult.skipped > 0 ? ` ${syncResult.skipped} duplicate record${syncResult.skipped === 1 ? '' : 's'} skipped.` : ''}
+                                  {syncResult.unmatched > 0 ? ` ${syncResult.unmatched} record${syncResult.unmatched === 1 ? '' : 's'} had no device-specific employee mapping.` : ''}
+                                  {syncResult.unknown_state > 0 ? ` ${syncResult.unknown_state} record${syncResult.unknown_state === 1 ? '' : 's'} had an unknown device state and was quarantined.` : ''}
+                                  {syncResult.errors > 0 ? ` ${syncResult.errors} record${syncResult.errors === 1 ? '' : 's'} failed to import and remain staged for retry.` : ''}
+                                </p>
+                                {syncResult.unmatched > 0 && (
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="secondary"
+                                    onClick={() => setDeviceSection('users')}
+                                  >
+                                    Map device users
+                                  </Button>
+                                )}
+                              </div>
                             </div>
                           )}
 
