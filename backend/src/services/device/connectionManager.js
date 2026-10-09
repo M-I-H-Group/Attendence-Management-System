@@ -156,7 +156,7 @@ class ConnectionManager {
     if (entry?.connector) {
       try { await entry.connector.disconnect(); } catch (_) {}
     }
-    removeConnector(deviceId);
+    removeConnector(deviceId, { disconnect: false });
     this._emit(STATUS_EVENT, { deviceId, deviceName: name, status: 'disconnected' });
     console.info(`[ConnectionManager] Disconnected device=${deviceId}`);
   }
@@ -256,7 +256,7 @@ class ConnectionManager {
     if (connector) {
       try { await connector.disconnect(); } catch (_) {}
     }
-    removeConnector(deviceId);
+    removeConnector(deviceId, { disconnect: false });
     this._emit(STATUS_EVENT, { deviceId, deviceName: entry.config?.name || null, status: 'offline', error: entry.lastError });
     this._scheduleReconnect(deviceId);
   }
