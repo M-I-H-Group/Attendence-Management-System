@@ -40,6 +40,17 @@ function getByKey(ingestKey) {
   return db().prepare('SELECT * FROM raw_device_events WHERE ingest_key = ?').get(ingestKey) || null;
 }
 
+function listUnmatchedForDeviceUser(deviceId, deviceUserId) {
+  return db().prepare(`
+    SELECT *
+      FROM raw_device_events
+     WHERE device_id = ?
+       AND CAST(enroll_id AS TEXT) = ?
+       AND ingest_status = 'unmatched'
+     ORDER BY normalized_check_time ASC, id ASC
+  `).all(deviceId, String(deviceUserId));
+}
+
 function stage(record, deviceConfig, normalizedCheckTime) {
   const ingestKey = createIngestKey(record, deviceConfig, normalizedCheckTime);
   const existing = getByKey(ingestKey);
@@ -112,6 +123,7 @@ function markStatus(ingestKey, status, {
 module.exports = {
   createIngestKey,
   getByKey,
+  listUnmatchedForDeviceUser,
   stage,
   markStatus,
 };

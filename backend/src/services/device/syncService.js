@@ -447,6 +447,63 @@ async function processDeviceLogs(logs, deviceConfig, settings, {
   };
 }
 
+async function reprocessUnmatchedEventsForDeviceUser(deviceId, deviceUserId, {
+  settings = getCachedSettings(),
+  timezone = null,
+} = {}) {
+  const deviceConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
+  if (!deviceConfig) throw Object.assign(new Error('Device not found'), { statusCode: 404 });
+
+  const staged = deviceEventRepository.listUnmatchedForDeviceUser(deviceId, deviceUserId);
+  const logs = [];
+  let invalidPayloads = 0;
+
+  for (const event of staged) {
+    try {
+      const payload = JSON.parse(String(event.raw_payload || ''));
+      if (!payload || typeof payload !== 'object') throw new Error('Invalid staged payload');
+      logs.push(payload);
+    } catch (error) {
+      invalidPayloads += 1;
+      deviceEventRepository.markStatus(event.ingest_key, 'error', {
+        errorMessage: 'Stored device event could not be read for reconciliation.',
+      });
+    }
+  }
+
+  if (logs.length === 0) {
+    return {
+      retried: staged.length,
+      imported: 0,
+      duplicate: 0,
+      unmatched: 0,
+      invalid: invalidPayloads,
+      errors: invalidPayloads,
+    };
+  }
+
+  const effectiveSettings = {
+    ...(settings || {}),
+    timezone: timezone || settings?.timezone || 'Asia/Kathmandu',
+  };
+  const processed = await processDeviceLogs(logs, deviceConfig, effectiveSettings);
+  if (processed.importedRecords.length > 0) {
+    try {
+      await resyncPunchedEmployees(processed.importedRecords);
+    } catch (error) {
+      console.error(`[SyncService] Reconciled attendance sandwich sync failed device=${deviceId}:`, error.message);
+    }
+  }
+
+  return {
+    retried: staged.length,
+    ...processed.sync,
+    invalid: invalidPayloads,
+    errors: processed.sync.errors + invalidPayloads,
+    timezone: effectiveSettings.timezone,
+  };
+}
+
 async function pullLogsFromDevice(deviceId) {
   const deviceConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
   if (!deviceConfig) return { success: false, error: 'Device not found' };
@@ -916,5 +973,5 @@ module.exports = {
   importAttendanceFromDevice, startAutoSync, stopAutoSync,
   getAutoSyncStatus, getDeviceOperationStatus, restartAutoSync, shutdown,
   // Exported for isolated contract/integration regression tests.
-  syncSingleRecord, processDeviceLogs, withDeviceLock,
+  syncSingleRecord, processDeviceLogs, reprocessUnmatchedEventsForDeviceUser, withDeviceLock,
 };

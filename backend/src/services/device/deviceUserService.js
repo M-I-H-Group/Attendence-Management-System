@@ -1,6 +1,7 @@
 const { getDb } = require('../../config/database');
 const deviceRepository = require('../../repositories/deviceRepository');
 const connectionManager = require('./connectionManager');
+const { reprocessUnmatchedEventsForDeviceUser } = require('./syncService');
 const { buildDeviceUserDto, validateDeviceUserPayload, sanitizeDeviceUser } = require('./deviceUserContract');
 
 function db() { return getDb(); }
@@ -248,6 +249,25 @@ function findPhysicalUserOrThrow(users, deviceUserId) {
   return user;
 }
 
+async function reconcileMappedAttendance(deviceId, deviceUserId) {
+  try {
+    return await reprocessUnmatchedEventsForDeviceUser(deviceId, deviceUserId);
+  } catch (error) {
+    // The employee/mapping is already committed at this point. Keep it and let
+    // the next device sync retry the staged events instead of failing the
+    // successful import/link operation.
+    console.warn(
+      `[DeviceUsers] Could not reconcile staged attendance for device=${deviceId} user=${deviceUserId}: ${error.message}`
+    );
+    return {
+      retried: 0,
+      imported: 0,
+      errors: 1,
+      error: error.message,
+    };
+  }
+}
+
 async function linkDeviceUserToEmployee(deviceId, deviceUserId, employeeId) {
   return withDeviceMutation(deviceId, async () => {
     const { device, users } = await getConnectorAndRawUsers(deviceId);
@@ -305,12 +325,14 @@ async function linkDeviceUserToEmployee(deviceId, deviceUserId, employeeId) {
       employeeId: Number(employeeId),
     });
 
-    return db().prepare(
+    const attendanceReconciliation = await reconcileMappedAttendance(deviceId, deviceUserId);
+    const mapping = db().prepare(
       `SELECT dum.*, e.employee_id AS emp_code, e.first_name || ' ' || e.last_name AS emp_name
          FROM device_user_mapping dum
          JOIN employees e ON e.id = dum.employee_id
         WHERE dum.id = ?`
     ).get(mappingId);
+    return { ...mapping, attendance_reconciliation: attendanceReconciliation };
   });
 }
 
@@ -404,7 +426,9 @@ async function importDeviceUserAsEmployee(deviceId, deviceUserId, payload = {}) 
       employeeCode,
     });
 
-    return db().prepare('SELECT * FROM employees WHERE id = ?').get(employeeDbId);
+    const attendanceReconciliation = await reconcileMappedAttendance(deviceId, deviceUserId);
+    const employee = db().prepare('SELECT * FROM employees WHERE id = ?').get(employeeDbId);
+    return { ...employee, attendance_reconciliation: attendanceReconciliation };
   });
 }
 

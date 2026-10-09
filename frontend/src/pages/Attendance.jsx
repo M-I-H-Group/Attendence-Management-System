@@ -14,6 +14,7 @@ import Alert from '../components/ui/Alert';
 import { LoadingScreen } from '../components/ui/Spinner';
 import { useToast } from '../context/ToastContext';
 import FormattedAttendanceTable from '../features/attendance/FormattedAttendanceTable';
+import { getSocket } from '../services/socket';
 
 const ICONS = {
   add: <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>,
@@ -50,6 +51,9 @@ export default function Attendance() {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [recordView, setRecordView] = useState('formatted');
   const [formattedRefreshToken, setFormattedRefreshToken] = useState(0);
+  const [recordsRefreshToken, setRecordsRefreshToken] = useState(0);
+  const [metaRefreshToken, setMetaRefreshToken] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const [dailySummary, setDailySummary] = useState([]);
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [expandedEmp, setExpandedEmp] = useState(null);
@@ -176,13 +180,13 @@ export default function Attendance() {
   async function loadRecords() {
     if (recordView === 'formatted') {
       setLoading(false);
-      return;
+      return true;
     }
     const range = getSelectedRange();
     if (period !== 'all' && (!range.from || !range.to || range.from > range.to)) {
       setRecords([]);
       setLoading(false);
-      return;
+      return true;
     }
     try {
       setLoading(true);
@@ -214,8 +218,10 @@ export default function Attendance() {
         check_ins: (res.data.records || []).filter((record) => record.check_type === 'check_in').length,
         check_outs: (res.data.records || []).filter((record) => record.check_type === 'check_out').length,
       });
+      return true;
     } catch (err) {
       console.error(err);
+      return false;
     } finally {
       setLoading(false);
     }
@@ -228,9 +234,11 @@ export default function Attendance() {
       if (filterDept) params.department_id = filterDept;
       const res = await api.get('/attendance/summary', { params });
       setDailySummary(res.data.summary || []);
+      return true;
     } catch (err) {
       console.error(err);
       setDailySummary([]);
+      return false;
     } finally {
       setLoadingSummary(false);
     }
@@ -246,17 +254,49 @@ export default function Attendance() {
       setEmployees(empRes.data.employees);
       setDepartments(deptRes.data.departments);
       setSettings(settingsRes.data.settings);
+      return true;
     } catch (err) {
       console.error(err);
+      return false;
     }
   }
 
-  useEffect(() => { loadMeta(); }, []);
+  useEffect(() => { loadMeta(); }, [metaRefreshToken]);
   useEffect(() => { setRecordPage(1); }, [date, period, customFrom, customTo, filterDept, filterEmp, isBs, recordView]);
-  useEffect(() => { loadRecords(); }, [date, period, customFrom, customTo, filterDept, filterEmp, isBs, recordView, recordPage]);
+  useEffect(() => { loadRecords(); }, [date, period, customFrom, customTo, filterDept, filterEmp, isBs, recordView, recordPage, recordsRefreshToken]);
   useEffect(() => {
     if (recordView === 'day') loadDailySummary();
-  }, [date, filterDept, recordView]);
+  }, [date, filterDept, recordView, recordsRefreshToken]);
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket) return undefined;
+
+    let timer = null;
+    let refreshMeta = false;
+    const scheduleRefresh = (includeMeta = false) => {
+      refreshMeta = refreshMeta || includeMeta;
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (refreshMeta) setMetaRefreshToken((token) => token + 1);
+        refreshMeta = false;
+        setRecordsRefreshToken((token) => token + 1);
+        setFormattedRefreshToken((token) => token + 1);
+      }, 180);
+    };
+    const handleAttendance = () => scheduleRefresh(false);
+    const handleEmployeeMapping = () => scheduleRefresh(true);
+
+    socket.on('attendance:new', handleAttendance);
+    socket.on('device:user-imported', handleEmployeeMapping);
+    socket.on('device:user-mapped', handleEmployeeMapping);
+
+    return () => {
+      if (timer) window.clearTimeout(timer);
+      socket.off('attendance:new', handleAttendance);
+      socket.off('device:user-imported', handleEmployeeMapping);
+      socket.off('device:user-mapped', handleEmployeeMapping);
+    };
+  }, []);
   useEffect(() => { setSelected(new Set()); }, [date, period, customFrom, customTo, filterDept, filterEmp, recordPage]);
   useEffect(() => {
     if (settings) {
@@ -379,8 +419,23 @@ export default function Attendance() {
 
   async function reloadData() {
     setFormattedRefreshToken((token) => token + 1);
-    loadRecords();
-    if (recordView === 'day') loadDailySummary();
+    await loadRecords();
+    if (recordView === 'day') await loadDailySummary();
+  }
+
+  async function handleManualRefresh() {
+    setRefreshing(true);
+    try {
+      const results = await Promise.all([
+        loadMeta(),
+        loadRecords(),
+        recordView === 'day' ? loadDailySummary() : Promise.resolve(true),
+      ]);
+      if (results.every(Boolean)) toast.success('Attendance refreshed.');
+      else toast.error('Some attendance data could not be refreshed.');
+    } finally {
+      setRefreshing(false);
+    }
   }
 
   async function handleAdd(e) {
@@ -998,13 +1053,11 @@ export default function Attendance() {
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => {
-                loadRecords();
-                if (recordView === 'day') loadDailySummary();
-              }}
+              onClick={handleManualRefresh}
+              loading={refreshing}
             >
-              {ICONS.refresh}
-              Refresh
+              {!refreshing && ICONS.refresh}
+              {refreshing ? 'Refreshing...' : 'Refresh'}
             </Button>
           </div>
           )}
@@ -1173,6 +1226,7 @@ export default function Attendance() {
           onAttendanceChanged={async () => {
             if (recordView !== 'formatted') await loadRecords();
           }}
+          onRefresh={loadMeta}
           onSettingsChanged={setSettings}
           refreshToken={formattedRefreshToken}
         />

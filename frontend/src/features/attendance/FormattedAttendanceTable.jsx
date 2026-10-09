@@ -173,6 +173,7 @@ export default function FormattedAttendanceTable({
   employees = [],
   departments = [],
   onAttendanceChanged,
+  onRefresh,
   onSettingsChanged,
   refreshToken = 0,
 }) {
@@ -193,6 +194,7 @@ export default function FormattedAttendanceTable({
   const [sort, setSort] = useState({ field: 'employee', direction: 'asc' });
   const [savingRow, setSavingRow] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [addModal, setAddModal] = useState({ open: false, row: null, slot: null });
   const [manageRow, setManageRow] = useState(null);
@@ -233,7 +235,7 @@ export default function FormattedAttendanceTable({
   }, [initialFrom, initialTo, initialEmployeeId, initialDepartmentId]);
 
   const loadData = useCallback(async ({ silent = false } = {}) => {
-    if (!filters.from || !filters.to) return;
+    if (!filters.from || !filters.to) return false;
     try {
       if (!silent) setLoading(true);
       const params = {
@@ -254,9 +256,11 @@ export default function FormattedAttendanceTable({
         standard_lunch_minutes: String(current.standard_lunch_minutes ?? previous.standard_lunch_minutes),
         formatted_correction_window_minutes: String(current.correction_window_minutes ?? previous.formatted_correction_window_minutes),
       }));
+      return true;
     } catch (error) {
       toast.error(error.response?.data?.error || 'Could not load formatted attendance.');
       if (!silent) setPayload(null);
+      return false;
     } finally {
       if (!silent) setLoading(false);
     }
@@ -269,6 +273,22 @@ export default function FormattedAttendanceTable({
   useEffect(() => {
     if (refreshToken) loadData({ silent: true });
   }, [refreshToken, loadData]);
+
+  async function refreshData() {
+    setRefreshing(true);
+    try {
+      const [recordsLoaded, metaLoaded = true] = await Promise.all([
+        loadData({ silent: true }),
+        onRefresh ? onRefresh() : Promise.resolve(true),
+      ]);
+      if (recordsLoaded && metaLoaded !== false) toast.success('Attendance refreshed.');
+      else if (metaLoaded === false) toast.error('Some attendance data could not be refreshed.');
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Could not refresh attendance.');
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   function applyFilters() {
     if (!draftFrom || !draftTo) {
@@ -671,6 +691,14 @@ export default function FormattedAttendanceTable({
           </div>
 
           <div className="flex items-center gap-2 py-2">
+            <Button size="sm" variant="secondary" onClick={refreshData} loading={refreshing}>
+              {!refreshing && (
+                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+              )}
+              {refreshing ? 'Refreshing...' : 'Refresh'}
+            </Button>
             <Button size="sm" variant="secondary" onClick={() => openAddPunch()}>
               + Manual Attendance
             </Button>
