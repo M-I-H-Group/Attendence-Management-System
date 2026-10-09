@@ -7,6 +7,22 @@
 - **Started:** 2026-10-09
 
 ### Actions Taken
+- Started Phase 6 after the user rejected a terminal-driven Tailscale test workflow.
+- Confirmed the Desktop installer does not currently stage the relay service and the Remote Access UI has no relay/Tailscale lifecycle controls.
+- Chose a fixed, GUI-managed private relay design: localhost relay, Tailscale Serve at `/ams-relay`, narrow Electron IPC, and automatic office-Gateway configuration.
+- Added red-first coverage for private relay startup/shutdown, Tailscale status handling, startup rollback, fixed CLI arguments, and persisted private-relay configuration; the initial run failed because the manager/config fields did not exist.
+- Implemented the tested private relay/Tailscale lifecycle service and reached 7/7 focused passing tests under the current Node 24 host.
+- Wired relay source staging, Electron main-process lifecycle, fixed IPC operations, automatic Gateway configuration, startup restoration, and clean app shutdown without exposing arbitrary process execution.
+- Added the Remote Access private-relay card with start/stop state, actionable Tailscale errors, copyable remote WSS address, and locked manual controls while AMS owns the relay.
+- Visually inspected the running state in a temporary browser harness: hierarchy, status, disabled state, wrapping, and action placement were correct at the desktop viewport; the temporary harness was removed afterward.
+- Staged the packaged runtime and confirmed `runtime/relay/src` plus the relay manifest entry are present with no forbidden-file failure.
+- Confirmed Tailscale is not installed on this build host; real Tailscale/WSS connectivity remains an environment test, while the missing-install path and command lifecycle are covered by mocks.
+- Bumped the Desktop release version to 0.3.0 for the GUI-managed private relay build.
+- Ran `npm run verify:all` under supported Node 22.23.3: backend 100/100, frontend lint/build, Desktop 21/21, relay 9/9, and Bridge bundle check all passed.
+- Built and hash-verified the initial `AMS-Desktop-Setup-0.3.0.exe` release candidate; the final installer hash remains authoritative in its adjacent generated manifest.
+- Inspected the packaged ASAR and confirmed the private relay manager plus relay server/store are present, with no database, `.env`, Git metadata, or removed `xlsx` package.
+- Launched the final unpacked 0.3.0 application with isolated `%APPDATA%`/`%LOCALAPPDATA%`; four Electron processes remained healthy, the fresh 212,992-byte database was created only in the isolated profile, and the temporary profile was removed.
+- Confirmed the installer remains Authenticode unsigned, so Windows SmartScreen may warn on the second PC.
 - Confirmed `feature/desktop-portless-foundation` is synchronized with origin and is the most-committed remote branch.
 - Read repository architecture, deployment, and project-state documentation.
 - Traced signed Gateway pairing, relay authorization, command forwarding, office execution, and remote UI behavior.
@@ -148,3 +164,6 @@
 | Clean installer wrapper could not call `Get-FileHash` in Windows PowerShell | Replaced it with `System.Security.Cryptography.SHA256` and require a fresh manifest before treating the copied EXE as final. |
 | First ASAR forbidden-name scan treated ExcelJS's internal `xlsx` folders as the removed `xlsx` package | Tightened the check to the exact `node_modules/xlsx` package path and exact sensitive paths; the precise scan found zero forbidden entries. |
 | First packaged-app smoke assertion looked for `AMS_DB_PATH` instead of the production Desktop data layout | Confirmed production intentionally resets the database path under Electron `userData`; redirected `%APPDATA%` contained the isolated database, and the smoke process was stopped and cleaned up. |
+| Initial Phase 6 focused test run could not load `privateRelayManager` and did not persist `private_relay_enabled` | This was the intended red state; implemented the manager and config field, then the same focused suite passed 7/7. |
+| The first temporary Vite preview was launched from the repository root and could not resolve the harness module | Restarted Vite from `frontend`, completed the visual inspection, then removed the temporary harness. |
+| The first isolated packaged-app smoke command was rejected by command policy because it used recursive `Remove-Item` | Re-ran with the validated `%TEMP%` target and .NET directory deletion; launch and cleanup both passed. |

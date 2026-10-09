@@ -11,6 +11,21 @@ function statusVariant(status) {
   return 'gray';
 }
 
+function privateRelayVariant(status) {
+  if (status?.state === 'running') return 'green';
+  if (['starting', 'stopping'].includes(status?.state)) return 'yellow';
+  if (status?.state === 'error') return 'red';
+  return 'gray';
+}
+
+function privateRelayLabel(status) {
+  if (status?.state === 'running') return 'Ready';
+  if (status?.state === 'starting') return 'Starting';
+  if (status?.state === 'stopping') return 'Stopping';
+  if (status?.state === 'error') return 'Needs attention';
+  return 'Stopped';
+}
+
 function shortId(value) {
   const text = String(value || '');
   if (text.length <= 24) return text || 'Not initialized';
@@ -24,10 +39,13 @@ export default function RemoteAccessSettings() {
   const [pairingBusy, setPairingBusy] = useState(false);
   const [claimBusy, setClaimBusy] = useState(false);
   const [revokingClient, setRevokingClient] = useState('');
+  const [privateRelayBusy, setPrivateRelayBusy] = useState('');
   const [relayUrl, setRelayUrl] = useState('');
   const [gatewayEnabled, setGatewayEnabled] = useState(false);
+  const [privateRelayEnabled, setPrivateRelayEnabled] = useState(false);
   const [gateway, setGateway] = useState(null);
   const [remote, setRemote] = useState(null);
+  const [privateRelay, setPrivateRelay] = useState(null);
   const [pairing, setPairing] = useState(null);
   const [claimCode, setClaimCode] = useState('');
   const [message, setMessage] = useState(null);
@@ -35,11 +53,16 @@ export default function RemoteAccessSettings() {
   async function loadStatus() {
     if (!desktop) return;
     try {
-      const result = await window.amsDesktop.gatewayStatus();
+      const [result, relayInspection] = await Promise.all([
+        window.amsDesktop.gatewayStatus(),
+        window.amsDesktop.privateRelayStatus(),
+      ]);
       setRelayUrl(result?.config?.relay_url || '');
       setGatewayEnabled(result?.config?.gateway_enabled === true);
+      setPrivateRelayEnabled(result?.config?.private_relay_enabled === true);
       setGateway(result?.gateway || null);
       setRemote(result?.remote || null);
+      setPrivateRelay(relayInspection?.status || result?.privateRelay || null);
       if (result?.gateway?.pairing) setPairing(result.gateway.pairing);
     } catch (error) {
       setMessage({ type: 'error', text: error.message || 'Unable to load Remote Access status.' });
@@ -64,21 +87,26 @@ export default function RemoteAccessSettings() {
     const onGateways = (gateways) => {
       setRemote((previous) => ({ ...previous, gateways: gateways || [] }));
     };
+    const onPrivateRelay = (status) => setPrivateRelay(status || null);
 
     socket.on('gateway:status', onGateway);
     socket.on('gateway:pairing', onPairing);
     socket.on('remote-gateway:status', onRemote);
     socket.on('remote-gateway:list', onGateways);
+    socket.on('private-relay:status', onPrivateRelay);
 
     return () => {
       socket.off('gateway:status', onGateway);
       socket.off('gateway:pairing', onPairing);
       socket.off('remote-gateway:status', onRemote);
       socket.off('remote-gateway:list', onGateways);
+      socket.off('private-relay:status', onPrivateRelay);
     };
   }, [desktop]);
 
   if (!desktop) return null;
+
+  const privateRelayLocked = privateRelayEnabled || ['starting', 'running', 'stopping'].includes(privateRelay?.state);
 
   async function saveConfig() {
     setSaving(true);
@@ -87,6 +115,7 @@ export default function RemoteAccessSettings() {
       const result = await window.amsDesktop.updateGatewayConfig({
         gateway_enabled: gatewayEnabled,
         relay_url: relayUrl.trim(),
+        private_relay_enabled: false,
       });
       if (!result?.ok) throw new Error(result?.error || 'Unable to update Remote Access settings.');
       setGateway(result.gateway || null);
@@ -98,6 +127,70 @@ export default function RemoteAccessSettings() {
       setMessage({ type: 'error', text: error.message || 'Unable to update Remote Access settings.' });
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function startPrivateRelay() {
+    setPrivateRelayBusy('start');
+    setMessage(null);
+    try {
+      const result = await window.amsDesktop.startPrivateRelay();
+      setPrivateRelay(result?.status || null);
+      if (!result?.ok) throw new Error(result?.error || 'Unable to start the private relay.');
+      setPrivateRelayEnabled(true);
+      setRelayUrl(result.config?.relay_url || '');
+      setGatewayEnabled(result.config?.gateway_enabled === true);
+      setGateway(result.gateway || null);
+      setRemote(result.remote || null);
+      setMessage({ type: 'success', text: 'Private relay is ready. Copy the remote address to the other PC.' });
+    } catch (error) {
+      setMessage({ type: 'error', text: error.message || 'Unable to start the private relay.' });
+    } finally {
+      setPrivateRelayBusy('');
+    }
+  }
+
+  async function stopPrivateRelay() {
+    if (!window.confirm('Stop private remote access from this office PC?')) return;
+    setPrivateRelayBusy('stop');
+    setMessage(null);
+    try {
+      const result = await window.amsDesktop.stopPrivateRelay();
+      setPrivateRelay(result?.status || null);
+      if (result?.config) {
+        setPrivateRelayEnabled(result.config.private_relay_enabled === true);
+        setRelayUrl(result.config.relay_url || '');
+        setGatewayEnabled(result.config.gateway_enabled === true);
+        setGateway(result.gateway || null);
+        setRemote(result.remote || null);
+      }
+      if (!result?.ok) throw new Error(result?.error || 'Unable to stop the private relay.');
+      setPrivateRelayEnabled(false);
+      setRelayUrl(result.config?.relay_url || '');
+      setGatewayEnabled(result.config?.gateway_enabled === true);
+      setGateway(result.gateway || null);
+      setRemote(result.remote || null);
+      setMessage({ type: 'success', text: 'Private relay stopped.' });
+    } catch (error) {
+      setMessage({ type: 'error', text: error.message || 'Unable to stop the private relay.' });
+    } finally {
+      setPrivateRelayBusy('');
+    }
+  }
+
+  async function copyRemoteAddress() {
+    try {
+      await navigator.clipboard.writeText(privateRelay?.remote_url || '');
+      setMessage({ type: 'success', text: 'Remote relay address copied.' });
+    } catch {
+      setMessage({ type: 'error', text: 'Unable to copy automatically. Select and copy the address below.' });
+    }
+  }
+
+  async function openTailscaleDownload() {
+    const result = await window.amsDesktop.openTailscaleDownload();
+    if (!result?.ok) {
+      setMessage({ type: 'error', text: result?.error || 'Unable to open the Tailscale download page.' });
     }
   }
 
@@ -170,13 +263,68 @@ export default function RemoteAccessSettings() {
             </div>
           )}
 
+          <section className="rounded-xl border border-blue-200 bg-blue-50/60 p-4" aria-labelledby="private-relay-title">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 id="private-relay-title" className="text-sm font-semibold text-slate-900">Private relay for testing</h3>
+                  <Badge variant={privateRelayVariant(privateRelay)} dot={privateRelay?.state === 'running'}>
+                    {privateRelayLabel(privateRelay)}
+                  </Badge>
+                </div>
+                <p className="mt-1 text-xs leading-5 text-slate-600">
+                  AMS starts the relay and secure Tailscale address automatically. Tailscale must be installed and signed in on both PCs.
+                </p>
+                {privateRelay?.state === 'error' && (
+                  <p className="mt-2 text-sm font-medium text-red-700" role="alert">{privateRelay.error}</p>
+                )}
+              </div>
+
+              <div className="flex shrink-0 flex-wrap gap-2">
+                {!privateRelayLocked && (
+                  <Button onClick={startPrivateRelay} loading={privateRelayBusy === 'start'}>
+                    Start private relay
+                  </Button>
+                )}
+                {(privateRelayEnabled || privateRelay?.state === 'running') && (
+                  <Button
+                    variant="secondary"
+                    onClick={stopPrivateRelay}
+                    loading={privateRelayBusy === 'stop'}
+                    disabled={privateRelayBusy === 'start'}
+                  >
+                    Stop
+                  </Button>
+                )}
+                {privateRelay?.tailscale?.installed === false && (
+                  <Button variant="secondary" onClick={openTailscaleDownload}>Install Tailscale</Button>
+                )}
+              </div>
+            </div>
+
+            {privateRelay?.remote_url && (
+              <div className="mt-4 rounded-lg border border-blue-200 bg-white p-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Address for the remote PC</p>
+                <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <code className="min-w-0 flex-1 break-all rounded-md bg-slate-100 px-3 py-2 text-xs text-slate-800">
+                    {privateRelay.remote_url}
+                  </code>
+                  <Button size="sm" variant="secondary" onClick={copyRemoteAddress}>Copy address</Button>
+                </div>
+              </div>
+            )}
+          </section>
+
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_220px]">
             <Input
               label="Relay URL"
-              hint="Use wss:// for internet deployment. ws:// is accepted only for localhost testing."
+              hint={privateRelayLocked
+                ? 'Managed automatically by the private relay.'
+                : 'Enter the copied wss:// address on a remote PC, or use a hosted relay address.'}
               value={relayUrl}
               placeholder="wss://relay.example.com/device"
               onChange={(event) => setRelayUrl(event.target.value)}
+              disabled={privateRelayLocked}
             />
 
             <div className="rounded-xl border border-slate-200 p-4">
@@ -188,10 +336,14 @@ export default function RemoteAccessSettings() {
                 <button
                   type="button"
                   role="switch"
+                  aria-label="Enable Office Gateway"
                   aria-checked={gatewayEnabled}
                   onClick={() => setGatewayEnabled((value) => !value)}
+                  disabled={privateRelayLocked}
                   className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
                     gatewayEnabled ? 'bg-blue-600' : 'bg-slate-300'
+                  } ${
+                    privateRelayLocked ? 'cursor-not-allowed opacity-60' : ''
                   }`}
                 >
                   <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
@@ -203,7 +355,7 @@ export default function RemoteAccessSettings() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={saveConfig} loading={saving}>Apply Remote Access</Button>
+            <Button onClick={saveConfig} loading={saving} disabled={privateRelayLocked}>Apply Remote Access</Button>
             <Badge variant={statusVariant(gateway)} dot={gateway?.connected}>
               Office Gateway: {gateway?.state || (gatewayEnabled ? 'not connected' : 'disabled')}
             </Badge>

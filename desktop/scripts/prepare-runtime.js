@@ -7,6 +7,7 @@ const runtimeRoot = path.join(desktopRoot, 'runtime');
 const backendSource = path.join(repoRoot, 'backend', 'src');
 const frontendSource = path.join(repoRoot, 'frontend', 'dist');
 const sharedSource = path.join(repoRoot, 'shared');
+const relaySource = path.join(repoRoot, 'relay', 'src');
 
 function copyTree(source, destination) {
   if (!fs.existsSync(source)) {
@@ -30,6 +31,7 @@ fs.mkdirSync(runtimeRoot, { recursive: true });
 copyTree(backendSource, path.join(runtimeRoot, 'backend', 'src'));
 copyTree(frontendSource, path.join(runtimeRoot, 'frontend'));
 copyTree(sharedSource, path.join(runtimeRoot, 'shared'));
+copyTree(relaySource, path.join(runtimeRoot, 'relay', 'src'));
 
 const forbidden = [];
 function scan(dir) {
@@ -56,6 +58,7 @@ const manifest = {
   backend_source: 'backend/src',
   frontend_source: 'frontend/dist',
   shared_source: 'shared',
+  relay_source: 'relay/src',
   contains_database: false,
   contains_env: false,
 };

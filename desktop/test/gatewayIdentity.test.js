@@ -46,8 +46,10 @@ test('gateway config requires WSS except localhost development', () => {
     const saved = store.write({
       gateway_enabled: true,
       relay_url: 'wss://relay.example.com/device',
+      private_relay_enabled: true,
     });
     assert.deepEqual(store.read(), saved);
+    assert.equal(saved.private_relay_enabled, true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

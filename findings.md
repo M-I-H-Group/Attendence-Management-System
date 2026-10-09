@@ -7,6 +7,11 @@
 - Build the Windows EXE only in the final phase.
 
 ## Research Findings
+- The installed Desktop currently packages backend/frontend/shared runtime code but not `relay/src`; the GUI cannot start the relay until the release staging script includes that source.
+- The Remote Access renderer already has the correct office-Gateway and remote-client controls, so the new workflow belongs in the same component rather than a separate application.
+- The secure GUI test path can keep the relay bound to `127.0.0.1:8787` and use a fixed Tailscale Serve mount (`/ams-relay`) to obtain a private `wss://<device>.<tailnet>.ts.net/ams-relay` URL.
+- Tailscale's current CLI supports background Serve, JSON status, fixed path mounts, and removal of only the matching HTTPS/path endpoint. AMS can invoke only these fixed commands from Electron main without exposing shell access to the renderer.
+- A one-click AMS action can remove Node.js, repository, and terminal requirements, but Tailscale itself must still be installed and signed in once because it supplies the cross-network encrypted overlay and device identity.
 - The full Gateway/relay/client path and pairing UI already exist on `feature/desktop-portless-foundation`.
 - Remote UI currently exposes device list, Test, Info, Connect, Pull Logs, and Disconnect.
 - Protocol also allowlists `users.list` and `users.sync`, but the remote UI does not expose them.
@@ -65,6 +70,8 @@
 | Do not reuse the old untracked cPanel release script for the relay | It packages the web backend/frontend, checks a stale branch name, and does not configure a persistent WSS service. |
 | Validate two Desktop identities locally before packaging | It exercises the real signed pairing/command path without expanding into hosting, while keeping the public-network and physical-device limitation explicit. |
 | Never use the existing development database for launch smoke tests | Desktop startup may initialize or migrate storage; a temporary `AMS_DB_PATH` keeps real attendance data outside the test boundary. |
+| Mount the AMS relay at `/ams-relay` in Tailscale Serve | A dedicated path avoids taking over unrelated root-level Serve configuration and gives the remote Desktop a stable WSS path. |
+| Keep all Tailscale commands in Electron main | The sandboxed renderer receives only start/stop/status operations; it cannot execute arbitrary commands or choose command arguments. |
 
 ## Issues Encountered
 | Issue | Resolution |

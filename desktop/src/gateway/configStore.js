@@ -4,6 +4,7 @@ const path = require('node:path');
 const DEFAULT_CONFIG = Object.freeze({
   gateway_enabled: false,
   relay_url: '',
+  private_relay_enabled: false,
 });
 
 function sanitizeRelayUrl(value) {
@@ -26,6 +27,7 @@ class GatewayConfigStore {
       return {
         gateway_enabled: raw.gateway_enabled === true,
         relay_url: sanitizeRelayUrl(raw.relay_url || ''),
+        private_relay_enabled: raw.private_relay_enabled === true,
       };
     } catch (_) {
       return { ...DEFAULT_CONFIG };
@@ -39,6 +41,10 @@ class GatewayConfigStore {
         patch.gateway_enabled === undefined ? current.gateway_enabled : patch.gateway_enabled === true,
       relay_url:
         patch.relay_url === undefined ? current.relay_url : sanitizeRelayUrl(patch.relay_url),
+      private_relay_enabled:
+        patch.private_relay_enabled === undefined
+          ? current.private_relay_enabled
+          : patch.private_relay_enabled === true,
     };
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     const temp = this.filePath + '.tmp';

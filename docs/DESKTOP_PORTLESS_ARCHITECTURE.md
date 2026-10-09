@@ -233,6 +233,29 @@ npm run relay:dev
 npm run release:relay
 ```
 
+### GUI-managed private relay test
+
+AMS Desktop packages the relay runtime for private cross-network testing without
+Node.js, repository files, or a terminal on the office PC.
+
+In **Settings → Device Integration → Remote Access**, **Start private relay**:
+
+- verifies that Tailscale is installed, signed in, and online
+- starts the relay only on `127.0.0.1:8787`
+- publishes only `/ams-relay` through Tailscale Serve over HTTPS/WSS
+- enables this Desktop as the office Gateway
+- displays the `wss://.../ams-relay` address to copy to the remote Desktop
+- restores the private relay automatically when AMS starts
+
+The Electron renderer cannot execute processes or provide command arguments. It
+can request only fixed private-relay start, status, stop, and official-download
+operations from the main process. Stopping the feature removes only the fixed
+`/ams-relay` HTTPS mapping instead of resetting unrelated Tailscale Serve state.
+
+Tailscale remains a test transport, not a bundled dependency. Both PCs must have
+Tailscale installed and signed in to an authorized tailnet. The final no-extra-
+software customer path remains a hosted public WSS relay.
+
 ### Phase 8 — Remote K40 client
 
 Status: implemented for AMS Desktop; real cross-network K40 validation pending.
@@ -317,7 +340,7 @@ These checks intentionally remain pending until the required environment is avai
 4. office Gateway + remote Desktop across two different internet connections
 5. public `wss://` relay TLS/reverse-proxy behavior
 6. latency/timeouts during actual K40 commands over the relay
-7. final release build/signing smoke test for Desktop v0.2.0
+7. final release build/signing smoke test for Desktop v0.3.0
 
 ## Safety rules
 

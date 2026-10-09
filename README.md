@@ -108,6 +108,17 @@ See [docs/DEPLOYMENT_CPANEL.md](docs/DEPLOYMENT_CPANEL.md) for the complete cPan
 
 Do **not** expose biometric port 4370 directly to the public internet.
 
+## Desktop private remote-access test
+
+The installed Desktop can run the repository's relay internally and expose it
+privately through an existing Tailscale installation. On the office PC, open
+**Settings → Device Integration → Remote Access** and select **Start private
+relay**. AMS enables the office Gateway and displays the secure `wss://` address
+for the remote Desktop; Node.js and PowerShell are not required.
+
+Tailscale must be installed and signed in on both PCs. This private test path does
+not replace the final hosted WSS relay used when customers should install only AMS.
+
 ## Verification
 
 Backend:

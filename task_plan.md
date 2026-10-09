@@ -4,10 +4,10 @@
 Deliver a verified Windows Desktop application with secure remote-K40 capability implemented, while deferring public relay hosting and real cross-network rollout.
 
 ## Next Step
-Have the user install and exercise the generated Windows installer on a second PC; public cross-network remote access still requires the separately deferred WSS relay rollout.
+Implement and verify a GUI-managed private relay test workflow so the office Desktop can start the bundled relay and configure Tailscale Serve without PowerShell.
 
 ## Current Phase
-Phase 5 - Windows release
+Phase 6 - GUI private relay test workflow
 
 ## Phases
 
@@ -47,6 +47,14 @@ Phase 5 - Windows release
 - [x] Produce the final EXE only after prior phases pass
 - **Status:** in_progress
 
+### Phase 6: GUI private relay test workflow
+- [x] Trace Desktop packaging, relay lifecycle, and Remote Access UI boundaries
+- [x] Add a narrow main-process service for bundled relay and Tailscale Serve lifecycle/status
+- [x] Add user-friendly Office PC controls, diagnostics, and actionable error states
+- [x] Add regression tests and update packaging/runtime documentation
+- [x] Run focused checks, full verification, and rebuild the installer if all gates pass
+- **Status:** complete
+
 ### Deferred: Public remote rollout
 - [ ] Deploy relay behind public WSS with persistent state
 - [ ] Test two installed Desktop applications on separate internet connections
@@ -60,6 +68,7 @@ Phase 5 - Windows release
 | Preserve the office database boundary | Remote Pull Logs must execute and persist on the office Gateway; the relay must not become an attendance database. |
 | Use action-specific deadlines | Short commands should fail quickly while K40 pulls need the documented multi-minute budget. |
 | Defer public hosting | The current priority is the Desktop application; localhost end-to-end coverage will validate the software path without choosing infrastructure. |
+| Make the Tailscale test path GUI-managed | The office user should not need Node.js, repository files, or PowerShell; the app may invoke an installed Tailscale client through a narrow fixed command surface. |
 
 ## Errors Encountered
 | Error | Resolution |
