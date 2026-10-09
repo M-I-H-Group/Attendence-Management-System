@@ -18,7 +18,6 @@ function withTimeout(promise, timeoutMs, message, onTimeout) {
       try { onTimeout?.(); } catch (_) {}
       reject(new Error(message));
     }, timeoutMs);
-    timer.unref?.();
 
     Promise.resolve(promise).then(
       (value) => {

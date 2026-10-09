@@ -4,7 +4,7 @@
 Deliver a verified Windows Desktop application with secure remote-K40 capability implemented, while deferring public relay hosting and real cross-network rollout.
 
 ## Next Step
-Perform a visual remote-access UI smoke test in a Windows session that exposes native windows, then run the supported Node 22 release gate before packaging.
+Replace the inline device-user detail strip with a shared modal for web/Desktop, verify the UI build, then run the supported Node 22 release gate and package the Windows installer.
 
 ## Current Phase
 Phase 4 - Desktop end-to-end validation
@@ -36,11 +36,12 @@ Phase 4 - Desktop end-to-end validation
 - [x] Verify pairing, gateway discovery, progress/result routing, and revocation
 - [x] Verify isolated Electron Desktop startup without using the real AMS database
 - [ ] Visually inspect the remote-access UI in a native-window-capable session
+- [x] Move device-user details from the page bottom into an accessible modal shared by web/Desktop
 - [x] Document the remaining physical K40 verification boundary
 - **Status:** in_progress
 
 ### Phase 5: Windows release
-- [ ] Run the complete release gate on supported Node 22
+- [x] Run the complete release gate on supported Node 22
 - [ ] Build and inspect the Windows installer
 - [ ] Perform install/update/uninstall smoke tests
 - [ ] Produce the final EXE only after prior phases pass
@@ -64,3 +65,4 @@ Phase 4 - Desktop end-to-end validation
 | Error | Resolution |
 |-------|------------|
 | Current host runs Node 24.19.0 while the repository supports Node 22 only | Locate a supported Node 22 runtime before claiming full verification; focused checks may be informative but must be labeled if run under Node 24. |
+| One repository search command contained an invalid quoted regex | Re-ran the inventory with fixed-string searches; no source change was involved. |

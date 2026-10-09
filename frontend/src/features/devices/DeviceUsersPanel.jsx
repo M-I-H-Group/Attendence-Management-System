@@ -8,6 +8,7 @@ import Modal from '../../components/ui/Modal';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import { Input, Select } from '../../components/ui/Input';
 import { LoadingScreen } from '../../components/ui/Spinner';
+import DeviceUserDetailsModal from './DeviceUserDetailsModal';
 
 const STATUS_META = {
   mapped: { label: 'Mapped', variant: 'green' },
@@ -313,6 +314,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
   }, [result.users, search, status]);
 
   const selected = (result.users || []).find((user) => String(user.device_user_id) === String(selectedId)) || null;
+  const detailsBlockedByAction = showLink || showImport || showEdit || deleteUserDialog.open || unlinkDialog.open;
 
   if (!device) return null;
 
@@ -431,51 +433,22 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
             </table>
           </div>
 
-          {selected && (
-            <div className="border-t border-gray-100 bg-slate-50 p-5">
-              <div className="flex items-start justify-between gap-4 mb-4">
-                <div>
-                  <p className="text-xs uppercase tracking-wide font-semibold text-gray-400">Selected device user</p>
-                  <h4 className="text-lg font-semibold text-gray-900">{selected.name || `User ${selected.device_user_id}`}</h4>
-                </div>
-                <div className="flex items-center gap-2">
-                  {selected.mapping_status === 'device_only' && (
-                    <>
-                      <Button variant="success" size="xs" onClick={() => openLinkUser(selected)}>Link AMS employee</Button>
-                      <Button variant="secondary" size="xs" onClick={() => openImportUser(selected)}>Import to AMS</Button>
-                    </>
-                  )}
-                  {selected.mapping && selected.mapping_status !== 'ams_only' && (
-                    <Button variant="ghost" size="xs" onClick={() => setUnlinkDialog({ open: true, user: selected })}>Unlink mapping</Button>
-                  )}
-                  {selected.mapping_status === 'ams_only' && (
-                    <Button variant="success" size="xs" loading={reconciling} onClick={() => pushMappedUser(selected)}>Push to device</Button>
-                  )}
-                  {selected.mapping_status !== 'ams_only' && (
-                    <>
-                      <Button variant="secondary" size="xs" onClick={() => openEditUser(selected)}>Edit device user</Button>
-                      <Button variant="danger" size="xs" onClick={() => askDeleteUser(selected)}>Delete from device</Button>
-                    </>
-                  )}
-                  <Button variant="ghost" size="xs" onClick={() => setSelectedId(null)}>Close</Button>
-                </div>
-              </div>
-              <dl className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-                <div><dt className="text-xs text-gray-400">Device User ID</dt><dd className="font-mono font-semibold mt-1">{selected.device_user_id}</dd></div>
-                <div><dt className="text-xs text-gray-400">Internal UID</dt><dd className="font-mono font-semibold mt-1">{selected.uid ?? '—'}</dd></div>
-                <div><dt className="text-xs text-gray-400">Privilege</dt><dd className="font-medium mt-1">{selected.privilege_label || '—'}</dd></div>
-                <div><dt className="text-xs text-gray-400">Card number</dt><dd className="font-mono font-medium mt-1">{selected.card_no || '—'}</dd></div>
-                <div className="col-span-2"><dt className="text-xs text-gray-400">AMS employee</dt><dd className="font-medium mt-1">{selected.mapping ? `${selected.mapping.employee_name} (${selected.mapping.employee_code})` : 'Not linked to AMS'}</dd></div>
-                <div><dt className="text-xs text-gray-400">Mapping state</dt><dd className="mt-1"><Badge variant={statusMeta(selected.mapping_status).variant}>{statusMeta(selected.mapping_status).label}</Badge></dd></div>
-                <div><dt className="text-xs text-gray-400">Sync state</dt><dd className="font-medium mt-1">{selected.mapping?.sync_status || '—'}</dd></div>
-              </dl>
-            </div>
-          )}
         </>
       )}
 
-
-
+      <DeviceUserDetailsModal
+        open={Boolean(selected) && !detailsBlockedByAction}
+        user={selected}
+        status={statusMeta(selected?.mapping_status)}
+        reconciling={reconciling}
+        onClose={() => setSelectedId(null)}
+        onLink={() => openLinkUser(selected)}
+        onImport={() => openImportUser(selected)}
+        onUnlink={() => setUnlinkDialog({ open: true, user: selected })}
+        onPush={() => pushMappedUser(selected)}
+        onEdit={() => openEditUser(selected)}
+        onDelete={() => askDeleteUser(selected)}
+      />
 
       <ConfirmDialog
         open={unlinkDialog.open}

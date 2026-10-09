@@ -49,6 +49,12 @@
 - Launched the real Electron Desktop against a new temporary database; database initialization, authentication bootstrap, frontend build, and Desktop runtime startup completed without startup errors.
 - Stopped the smoke-test Electron process and removed its temporary database and backup; the existing `backend/data` database and `desktop/.devdata` identity were not changed.
 - Pushed commit `5327235` to `origin/feature/desktop-portless-foundation`, triggering the branch CI workflow.
+- Began the requested device-user detail UX change after confirming the same frontend is used by the browser and packaged Desktop application.
+- Replaced the inline selected-user strip with a dedicated accessible modal and visually checked the production component at 1280x800 and 390x700; the narrow layout had no horizontal overflow and all actions remained reachable through the modal scroll region.
+- Downloaded the official portable Node 22.23.3 Windows x64 runtime and verified its archive against Node.js's published SHA-256 checksum.
+- Ran the first supported-runtime `verify:all` gate; 99 backend tests passed and the K40 attendance watchdog test was cancelled because its only settlement timer was unreferenced.
+- Kept the watchdog timer referenced until settlement and confirmed the targeted lifecycle suite passes 6/6 under Node 22.23.3.
+- Re-ran `npm run verify:all` under Node 22.23.3: backend 100/100, frontend lint/build, Desktop 14/14, relay 9/9, and Bridge bundle check all passed.
 
 ### Test Results
 | Test | Expected | Actual | Status |
@@ -95,6 +101,9 @@
 | `npm.cmd --prefix desktop run check` after local Desktop E2E coverage | Desktop syntax/unit tests remain green | 14/14 tests passed | pass under Node 24 |
 | Isolated Electron Desktop launch | Build frontend, initialize a fresh temporary database, and start Desktop runtime | Startup completed; no active devices were configured for auto-connect | pass under Node 24, launch-only |
 | Final desktop-focused `npm.cmd run verify:all` | All software component gates pass after end-to-end error correlation | Backend 100/100, frontend lint/build, Desktop 14/14, relay 9/9 including two-identity E2E, Bridge bundle check passed | pass under Node 24 |
+| Device-user details visual smoke | Modal remains usable at desktop and narrow viewport sizes | Centered dialog at 1280x800; no horizontal overflow at 390x700; all six controls present and reachable | pass in local browser harness |
+| K40 watchdog targeted regression on supported runtime | Watchdog promise rejects instead of being cancelled | 6/6 device lifecycle tests passed | pass under Node 22.23.3 |
+| Supported-runtime `npm.cmd run verify:all` | Every software component passes on the declared Node major | Backend 100/100, frontend lint/build, Desktop 14/14, relay 9/9, Bridge bundle check passed | pass under Node 22.23.3 |
 
 ### Errors
 | Error | Resolution |
@@ -109,3 +118,4 @@
 | First startup-retry fix still emitted an unhandled WebSocket server error and left the test process open | Added an explicit WebSocket server error handler while keeping the HTTP bind rejection authoritative; the retry test then passed and exited. |
 | Native UI inventory was empty and `listWindows` was unavailable in the current computer-use environment | Record the Electron check as launch-only; do not claim visual UI verification. |
 | Recursive PowerShell cleanup of the verified temporary smoke directory was blocked by command policy | Deleted the two explicitly enumerated temporary database files and their now-empty directory with .NET filesystem APIs after verifying the resolved path was under `%TEMP%`. |
+| Node 22 cancelled the attendance watchdog regression test while Node 24 had passed it | Removed `unref()` from the watchdog's settlement timer so the returned promise is guaranteed to reject on timeout even when no unrelated event-loop handle exists. |

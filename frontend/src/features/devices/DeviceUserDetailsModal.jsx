@@ -1,0 +1,87 @@
+import Badge from '../../components/ui/Badge';
+import Button from '../../components/ui/Button';
+import Modal from '../../components/ui/Modal';
+
+export default function DeviceUserDetailsModal({
+  open,
+  user,
+  status,
+  reconciling,
+  onClose,
+  onLink,
+  onImport,
+  onUnlink,
+  onPush,
+  onEdit,
+  onDelete,
+}) {
+  if (!user) return null;
+
+  const hasDeviceRecord = user.mapping_status !== 'ams_only';
+
+  return (
+    <Modal
+      open={open}
+      title={user.name || `User ${user.device_user_id}`}
+      subtitle={`Device user ${user.device_user_id}`}
+      onClose={onClose}
+      width="max-w-3xl"
+      footer={
+        <div className="flex w-full flex-wrap items-center justify-end gap-2">
+          {user.mapping_status === 'device_only' && (
+            <>
+              <Button variant="success" size="sm" onClick={onLink}>Link AMS employee</Button>
+              <Button variant="secondary" size="sm" onClick={onImport}>Import to AMS</Button>
+            </>
+          )}
+          {user.mapping && hasDeviceRecord && (
+            <Button variant="ghost" size="sm" onClick={onUnlink}>Unlink mapping</Button>
+          )}
+          {user.mapping_status === 'ams_only' && (
+            <Button variant="success" size="sm" loading={reconciling} onClick={onPush}>Push to device</Button>
+          )}
+          {hasDeviceRecord && (
+            <>
+              <Button variant="secondary" size="sm" onClick={onEdit}>Edit device user</Button>
+              <Button variant="danger" size="sm" onClick={onDelete}>Delete from device</Button>
+            </>
+          )}
+          <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
+        </div>
+      }
+    >
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-5 text-sm sm:grid-cols-2">
+        <div>
+          <dt className="text-xs font-medium text-slate-500">Device User ID</dt>
+          <dd className="mt-1 font-mono font-semibold text-slate-950">{user.device_user_id}</dd>
+        </div>
+        <div>
+          <dt className="text-xs font-medium text-slate-500">Internal UID</dt>
+          <dd className="mt-1 font-mono font-semibold text-slate-950">{user.uid ?? '—'}</dd>
+        </div>
+        <div>
+          <dt className="text-xs font-medium text-slate-500">Privilege</dt>
+          <dd className="mt-1 font-medium text-slate-950">{user.privilege_label || '—'}</dd>
+        </div>
+        <div>
+          <dt className="text-xs font-medium text-slate-500">Card number</dt>
+          <dd className="mt-1 font-mono font-medium text-slate-950">{user.card_no ?? '—'}</dd>
+        </div>
+        <div>
+          <dt className="text-xs font-medium text-slate-500">AMS employee</dt>
+          <dd className="mt-1 font-medium text-slate-950">
+            {user.mapping ? `${user.mapping.employee_name} (${user.mapping.employee_code})` : 'Not linked to AMS'}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-xs font-medium text-slate-500">Mapping state</dt>
+          <dd className="mt-1"><Badge variant={status.variant}>{status.label}</Badge></dd>
+        </div>
+        <div>
+          <dt className="text-xs font-medium text-slate-500">Sync state</dt>
+          <dd className="mt-1 font-medium capitalize text-slate-950">{user.mapping?.sync_status || '—'}</dd>
+        </div>
+      </dl>
+    </Modal>
+  );
+}

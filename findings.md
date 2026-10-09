@@ -46,6 +46,9 @@
 - The localhost two-identity test reproduced that timeout after revocation. Relay command rejections now return a request-correlated `command.result`, allowing the existing remote client to reject immediately with the authoritative error code.
 - The real local path now verifies distinct identities, pairing, online discovery, Pull Logs progress/result routing, revocation, and post-revocation denial without Electron UI or K40 hardware.
 - The actual Electron entrypoint also starts successfully against an isolated temporary database. The current UI controller returned no native app inventory, so visual renderer behavior remains unverified rather than inferred.
+- Web and Desktop render the same `frontend` bundle, so moving `DeviceUsersPanel` details into one shared modal changes both products without duplicating UI logic.
+- The existing modal already handles focus trapping, Escape, backdrop close, reduced motion, scroll locking, and focus restoration. Follow-up link/import/edit/confirmation dialogs must replace the details modal while open rather than stack a second focus trap over it.
+- The first full gate on Node 22.23.3 exposed a runtime-specific cancellation in the K40 attendance watchdog test: `withTimeout()` unreferenced the only timer responsible for settling its returned promise. The watchdog contract must keep that timer referenced until the wrapped operation settles or times out.
 
 ## Technical Decisions
 | Decision | Rationale |
