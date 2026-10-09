@@ -42,17 +42,6 @@ export default function DashboardLayout() {
           </motion.div>
         </main>
 
-        <footer className="px-4 pb-5 text-center text-[11px] text-slate-400 sm:px-6 lg:px-8">
-          Made with <span aria-label="love" role="img">❤️</span> by{' '}
-          <a
-            href="https://www.mihgroup.com.np/"
-            target="_blank"
-            rel="noreferrer"
-            className="font-semibold text-slate-500 transition-colors hover:text-blue-600"
-          >
-            MIH Group
-          </a>
-        </footer>
       </div>
     </div>
   );

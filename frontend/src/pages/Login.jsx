@@ -150,17 +150,6 @@ export default function Login() {
             ? 'The administrator password is hashed locally and stored only in this AMS database.'
             : 'Authentication uses a secure session. Your password is never stored in the browser.'}
         </p>
-        <p className="mt-2 text-center text-xs text-slate-400">
-          Made with <span aria-label="love" role="img">❤️</span> by{' '}
-          <a
-            href="https://www.mihgroup.com.np/"
-            target="_blank"
-            rel="noreferrer"
-            className="font-semibold text-slate-500 transition-colors hover:text-blue-600"
-          >
-            MIH Group
-          </a>
-        </p>
       </div>
     </main>
   );
