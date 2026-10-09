@@ -451,6 +451,7 @@ async function pullLogsFromDevice(deviceId) {
   const deviceConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
   if (!deviceConfig) return { success: false, error: 'Device not found' };
 
+  const requestStartedAt = Date.now();
   publishOperation(deviceId, {
     type: 'pull-logs',
     stage: 'queued',
@@ -462,6 +463,16 @@ async function pullLogsFromDevice(deviceId) {
   });
 
   return withDeviceLock(deviceId, async () => {
+    const lockAcquiredAt = Date.now();
+    const timings = {
+      queued_ms: lockAcquiredAt - requestStartedAt,
+      prepare_ms: 0,
+      read_ms: 0,
+      process_ms: 0,
+      restore_ms: 0,
+      total_ms: 0,
+    };
+
     const settings = getCachedSettings();
     const stateBeforePull = syncStateMap.get(deviceId);
     const realtimeWasActive = !!stateBeforePull?.realtime;
@@ -473,8 +484,11 @@ async function pullLogsFromDevice(deviceId) {
 
     let logs = [];
     let pullError = null;
+    let restoreError = null;
+    let responsePayload = null;
 
     try {
+      const prepareStartedAt = Date.now();
       publishOperation(deviceId, {
         stage: 'preparing',
         message: 'Preparing an exclusive K40 session...',
@@ -488,7 +502,9 @@ async function pullLogsFromDevice(deviceId) {
           console.warn(`[SyncService] Pull preparation disconnect failed device=${deviceId}: ${error.message}`);
         });
       }
+      timings.prepare_ms = Date.now() - prepareStartedAt;
 
+      const readStartedAt = Date.now();
       publishOperation(deviceId, {
         stage: 'reading',
         message: 'Reading attendance logs from the device...',
@@ -508,7 +524,9 @@ async function pullLogsFromDevice(deviceId) {
           total: Number.isFinite(Number(progress.total)) ? Number(progress.total) : null,
         });
       });
+      timings.read_ms = Date.now() - readStartedAt;
 
+      const processStartedAt = Date.now();
       publishOperation(deviceId, {
         stage: 'processing',
         message: 'Processing attendance logs locally...',
@@ -540,6 +558,7 @@ async function pullLogsFromDevice(deviceId) {
       const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
       db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?').run(now, deviceId);
       saveDatabase();
+      timings.process_ms = Date.now() - processStartedAt;
 
       const responseLimit = Math.min(
         Math.max(parseInt(process.env.DEVICE_PULL_RESPONSE_LIMIT || '2000', 10) || 2000, 100),
@@ -547,16 +566,7 @@ async function pullLogsFromDevice(deviceId) {
       );
       const responseRecords = processed.records.slice(-responseLimit);
 
-      finishOperation(deviceId, {
-        type: 'pull-logs',
-        stage: 'complete',
-        message: `Pulled ${processed.records.length} attendance record(s).`,
-        fetched: processed.records.length,
-        total: processed.records.length,
-        processed: processed.records.length,
-      });
-
-      return {
+      responsePayload = {
         success: true,
         records: responseRecords,
         records_total: processed.records.length,
@@ -565,17 +575,16 @@ async function pullLogsFromDevice(deviceId) {
         summary: processed.summary,
         employeeSummary: processed.employeeSummary,
         sync: processed.sync,
+        timings,
       };
+
+      return responsePayload;
     } catch (error) {
       pullError = error;
-      finishOperation(deviceId, {
-        type: 'pull-logs',
-        stage: 'error',
-        message: error.message || 'Unable to pull attendance logs.',
-        error: error.message || 'Unable to pull attendance logs.',
-      });
       throw error;
     } finally {
+      const restoreStartedAt = Date.now();
+
       if (wasConnected || shouldRestoreAuto || realtimeWasActive) {
         publishOperation(deviceId, {
           type: 'pull-logs',
@@ -583,12 +592,14 @@ async function pullLogsFromDevice(deviceId) {
           message: 'Restoring the managed device connection...',
           active: true,
         });
+
         try {
           await connectionManager.connect(deviceId);
           if (shouldRestoreAuto) {
             await startAutoSync(deviceId, { skipInitialRecovery: true });
           }
         } catch (error) {
+          restoreError = error;
           console.warn(`[SyncService] Unable to restore device after Pull Logs device=${deviceId}: ${error.message}`);
           if (!pullError) {
             emitEvent('device:status', {
@@ -598,20 +609,39 @@ async function pullLogsFromDevice(deviceId) {
               error: `Logs were pulled, but reconnect failed: ${error.message}`,
             });
           }
-        } finally {
-          // If complete/error was already published, restoration is a follow-up
-          // lifecycle state and must not leave the operation marked active.
-          if (operationStateMap.has(deviceId)) {
-            finishOperation(deviceId, {
-              type: 'pull-logs',
-              stage: pullError ? 'error' : 'complete',
-              message: pullError
-                ? pullError.message
-                : `Pulled ${logs.length} attendance record(s).`,
-            });
-          }
         }
       }
+
+      timings.restore_ms = Date.now() - restoreStartedAt;
+      timings.total_ms = Date.now() - requestStartedAt;
+
+      if (responsePayload) {
+        responsePayload.timings = { ...timings };
+        if (restoreError) {
+          responsePayload.restore_warning = `Logs were pulled, but reconnect failed: ${restoreError.message}`;
+        }
+      }
+
+      finishOperation(deviceId, {
+        type: 'pull-logs',
+        stage: pullError ? 'error' : 'complete',
+        message: pullError
+          ? (pullError.message || 'Unable to pull attendance logs.')
+          : restoreError
+            ? `Pulled ${logs.length} attendance record(s), but reconnect failed.`
+            : `Pulled ${logs.length} attendance record(s).`,
+        error: pullError?.message || restoreError?.message || null,
+        fetched: logs.length,
+        total: logs.length || null,
+        processed: responsePayload?.records_total || 0,
+      });
+
+      console.info(
+        `[SyncService] Pull Logs device=${deviceId} records=${logs.length} ` +
+        `queue=${timings.queued_ms}ms prepare=${timings.prepare_ms}ms ` +
+        `read=${timings.read_ms}ms process=${timings.process_ms}ms ` +
+        `restore=${timings.restore_ms}ms total=${timings.total_ms}ms`
+      );
     }
   });
 }
