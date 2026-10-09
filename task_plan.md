@@ -68,3 +68,4 @@ Phase 4 - Desktop end-to-end validation
 | One repository search command contained an invalid quoted regex | Re-ran the inventory with fixed-string searches; no source change was involved. |
 | The first installer attempt added the repository root as a local Desktop dependency and began embedding the checkout | Stopped the invalid build before distribution; switch release refreshes to deterministic `npm ci` and reject `file:`/`link:` Desktop dependencies before packaging. |
 | A repo-local Electron development process locked `dxcompiler.dll` during clean install | Stopped only that development process tree and retried `npm ci` successfully. |
+| Windows PowerShell did not expose `Get-FileHash` after the clean installer compiled | Use a cross-version .NET SHA-256 helper and rerun packaging so the final EXE and manifest are generated together. |

@@ -61,6 +61,8 @@
 - Audited production dependencies: the high-severity direct `xlsx` finding has no upstream fix and the package is unused after the ExcelJS migration, so it was removed from backend and Desktop; two moderate transitive ExcelJS/UUID findings remain without a non-breaking audit fix.
 - Rebuilt backend/Desktop lockfiles without `xlsx`, then confirmed clean `npm ci` installs contain neither `xlsx` nor a repository-root dependency link.
 - The first post-removal full gate hit the known auth-server health timing flake; the isolated auth integration passed, and the immediate serial `verify:all` rerun passed every component under Node 22.23.3.
+- The clean NSIS build produced a 125,325,783-byte installer without the repository-root dependency, but the wrapper then failed because Windows PowerShell could not resolve `Get-FileHash`; the copied EXE therefore did not yet have a matching fresh manifest.
+- Replaced the shell-specific hashing cmdlet with a disposable .NET SHA-256 stream implementation so both Windows PowerShell and PowerShell 7 can create the release manifest.
 
 ### Test Results
 | Test | Expected | Actual | Status |
@@ -133,3 +135,4 @@
 | First clean `npm ci` retry could not unlink Electron's `dxcompiler.dll` | Identified and stopped only the repo-local Electron development process tree, then the clean install completed. |
 | First production-audit formatting command had a PowerShell pipeline parser error | Re-ran it using an intermediate rows array and captured the audit results. |
 | Prefix-based lockfile refresh recorded the repository parent as an extraneous lock entry | Updated each lockfile from its package working directory and removed the non-dependency parent metadata; release installs use `npm ci` and do not rewrite locks. |
+| Clean installer wrapper could not call `Get-FileHash` in Windows PowerShell | Replaced it with `System.Security.Cryptography.SHA256` and require a fresh manifest before treating the copied EXE as final. |

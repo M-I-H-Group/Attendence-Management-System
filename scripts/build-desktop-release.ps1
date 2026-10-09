@@ -22,6 +22,24 @@ function Invoke-Step {
   }
 }
 
+function Get-Sha256Hex {
+  param(
+    [Parameter(Mandatory = $true)][string]$Path
+  )
+
+  $stream = [System.IO.File]::OpenRead($Path)
+  try {
+    $algorithm = [System.Security.Cryptography.SHA256]::Create()
+    try {
+      return [System.BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '')
+    } finally {
+      $algorithm.Dispose()
+    }
+  } finally {
+    $stream.Dispose()
+  }
+}
+
 function Ensure-ProjectDependencies {
   param(
     [Parameter(Mandatory = $true)][string]$ProjectName,
@@ -113,7 +131,7 @@ New-Item -ItemType Directory -Path $releaseBase -Force | Out-Null
 $destination = Join-Path $releaseBase $installer.Name
 Copy-Item $installer.FullName $destination -Force
 
-$hash = Get-FileHash $destination -Algorithm SHA256
+$hash = Get-Sha256Hex -Path $destination
 $file = Get-Item $destination
 $manifestPath = "$destination.manifest.json"
 $manifest = [ordered]@{
@@ -125,7 +143,7 @@ $manifest = [ordered]@{
   node_used_to_build = $nodeVersion
   installer = $file.Name
   size_bytes = $file.Length
-  sha256 = $hash.Hash
+  sha256 = $hash
   database_embedded = $false
   database_location = '%APPDATA%\MIH Group\AMS\data\ams.db'
 }
@@ -137,7 +155,7 @@ Write-Host "AMS DESKTOP RELEASE READY" -ForegroundColor Green
 Write-Host "==========================================" -ForegroundColor Green
 Write-Host "Installer: $($file.FullName)"
 Write-Host "Size:      $($file.Length) bytes"
-Write-Host "SHA256:    $($hash.Hash)"
+Write-Host "SHA256:    $hash"
 Write-Host "Manifest:  $manifestPath"
 Write-Host ""
 Write-Host "No AMS database or .env file was embedded in the installer." -ForegroundColor Green
