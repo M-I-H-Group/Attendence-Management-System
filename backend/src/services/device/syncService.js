@@ -725,11 +725,17 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
     realtime: false,
     realtimeStarting: false,
     realtimeConnector: null,
+    cancelled: false,
   };
   syncStateMap.set(deviceId, syncState);
 
   const doSync = async () => {
-    if (syncState.status === 'syncing' || connectionManager.shuttingDown) return;
+    if (
+      syncState.cancelled ||
+      syncStateMap.get(deviceId) !== syncState ||
+      syncState.status === 'syncing' ||
+      connectionManager.shuttingDown
+    ) return;
     try {
       const deviceConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
       if (!deviceConfig) { stopAutoSync(deviceId); return; }
@@ -774,6 +780,7 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
       // Recovery pulls and manual Pull Logs share the same per-device lock.
       // This prevents two full-history requests from competing on the terminal.
       await withDeviceLock(deviceId, async () => {
+        if (syncState.cancelled || syncStateMap.get(deviceId) !== syncState) return;
         const logs = await connector.pullAttendanceLogs();
         const settings2 = getCachedSettings();
         const processed = await processDeviceLogs(logs, deviceConfig, settings2);
@@ -804,6 +811,7 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
         });
       });
 
+      if (syncState.cancelled || syncStateMap.get(deviceId) !== syncState) return;
       await ensureRealtimeStream(deviceId, deviceConfig, connector, syncState);
       syncState.status = syncState.realtime ? 'realtime' : 'polling';
     } catch (err) {
@@ -837,6 +845,9 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
 function stopAutoSync(deviceId) {
   const interval = autoSyncIntervals.get(deviceId);
   if (interval) { clearInterval(interval); autoSyncIntervals.delete(deviceId); }
+
+  const syncState = syncStateMap.get(deviceId);
+  if (syncState) syncState.cancelled = true;
 
   const entry = connectionManager.get(deviceId);
   if (entry?.connector?.stopRealTimeLogs) {
