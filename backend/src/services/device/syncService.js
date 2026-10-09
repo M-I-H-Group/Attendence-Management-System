@@ -9,6 +9,7 @@ const { resyncPunchedEmployees } = require('../sandwichSync');
 
 const deviceLocks = new Map();
 const eventListeners = new Set();
+const operationStateMap = new Map();
 let io = null;
 
 function createMutex() {
@@ -29,6 +30,71 @@ async function withDeviceLock(deviceId, fn) {
   const lock = getDeviceLock(deviceId);
   await lock.acquire();
   try { return await fn(); } finally { lock.release(); }
+}
+
+function operationSnapshot(deviceId) {
+  const current = operationStateMap.get(deviceId);
+  if (!current) return {
+    active: false,
+    deviceId,
+    type: null,
+    stage: null,
+    startedAt: null,
+    fetched: 0,
+    total: null,
+    processed: 0,
+    message: null,
+  };
+  return { ...current };
+}
+
+function publishOperation(deviceId, patch = {}) {
+  const previous = operationStateMap.get(deviceId) || {
+    active: true,
+    deviceId,
+    type: 'device-operation',
+    stage: 'starting',
+    startedAt: new Date().toISOString(),
+    fetched: 0,
+    total: null,
+    processed: 0,
+    message: null,
+  };
+  const next = {
+    ...previous,
+    ...patch,
+    active: patch.active === undefined ? true : !!patch.active,
+    deviceId,
+  };
+  if (!next.startedAt) next.startedAt = new Date().toISOString();
+
+  if (next.active) operationStateMap.set(deviceId, next);
+  else operationStateMap.delete(deviceId);
+
+  emitEvent('device:operation', next);
+  return next;
+}
+
+function finishOperation(deviceId, patch = {}) {
+  const current = operationStateMap.get(deviceId) || { deviceId };
+  const finalState = {
+    ...current,
+    ...patch,
+    active: false,
+    deviceId,
+    finishedAt: new Date().toISOString(),
+  };
+  operationStateMap.delete(deviceId);
+  emitEvent('device:operation', finalState);
+  return finalState;
+}
+
+function getDeviceOperationStatus(deviceId) {
+  return operationSnapshot(deviceId);
+}
+
+function yieldToEventLoop() {
+  return new Promise((resolve) => setImmediate(resolve));
 }
 
 function setSocketIO(socketIO) { io = socketIO; }
@@ -316,7 +382,10 @@ async function syncSingleRecord(record, deviceConfig, timezone, settings = getCa
   }
 }
 
-async function processDeviceLogs(logs, deviceConfig, settings, { emitAttendance = true } = {}) {
+async function processDeviceLogs(logs, deviceConfig, settings, {
+  emitAttendance = true,
+  onProgress = null,
+} = {}) {
   const timezone = settings.timezone || 'Asia/Kathmandu';
   const sync = {
     fetched: logs.length,
@@ -353,6 +422,20 @@ async function processDeviceLogs(logs, deviceConfig, settings, { emitAttendance 
     }
 
     records.push(buildDeviceLogRecord(log, outcome.normalizedCheckTime, outcome));
+
+    const processedCount = records.length;
+    if (typeof onProgress === 'function' && (
+      processedCount === logs.length ||
+      processedCount === 1 ||
+      processedCount % 50 === 0
+    )) {
+      onProgress({
+        processed: processedCount,
+        total: logs.length,
+        sync: { ...sync },
+      });
+    }
+    if (processedCount % 50 === 0) await yieldToEventLoop();
   }
 
   return {
@@ -368,65 +451,169 @@ async function pullLogsFromDevice(deviceId) {
   const deviceConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
   if (!deviceConfig) return { success: false, error: 'Device not found' };
 
-  const settings = getCachedSettings();
-  const connector = await connectionManager.ensureConnected(deviceId, deviceConfig);
-  const stateBeforePull = syncStateMap.get(deviceId);
-  const realtimeWasActive = !!stateBeforePull?.realtime;
-  let logs;
+  publishOperation(deviceId, {
+    type: 'pull-logs',
+    stage: 'queued',
+    message: 'Waiting for the device to become available...',
+    startedAt: new Date().toISOString(),
+    fetched: 0,
+    total: null,
+    processed: 0,
+  });
 
-  if (realtimeWasActive) {
-    // K40-safe explicit pull: close the managed streaming session first so the
-    // command pull is the only terminal session, then restore realtime.
-    stopAutoSync(deviceId);
-    await connectionManager.disconnect(deviceId);
+  return withDeviceLock(deviceId, async () => {
+    const settings = getCachedSettings();
+    const stateBeforePull = syncStateMap.get(deviceId);
+    const realtimeWasActive = !!stateBeforePull?.realtime;
+    const statusBeforePull = connectionManager.getStatus(deviceId);
+    const wasConnected = !!statusBeforePull?.online;
+    const shouldRestoreAuto =
+      Number(deviceConfig.auto_sync_enabled) === 1 &&
+      Number(deviceConfig.is_active) === 1;
+
+    let logs = [];
+    let pullError = null;
+
     try {
-      logs = await connector.pullAttendanceLogsFresh();
-    } finally {
-      if (Number(deviceConfig.auto_sync_enabled) === 1 && Number(deviceConfig.is_active) === 1) {
-        await connectionManager.connect(deviceId).catch((error) => {
-          console.warn(`[SyncService] Unable to restore device after Pull Logs device=${deviceId}: ${error.message}`);
+      publishOperation(deviceId, {
+        stage: 'preparing',
+        message: 'Preparing an exclusive K40 session...',
+      });
+
+      // A K40 is most reliable when a full-history download is the only
+      // terminal command session. Stop realtime/heartbeat traffic first.
+      if (stateBeforePull) stopAutoSync(deviceId);
+      if (wasConnected) {
+        await connectionManager.disconnect(deviceId).catch((error) => {
+          console.warn(`[SyncService] Pull preparation disconnect failed device=${deviceId}: ${error.message}`);
         });
-        if (connectionManager.getStatus(deviceId).online) {
-          await startAutoSync(deviceId, { skipInitialRecovery: true });
+      }
+
+      publishOperation(deviceId, {
+        stage: 'reading',
+        message: 'Reading attendance logs from the device...',
+        fetched: 0,
+        total: null,
+      });
+
+      // Use a fresh short-lived command connector. Never reuse the managed
+      // realtime connector after it has been disconnected/removed.
+      const { createConnector } = require('./connectors/registry');
+      const commandConnector = createConnector(deviceConfig);
+      logs = await commandConnector.pullAttendanceLogsFresh((progress = {}) => {
+        publishOperation(deviceId, {
+          stage: 'reading',
+          message: 'Reading attendance logs from the device...',
+          fetched: Number(progress.fetched || 0),
+          total: Number.isFinite(Number(progress.total)) ? Number(progress.total) : null,
+        });
+      });
+
+      publishOperation(deviceId, {
+        stage: 'processing',
+        message: 'Processing attendance logs locally...',
+        fetched: logs.length,
+        total: logs.length,
+        processed: 0,
+      });
+
+      const processed = await processDeviceLogs(logs, deviceConfig, settings, {
+        onProgress(progress) {
+          publishOperation(deviceId, {
+            stage: 'processing',
+            message: `Processing attendance logs locally... ${progress.processed}/${progress.total}`,
+            processed: progress.processed,
+            total: progress.total,
+            fetched: logs.length,
+          });
+        },
+      });
+
+      if (processed.importedRecords.length > 0) {
+        try {
+          await resyncPunchedEmployees(processed.importedRecords);
+        } catch (error) {
+          console.error('[SyncService] Sandwich resync failed:', error.message);
+        }
+      }
+
+      const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+      db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?').run(now, deviceId);
+      saveDatabase();
+
+      const responseLimit = Math.min(
+        Math.max(parseInt(process.env.DEVICE_PULL_RESPONSE_LIMIT || '2000', 10) || 2000, 100),
+        10000
+      );
+      const responseRecords = processed.records.slice(-responseLimit);
+
+      finishOperation(deviceId, {
+        type: 'pull-logs',
+        stage: 'complete',
+        message: `Pulled ${processed.records.length} attendance record(s).`,
+        fetched: processed.records.length,
+        total: processed.records.length,
+        processed: processed.records.length,
+      });
+
+      return {
+        success: true,
+        records: responseRecords,
+        records_total: processed.records.length,
+        records_truncated: processed.records.length > responseRecords.length,
+        records_response_limit: responseLimit,
+        summary: processed.summary,
+        employeeSummary: processed.employeeSummary,
+        sync: processed.sync,
+      };
+    } catch (error) {
+      pullError = error;
+      finishOperation(deviceId, {
+        type: 'pull-logs',
+        stage: 'error',
+        message: error.message || 'Unable to pull attendance logs.',
+        error: error.message || 'Unable to pull attendance logs.',
+      });
+      throw error;
+    } finally {
+      if (wasConnected || shouldRestoreAuto || realtimeWasActive) {
+        publishOperation(deviceId, {
+          type: 'pull-logs',
+          stage: 'restoring',
+          message: 'Restoring the managed device connection...',
+          active: true,
+        });
+        try {
+          await connectionManager.connect(deviceId);
+          if (shouldRestoreAuto) {
+            await startAutoSync(deviceId, { skipInitialRecovery: true });
+          }
+        } catch (error) {
+          console.warn(`[SyncService] Unable to restore device after Pull Logs device=${deviceId}: ${error.message}`);
+          if (!pullError) {
+            emitEvent('device:status', {
+              deviceId,
+              deviceName: deviceConfig.name,
+              status: 'offline',
+              error: `Logs were pulled, but reconnect failed: ${error.message}`,
+            });
+          }
+        } finally {
+          // If complete/error was already published, restoration is a follow-up
+          // lifecycle state and must not leave the operation marked active.
+          if (operationStateMap.has(deviceId)) {
+            finishOperation(deviceId, {
+              type: 'pull-logs',
+              stage: pullError ? 'error' : 'complete',
+              message: pullError
+                ? pullError.message
+                : `Pulled ${logs.length} attendance record(s).`,
+            });
+          }
         }
       }
     }
-  } else {
-    // No realtime stream is active, so the managed session can safely execute
-    // the command without opening a competing terminal session.
-    logs = await connector.pullAttendanceLogs();
-  }
-
-  const processed = await processDeviceLogs(logs, deviceConfig, settings);
-
-  if (processed.importedRecords.length > 0) {
-    try {
-      await resyncPunchedEmployees(processed.importedRecords);
-    } catch (error) {
-      console.error('[SyncService] Sandwich resync failed:', error.message);
-    }
-  }
-
-  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
-  db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?').run(now, deviceId);
-  saveDatabase();
-
-  const responseLimit = Math.min(
-    Math.max(parseInt(process.env.DEVICE_PULL_RESPONSE_LIMIT || '2000', 10) || 2000, 100),
-    10000
-  );
-  const responseRecords = processed.records.slice(-responseLimit);
-
-  return {
-    success: true,
-    records: responseRecords,
-    records_total: processed.records.length,
-    records_truncated: processed.records.length > responseRecords.length,
-    records_response_limit: responseLimit,
-    summary: processed.summary,
-    employeeSummary: processed.employeeSummary,
-    sync: processed.sync,
-  };
+  });
 }
 
 async function syncLogsToDatabase(deviceId) {
@@ -584,35 +771,37 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
         lastSyncAt: syncState.lastSyncAt,
       });
 
-      // When realtime is down/not-yet-started, use the managed connection for
-      // one recovery pull. There is no competing realtime packet stream here.
-      const logs = await connector.pullAttendanceLogs();
-      const settings2 = getCachedSettings();
-      const processed = await processDeviceLogs(logs, deviceConfig, settings2);
+      // Recovery pulls and manual Pull Logs share the same per-device lock.
+      // This prevents two full-history requests from competing on the terminal.
+      await withDeviceLock(deviceId, async () => {
+        const logs = await connector.pullAttendanceLogs();
+        const settings2 = getCachedSettings();
+        const processed = await processDeviceLogs(logs, deviceConfig, settings2);
 
-      if (processed.importedRecords.length > 0) {
-        try {
-          await resyncPunchedEmployees(processed.importedRecords);
-        } catch (error) {
-          console.error(`[SyncService] Sandwich resync failed device=${deviceId}:`, error.message);
+        if (processed.importedRecords.length > 0) {
+          try {
+            await resyncPunchedEmployees(processed.importedRecords);
+          } catch (error) {
+            console.error(`[SyncService] Sandwich resync failed device=${deviceId}:`, error.message);
+          }
         }
-      }
 
-      const now = new Date();
-      syncState.lastSyncAt = now;
-      syncState.lastSyncCount = processed.sync.imported;
-      syncState.lastPollTime = now;
-      syncState.lastDiagnostics = processed.sync;
-      db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?')
-        .run(now.toISOString().slice(0, 19).replace('T', ' '), deviceId);
-      saveDatabase();
+        const now = new Date();
+        syncState.lastSyncAt = now;
+        syncState.lastSyncCount = processed.sync.imported;
+        syncState.lastPollTime = now;
+        syncState.lastDiagnostics = processed.sync;
+        db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?')
+          .run(now.toISOString().slice(0, 19).replace('T', ' '), deviceId);
+        saveDatabase();
 
-      emitEvent('device:synced', {
-        deviceId,
-        deviceName: deviceConfig.name,
-        importedRecords: processed.sync.imported,
-        sync: processed.sync,
-        lastSyncAt: now,
+        emitEvent('device:synced', {
+          deviceId,
+          deviceName: deviceConfig.name,
+          importedRecords: processed.sync.imported,
+          sync: processed.sync,
+          lastSyncAt: now,
+        });
       });
 
       await ensureRealtimeStream(deviceId, deviceConfig, connector, syncState);
@@ -684,7 +873,7 @@ async function shutdown() {
 module.exports = {
   setSocketIO, subscribeEvents, emitEvent, pullLogsFromDevice, syncLogsToDatabase,
   importAttendanceFromDevice, startAutoSync, stopAutoSync,
-  getAutoSyncStatus, restartAutoSync, shutdown,
+  getAutoSyncStatus, getDeviceOperationStatus, restartAutoSync, shutdown,
   // Exported for isolated contract/integration regression tests.
-  syncSingleRecord, processDeviceLogs,
+  syncSingleRecord, processDeviceLogs, withDeviceLock,
 };
