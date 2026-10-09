@@ -5,6 +5,7 @@ const holidayController = require('../controllers/holidayController');
 const leaveController = require('../controllers/leaveController');
 const reportController = require('../controllers/reportController');
 const deviceController = require('../controllers/deviceController');
+const deviceMappingController = require('../controllers/deviceMappingController');
 const settingsController = require('../controllers/settingsController');
 const {
   PASSWORD_MAX_LENGTH,
@@ -408,6 +409,78 @@ class DesktopApi {
     if (verb === 'GET' && path === '/settings') {
       return invokeController(settingsController.getSettings, context);
     }
+    // Device users, mappings and reconciliation.
+    routeParams = matchPath(path, '/devices/:deviceId/mappings');
+    if (routeParams) {
+      const routed = { ...context, params: routeParams };
+      if (verb === 'GET') return invokeController(deviceMappingController.listMappings, routed);
+      if (verb === 'POST') return invokeController(deviceMappingController.createMapping, routed);
+    }
+
+    routeParams = matchPath(path, '/devices/:deviceId/mappings/:mappingId');
+    if (routeParams && verb === 'PUT') {
+      return invokeController(deviceMappingController.updateMapping, { ...context, params: routeParams });
+    }
+
+    routeParams = matchPath(path, '/device-mappings/:id');
+    if (routeParams && verb === 'DELETE') {
+      return invokeController(deviceMappingController.deleteMapping, { ...context, params: routeParams });
+    }
+
+    routeParams = matchPath(path, '/devices/:deviceId/unmapped-employees');
+    if (routeParams && verb === 'GET') {
+      return invokeController(deviceMappingController.getUnmappedEmployees, { ...context, params: routeParams });
+    }
+
+    routeParams = matchPath(path, '/devices/:deviceId/device-users');
+    if (routeParams && verb === 'GET') {
+      return invokeController(deviceMappingController.getDeviceUsers, { ...context, params: routeParams });
+    }
+
+    routeParams = matchPath(path, '/devices/:deviceId/reconciliation');
+    if (routeParams && verb === 'GET') {
+      return invokeController(deviceMappingController.reconcileDeviceUsers, { ...context, params: routeParams });
+    }
+
+    routeParams = matchPath(path, '/devices/:deviceId/users/:deviceUserId/link');
+    if (routeParams) {
+      const routed = { ...context, params: routeParams };
+      if (verb === 'POST') return invokeController(deviceMappingController.linkDeviceUser, routed);
+      if (verb === 'DELETE') return invokeController(deviceMappingController.unlinkDeviceUser, routed);
+    }
+
+    routeParams = matchPath(path, '/devices/:deviceId/users/:deviceUserId/import');
+    if (routeParams && verb === 'POST') {
+      return invokeController(deviceMappingController.importSingleDeviceUser, { ...context, params: routeParams });
+    }
+
+    routeParams = matchPath(path, '/devices/:deviceId/users/:deviceUserId');
+    if (routeParams) {
+      const routed = { ...context, params: routeParams };
+      if (verb === 'PUT') return invokeController(deviceMappingController.updateDeviceUser, routed);
+      if (verb === 'DELETE') return invokeController(deviceMappingController.deleteDeviceUser, routed);
+    }
+
+    routeParams = matchPath(path, '/devices/:deviceId/users');
+    if (routeParams && verb === 'POST') {
+      return invokeController(deviceMappingController.createDeviceUser, { ...context, params: routeParams });
+    }
+
+    routeParams = matchPath(path, '/devices/:deviceId/import-users');
+    if (routeParams && verb === 'POST') {
+      return invokeController(deviceMappingController.importDeviceUsers, { ...context, params: routeParams });
+    }
+
+    routeParams = matchPath(path, '/devices/:deviceId/sync-employee/:employeeId');
+    if (routeParams && verb === 'POST') {
+      return invokeController(deviceMappingController.syncEmployee, { ...context, params: routeParams });
+    }
+
+    routeParams = matchPath(path, '/devices/:deviceId/sync-all-employees');
+    if (routeParams && verb === 'POST') {
+      return invokeController(deviceMappingController.syncAllEmployees, { ...context, params: routeParams });
+    }
+
     // Device management. These remain local/direct in Desktop.
     if (verb === 'GET' && path === '/devices') {
       return invokeController(deviceController.listDevices, context);
