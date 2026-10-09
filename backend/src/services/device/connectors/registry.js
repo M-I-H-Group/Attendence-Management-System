@@ -33,12 +33,11 @@ function getOrCreateConnector(deviceConfig) {
   return connector;
 }
 
-function removeConnector(key) {
+function removeConnector(key, { disconnect = true } = {}) {
   const conn = _instanceMap.get(key);
-  if (conn) {
-    conn.disconnect().catch(() => {});
-    _instanceMap.delete(key);
-  }
+  if (!conn) return;
+  _instanceMap.delete(key);
+  if (disconnect) conn.disconnect().catch(() => {});
 }
 
 function getAllConnectors() {
