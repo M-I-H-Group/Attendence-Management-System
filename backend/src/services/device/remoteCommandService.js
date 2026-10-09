@@ -53,8 +53,18 @@ async function executeRemoteDeviceCommand({ action, deviceId, payload = {} } = {
     case 'device.connect': {
       deviceRepository.setAutoSyncEnabled(id, true);
       const result = await connectionManager.connect(id);
-      await syncService.startAutoSync(id);
-      return { device, result, status: connectionManager.getStatus(id) };
+      let lifecycleWarning = null;
+      try {
+        await syncService.startAutoSync(id, { skipInitialRecovery: true });
+      } catch (error) {
+        lifecycleWarning = `Device connected, but realtime startup failed: ${error.message}`;
+      }
+      return {
+        device,
+        result,
+        status: connectionManager.getStatus(id),
+        lifecycle_warning: lifecycleWarning,
+      };
     }
 
     case 'device.disconnect':
