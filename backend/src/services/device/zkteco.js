@@ -1,4 +1,5 @@
 const ZktecoJs = require('zkteco-js');
+const { deviceErrorMessage, normalizeDeviceError } = require('./deviceErrors');
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -81,8 +82,11 @@ class ZKTecoDevice {
         console.info(`ZKTeco: connected to ${this.ip}:${this.port} (attempt ${attempt})`);
         return { sessionId: this.sessionId, ip: this.ip, port: this.port };
       } catch (err) {
-        lastError = err;
-        console.warn(`ZKTeco: connect attempt ${attempt} failed for ${this.ip}:${this.port}: ${err.message}`);
+        lastError = normalizeDeviceError(
+          err,
+          `The biometric device at ${this.ip}:${this.port} did not respond. Confirm it is powered on and reachable from the office PC.`
+        );
+        console.warn(`ZKTeco: connect attempt ${attempt} failed for ${this.ip}:${this.port}: ${lastError.message}`);
         if (attempt < attempts) await delay(1000 * attempt);
       }
     }
@@ -162,8 +166,11 @@ class ZKTecoDevice {
         });
         return records;
       } catch (err) {
-        lastError = err;
-        console.warn(`ZKTeco: pullAttendanceLogs attempt ${attempt} failed for ${this.ip}: ${err.message}`);
+        lastError = normalizeDeviceError(
+          err,
+          `The biometric device at ${this.ip}:${this.port} stopped responding while its attendance logs were being read.`
+        );
+        console.warn(`ZKTeco: pullAttendanceLogs attempt ${attempt} failed for ${this.ip}: ${lastError.message}`);
         if (attempt < attempts) {
           if (!this.connected) {
             try {
@@ -205,7 +212,7 @@ class ZKTecoDevice {
         }
       });
     } catch (err) {
-      console.error('ZKTeco: startRealTimeLogs failed', err.message);
+      console.error('ZKTeco: startRealTimeLogs failed', deviceErrorMessage(err));
       this.realTimeActive = false;
       throw err;
     }

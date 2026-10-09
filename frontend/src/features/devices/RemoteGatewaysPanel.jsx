@@ -233,8 +233,8 @@ export default function RemoteGatewaysPanel() {
 
   return (
     <Card
-      title="Remote Office Gateways"
-      subtitle="Reach biometric terminals through a paired office Desktop without exposing the terminal or its LAN to the internet."
+      title="Office biometric devices"
+      subtitle="These devices are reached securely through the office PC."
       actions={
         <Button
           size="sm"
@@ -243,7 +243,7 @@ export default function RemoteGatewaysPanel() {
           loading={loadingDevices}
           disabled={!selected?.online}
         >
-          Refresh office devices
+          Refresh
         </Button>
       }
     >
@@ -258,21 +258,28 @@ export default function RemoteGatewaysPanel() {
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <label className="min-w-0 flex-1">
-              <span className="label">Office Gateway</span>
-              <select
-                className="select"
-                value={selectedGateway}
-                onChange={(event) => setSelectedGateway(event.target.value)}
-              >
-                {gateways.map((item) => (
-                  <option key={item.gatewayId} value={item.gatewayId}>
-                    {shortId(item.gatewayId)} · {item.online ? 'Online' : 'Offline'}
-                  </option>
-                ))}
-              </select>
-            </label>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            {gateways.length > 1 ? (
+              <label className="min-w-0 flex-1">
+                <span className="label">Office PC</span>
+                <select
+                  className="select"
+                  value={selectedGateway}
+                  onChange={(event) => setSelectedGateway(event.target.value)}
+                >
+                  {gateways.map((item) => (
+                    <option key={item.gatewayId} value={item.gatewayId}>
+                      {shortId(item.gatewayId)} · {item.online ? 'Online' : 'Offline'}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <div>
+                <p className="text-sm font-semibold text-slate-900">Office PC</p>
+                <p className="mt-1 text-xs text-slate-500">Your paired biometric-device connection</p>
+              </div>
+            )}
             <Badge variant={selected?.online ? 'green' : 'gray'} dot={selected?.online}>
               {selected?.online ? 'Gateway online' : 'Gateway offline'}
             </Badge>

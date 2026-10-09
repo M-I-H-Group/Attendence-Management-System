@@ -2,6 +2,7 @@ const { getDb } = require('../../config/database');
 function db() { return getDb(); }
 const { getOrCreateConnector, removeConnector } = require('./connectors/registry');
 const { getCachedSettings } = require('../settings');
+const { deviceErrorMessage } = require('./deviceErrors');
 
 const HEARTBEAT_INTERVAL_MS = 30000;
 const RECONNECT_BASE_DELAY_MS = 2000;
@@ -126,12 +127,16 @@ class ConnectionManager {
       this._emit(STATUS_EVENT, { deviceId, deviceName: config.name, status: 'connected' });
       return this.getStatus(deviceId);
     } catch (err) {
+      const message = deviceErrorMessage(
+        err,
+        `The biometric device at ${config.ip_address}:${config.port || 4370} did not respond. Confirm it is powered on and reachable from the office PC.`
+      );
       entry.status = 'offline';
-      entry.lastError = err.message;
-      console.warn(`[ConnectionManager] Connect failed device=${deviceId}: ${err.message}`);
-      this._emit(STATUS_EVENT, { deviceId, deviceName: config.name, status: 'offline', error: err.message });
+      entry.lastError = message;
+      console.warn(`[ConnectionManager] Connect failed device=${deviceId}: ${message}`);
+      this._emit(STATUS_EVENT, { deviceId, deviceName: config.name, status: 'offline', error: message });
       this._scheduleReconnect(deviceId);
-      throw new Error(`Connection failed: ${err.message}`);
+      throw new Error(`Connection failed: ${message}`);
     }
   }
 
@@ -303,10 +308,14 @@ class ConnectionManager {
         this._emit(STATUS_EVENT, { deviceId, deviceName: e.config?.name || null, status: 'connected' });
         this._notifyReconnected(deviceId);
       } catch (err) {
+        const message = deviceErrorMessage(
+          err,
+          `The biometric device at ${e.config?.ip_address}:${e.config?.port || 4370} did not respond.`
+        );
         e.status = 'offline';
-        e.lastError = err.message;
-        console.warn(`[ConnectionManager] Reconnect attempt failed device=${deviceId}: ${err.message}`);
-        this._emit(STATUS_EVENT, { deviceId, deviceName: e.config?.name || null, status: 'offline', error: err.message });
+        e.lastError = message;
+        console.warn(`[ConnectionManager] Reconnect attempt failed device=${deviceId}: ${message}`);
+        this._emit(STATUS_EVENT, { deviceId, deviceName: e.config?.name || null, status: 'offline', error: message });
         this._scheduleReconnect(deviceId);
       }
     }, delay);

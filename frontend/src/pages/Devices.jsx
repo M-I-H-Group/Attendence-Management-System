@@ -30,6 +30,8 @@ export default function Devices() {
   const navigate = useNavigate();
   const { deviceId } = useParams();
   const isDetailView = !!deviceId;
+  const desktopRuntime = typeof window !== 'undefined' && !!window.amsDesktop?.isDesktop;
+  const [deviceAccessMode, setDeviceAccessMode] = useState(desktopRuntime ? 'checking' : 'local');
   const [devices, setDevices] = useState([]);
   const [bridgeStatus, setBridgeStatus] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -90,12 +92,43 @@ export default function Devices() {
   }
 
   useEffect(() => {
-    setLoading(true);
-    loadDevices();
-    loadBridgeStatus();
-    const timer = setInterval(loadBridgeStatus, 10000);
-    return () => clearInterval(timer);
-  }, [deviceId]);
+    let cancelled = false;
+    let timer;
+
+    async function initializeDeviceAccess() {
+      if (desktopRuntime) {
+        try {
+          const status = await window.amsDesktop.gatewayStatus();
+          const config = status?.config || {};
+          const remoteMode = !!config.relay_url
+            && config.gateway_enabled !== true
+            && config.private_relay_enabled !== true;
+          if (remoteMode) {
+            if (!cancelled) {
+              setDeviceAccessMode('remote');
+              setLoading(false);
+              if (deviceId) navigate('/devices', { replace: true });
+            }
+            return;
+          }
+        } catch (modeError) {
+          console.error('Remote device mode check failed', modeError);
+        }
+      }
+
+      if (cancelled) return;
+      setDeviceAccessMode('local');
+      setLoading(true);
+      await Promise.all([loadDevices(), loadBridgeStatus()]);
+      if (!cancelled) timer = setInterval(loadBridgeStatus, 10000);
+    }
+
+    initializeDeviceAccess();
+    return () => {
+      cancelled = true;
+      if (timer) clearInterval(timer);
+    };
+  }, [desktopRuntime, deviceId, navigate]);
 
   useEffect(() => {
     const socket = getSocket();
@@ -420,6 +453,22 @@ export default function Devices() {
           : item.deviceName === activeDevice.name
       )
     : [];
+
+  if (deviceAccessMode === 'checking') {
+    return <LoadingScreen message="Checking office connection..." />;
+  }
+
+  if (deviceAccessMode === 'remote') {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title="Office Devices"
+          subtitle="Use the biometric devices connected to your office PC."
+        />
+        <RemoteGatewaysPanel />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

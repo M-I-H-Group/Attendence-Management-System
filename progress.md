@@ -7,6 +7,11 @@
 - **Started:** 2026-10-09
 
 ### Actions Taken
+- Diagnosed the first real cross-network device attempt: Tailscale and the AMS relay were connected, but the remote user opened the normal local device detail route, which tried the private office address `192.168.1.201` directly.
+- Changed the Devices page to detect a Desktop configured as a remote client, redirect stale local-device detail URLs, and expose only the paired office device workflow.
+- Simplified the single-Gateway presentation to “Office PC” and “Office biometric devices” so an ordinary remote user does not need to interpret installation IDs or Gateway terminology.
+- Added device error normalization so empty/non-Error failures from `zkteco-js` can no longer render as `Connection failed: undefined`.
+- Added regression coverage for preserved and missing device error messages and bumped the Desktop release version to 0.3.3.
 - Started Phase 6 after the user rejected a terminal-driven Tailscale test workflow.
 - Confirmed the Desktop installer does not currently stage the relay service and the Remote Access UI has no relay/Tailscale lifecycle controls.
 - Chose a fixed, GUI-managed private relay design: localhost relay, Tailscale Serve at `/ams-relay`, narrow Electron IPC, and automatic office-Gateway configuration.
@@ -89,6 +94,9 @@
 ### Test Results
 | Test | Expected | Actual | Status |
 |------|----------|--------|--------|
+| Device error regression test before implementation | Missing library error becomes an actionable message | Failed because the normalizer module did not exist | RED observed |
+| Focused device error/lifecycle/remote command tests | Error normalization preserves useful errors and replaces missing messages | 11/11 passed | pass |
+| Desktop 0.3.3 `npm run verify:desktop` under Node 22.23.3 | Backend, frontend lint/build, and Desktop checks pass | Backend 102/102 and Desktop 25/25 passed; frontend lint/build passed | pass |
 | Repository test/build baseline | Supported Node 22 | Host currently reports Node 24.19.0 | unavailable on supported runtime |
 | `node --test desktop/test/gatewayProtocol.test.js` before policy implementation | New deadline contract fails | `remoteCommandTimeoutMs is not a function` | RED observed |
 | `node --test relay/test/relay.integration.test.js` before relay wiring | Relay respects injected action deadline | Timed out waiting for relay result | RED observed |

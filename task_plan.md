@@ -4,10 +4,10 @@
 Deliver a verified Windows Desktop application with secure remote-K40 capability implemented, while deferring public relay hosting and real cross-network rollout.
 
 ## Next Step
-Implement and verify a GUI-managed private relay test workflow so the office Desktop can start the bundled relay and configure Tailscale Serve without PowerShell.
+Build and install Desktop 0.3.3 on the remote PC, then verify that Test and Pull Logs run only through the paired office Gateway.
 
 ## Current Phase
-Phase 6 - GUI private relay test workflow
+Phase 4 - Real environment verification
 
 ## Phases
 
@@ -69,6 +69,7 @@ Phase 6 - GUI private relay test workflow
 | Use action-specific deadlines | Short commands should fail quickly while K40 pulls need the documented multi-minute budget. |
 | Defer public hosting | The current priority is the Desktop application; localhost end-to-end coverage will validate the software path without choosing infrastructure. |
 | Make the Tailscale test path GUI-managed | The office user should not need Node.js, repository files, or PowerShell; the app may invoke an installed Tailscale client through a narrow fixed command surface. |
+| Hide local K40 controls in remote-PC mode | A remote PC cannot reach an office `192.168.x.x` address directly; exposing those controls caused misleading failures instead of using the paired Gateway. |
 
 ## Errors Encountered
 | Error | Resolution |
@@ -78,3 +79,5 @@ Phase 6 - GUI private relay test workflow
 | The first installer attempt added the repository root as a local Desktop dependency and began embedding the checkout | Stopped the invalid build before distribution; switch release refreshes to deterministic `npm ci` and reject `file:`/`link:` Desktop dependencies before packaging. |
 | A repo-local Electron development process locked `dxcompiler.dll` during clean install | Stopped only that development process tree and retried `npm ci` successfully. |
 | Windows PowerShell did not expose `Get-FileHash` after the clean installer compiled | Use a cross-version .NET SHA-256 helper and rerun packaging so the final EXE and manifest are generated together. |
+| A paired remote Desktop still exposed its local device workspace and attempted the office K40 LAN address directly | Detect remote-PC mode from the persisted Gateway configuration and show only Gateway-routed office devices. |
+| `zkteco-js` can reject a failed socket connection without an Error message | Normalize device-library failures to a concrete, actionable error before returning them to the UI. |
