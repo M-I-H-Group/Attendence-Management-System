@@ -317,8 +317,14 @@ async function toggleAutoSync(req, res) {
     const { enable } = req.body;
     deviceRepository.setAutoSyncEnabled(id, !!enable);
     if (enable) {
-      await startAutoSync(id);
-      res.json({ message: 'Auto-sync enabled', auto_sync_enabled: true });
+      startAutoSync(id).catch((error) => {
+        console.warn(`[DeviceController] Background auto-sync enable failed device=${id}: ${error.message}`);
+      });
+      res.json({
+        message: 'Auto-sync enabled. Recovery and real-time sync are starting in the background.',
+        auto_sync_enabled: true,
+        sync_starting: true,
+      });
     } else {
       stopAutoSync(id);
       res.json({ message: 'Auto-sync disabled', auto_sync_enabled: false });
