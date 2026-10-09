@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const http = require('node:http');
 const path = require('node:path');
 const { WebSocketServer, WebSocket } = require('ws');
 const { RelayStore } = require('./store');
@@ -20,6 +21,7 @@ class RelayServer {
     this.store = new RelayStore(storePath);
     this.logger = logger;
     this.commandTimeoutMs = commandTimeoutMs;
+    this.httpServer = null;
     this.wss = null;
     this.gateways = new Map();
     this.clients = new Map();
@@ -31,19 +33,51 @@ class RelayServer {
 
   async start() {
     if (this.wss) return this.address();
-    this.wss = new WebSocketServer({ host: this.host, port: this.port });
-    this.wss.on('connection', (ws) => this._handleConnection(ws));
-    await new Promise((resolve, reject) => {
-      this.wss.once('listening', resolve);
-      this.wss.once('error', reject);
+    this.httpServer = http.createServer((request, response) => {
+      this._handleHttpRequest(request, response);
     });
+    this.wss = new WebSocketServer({ server: this.httpServer });
+    this.wss.on('connection', (ws) => this._handleConnection(ws));
+    this.wss.on('error', (error) => {
+      this.logger.error?.('[Relay] WebSocket server error:', error.message);
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        this.httpServer.once('listening', resolve);
+        this.httpServer.once('error', reject);
+        this.httpServer.listen(this.port, this.host);
+      });
+    } catch (error) {
+      this.httpServer = null;
+      this.wss = null;
+      throw error;
+    }
     return this.address();
   }
 
   address() {
-    const value = this.wss?.address?.();
+    const value = this.httpServer?.address?.();
     if (!value || typeof value === 'string') return value;
     return { host: value.address, port: value.port };
+  }
+
+  _handleHttpRequest(request, response) {
+    const pathname = String(request.url || '').split('?', 1)[0];
+    if ((request.method === 'GET' || request.method === 'HEAD') && pathname === '/health') {
+      const body = JSON.stringify({ status: 'ok', service: 'ams-device-relay' });
+      response.writeHead(200, {
+        'Cache-Control': 'no-store',
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(body),
+      });
+      response.end(request.method === 'HEAD' ? undefined : body);
+      return;
+    }
+    response.writeHead(404, {
+      'Cache-Control': 'no-store',
+      'Content-Type': 'text/plain; charset=utf-8',
+    });
+    response.end('Not Found');
   }
 
   _send(ws, message) {
@@ -413,13 +447,20 @@ class RelayServer {
     this.gateways.clear();
     this.clients.clear();
 
+    const httpServer = this.httpServer;
     const wss = this.wss;
+    this.httpServer = null;
     this.wss = null;
     if (!wss) return;
     for (const client of wss.clients) {
       try { client.close(1001, 'Relay shutting down'); } catch (_) {}
     }
     await new Promise((resolve) => wss.close(() => resolve()));
+    if (httpServer?.listening) {
+      await new Promise((resolve, reject) => {
+        httpServer.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
   }
 }
 

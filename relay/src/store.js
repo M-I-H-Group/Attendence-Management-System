@@ -8,6 +8,53 @@ const EMPTY = () => ({
   authorizations: {},
 });
 
+function isRecord(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function invalidStore(message, cause) {
+  const error = new Error(message, cause ? { cause } : undefined);
+  error.code = 'RELAY_STORE_INVALID';
+  return error;
+}
+
+function validateIdentityBucket(bucket, label) {
+  if (!isRecord(bucket)) throw invalidStore(`Relay store ${label} must be an object.`);
+  for (const [id, identity] of Object.entries(bucket)) {
+    if (!id || !isRecord(identity) || typeof identity.public_key_pem !== 'string' || !identity.public_key_pem.trim()) {
+      throw invalidStore(`Relay store contains an invalid ${label} identity.`);
+    }
+  }
+}
+
+function validateState(value) {
+  if (!isRecord(value) || value.version !== 1) {
+    throw invalidStore('Relay store has an unsupported or invalid format.');
+  }
+  validateIdentityBucket(value.gateways, 'gateway');
+  validateIdentityBucket(value.clients, 'client');
+  if (!isRecord(value.authorizations)) {
+    throw invalidStore('Relay store authorizations must be an object.');
+  }
+  for (const [gatewayId, clientIds] of Object.entries(value.authorizations)) {
+    if (!gatewayId || !Array.isArray(clientIds) || clientIds.some((id) => typeof id !== 'string' || !id)) {
+      throw invalidStore('Relay store contains an invalid authorization relationship.');
+    }
+    if (!Object.hasOwn(value.gateways, gatewayId)) {
+      throw invalidStore('Relay store authorization references an unknown gateway identity.');
+    }
+    if (clientIds.some((clientId) => !Object.hasOwn(value.clients, clientId))) {
+      throw invalidStore('Relay store authorization references an unknown client identity.');
+    }
+  }
+  return {
+    version: 1,
+    gateways: value.gateways,
+    clients: value.clients,
+    authorizations: value.authorizations,
+  };
+}
+
 class RelayStore {
   constructor(filePath) {
     this.filePath = path.resolve(String(filePath || ''));
@@ -16,16 +63,19 @@ class RelayStore {
 
   _load() {
     if (!this.filePath || !fs.existsSync(this.filePath)) return EMPTY();
+    let raw;
     try {
-      const value = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
-      return {
-        version: 1,
-        gateways: value.gateways || {},
-        clients: value.clients || {},
-        authorizations: value.authorizations || {},
-      };
-    } catch (_) {
-      return EMPTY();
+      raw = fs.readFileSync(this.filePath, 'utf8');
+    } catch (cause) {
+      const error = new Error(`Unable to read relay store at ${this.filePath}.`, { cause });
+      error.code = 'RELAY_STORE_READ_FAILED';
+      throw error;
+    }
+    try {
+      return validateState(JSON.parse(raw));
+    } catch (cause) {
+      if (cause?.code === 'RELAY_STORE_INVALID') throw cause;
+      throw invalidStore(`Relay store at ${this.filePath} is not valid JSON.`, cause);
     }
   }
 

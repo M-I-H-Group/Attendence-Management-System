@@ -27,6 +27,19 @@
 - Added Node 22.12 CI jobs for Desktop, relay, and Bridge, each using its package lockfile and native check command.
 - Added and documented `npm run verify:all` as the non-packaging software gate across backend, frontend, Desktop, relay, and Bridge.
 - Completed Phase 3; the Windows installer remains deferred until after real cross-network/K40 verification.
+- Started Phase 4 by restoring the persisted plan and confirming the verified commit is one commit ahead of the remote branch.
+- Confirmed the pre-existing untracked `deployment` item is a 5.4 KB file; it remains untouched pending safe inspection for environment details.
+- Safely inspected the untracked deployment file and confirmed it is an obsolete cPanel web-release script, not relay infrastructure or credentials.
+- Reviewed the relay runtime, persistence store, release builder, and deployment checklist; no public WSS target is configured yet.
+- Identified a production durability issue: relay store read/parse failures silently fall back to an empty authorization store.
+- Added relay-store persistence, corrupt-JSON, and invalid-schema regression tests before changing the implementation.
+- Changed relay-store loading to validate version, identity buckets, and authorization shape and to abort startup on unreadable/corrupt state instead of silently resetting it.
+- Added a non-sensitive HTTP `/health` endpoint on the relay's existing listener for TLS proxy, hosting, and uptime checks.
+- Added a fail-closed authorization-integrity test and rejected persisted relationships that reference missing gateway/client public identities.
+- Re-ran the complete `verify:all` gate after Phase 4 relay hardening; every software component passed.
+- Added startup-retry coverage for a temporarily occupied relay port and reset partially initialized HTTP/WebSocket state after bind failure.
+- Added an operational WebSocket server error handler so bind errors do not become unhandled events.
+- Pushed commit `5327235` to `origin/feature/desktop-portless-foundation`, triggering the branch CI workflow.
 
 ### Test Results
 | Test | Expected | Actual | Status |
@@ -56,6 +69,17 @@
 | `package.json` JSON parse | Root manifest remains valid | Parsed successfully | pass |
 | `.github/workflows/ci.yml` YAML parse | CI workflow remains syntactically valid | Parsed successfully | pass |
 | Final `git diff --check` | No whitespace errors | No output, exit 0 | pass |
+| Relay store fail-closed tests before implementation | Corrupt JSON and invalid schema abort startup | Both cases silently loaded an empty/invalid store; 1/3 passed | RED observed |
+| `npm.cmd --prefix relay run check` after store hardening | Relay syntax/integration/persistence tests pass | 5/5 tests passed | pass under Node 24 |
+| Relay health test before implementation | `GET /health` returns a non-sensitive 200 JSON response | Existing WebSocket listener returned HTTP 426 | RED observed |
+| `npm.cmd --prefix relay run check` after health endpoint | Health, relay integration, and persistence tests pass | 6/6 tests passed | pass under Node 24 |
+| Relay authorization-integrity test before implementation | Orphan authorization relationships abort startup | Missing client identity was accepted; 3/4 store tests passed | RED observed |
+| `npm.cmd --prefix relay run check` after authorization validation | Health, integration, and persistence tests pass | 7/7 tests passed | pass under Node 24 |
+| `npm.cmd run verify:all` after Phase 4 relay hardening | All software component gates pass | Backend 100/100, frontend lint/build, Desktop 14/14, relay 7/7, Bridge bundle check passed | pass under Node 24 |
+| Relay startup-retry test before implementation | A failed bind can be retried after the port is released | Retry failed and the test process remained open | RED observed |
+| `node --test relay/test/health.test.js` after startup cleanup | Health and bind-retry cases pass and exit cleanly | 2/2 passed | pass under Node 24 |
+| Final `npm.cmd --prefix relay run check` | Relay syntax, health, recovery, integration, and persistence tests pass | 8/8 tests passed | pass under Node 24 |
+| Phase 4 hardening `git diff --check` | No whitespace errors | No output, exit 0 | pass |
 
 ### Errors
 | Error | Resolution |
@@ -65,3 +89,6 @@
 | Backend auth integration health timeout during concurrent validation | Re-run the auth integration and full backend suite without competing builds before assigning cause. |
 | PowerShell `ConvertFrom-Json` rejected npm lockfiles because `packages` contains an empty-string root key | Re-read with `ConvertFrom-Json -AsHashtable`; all lockfile metadata parsed successfully. |
 | Combined offline `npm ci --dry-run` did not produce a conclusive completion/result after the Desktop package | Switched to offline `npm install --package-lock-only --ignore-scripts` plus before/after SHA-256 comparison; validation completed without lockfile changes. |
+| GitHub CLI is not installed, so `gh run list` could not inspect the triggered CI run | Use the public GitHub Actions/API surface to check the pushed commit instead of installing new tooling. |
+| Public GitHub Actions/API lookup returned inaccessible/404 for the repository | Treat CI status as unavailable from this host; the push succeeded, but a signed-in GitHub view is required to confirm the Node 22 run. |
+| First startup-retry fix still emitted an unhandled WebSocket server error and left the test process open | Added an explicit WebSocket server error handler while keeping the HTTP bind rejection authoritative; the retry test then passed and exited. |

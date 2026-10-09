@@ -31,6 +31,15 @@
 - Desktop, relay, and Bridge package-lock-only validation completed offline with lifecycle scripts disabled; each lockfile was accepted as up to date and remained byte-for-byte unchanged.
 - Phase 3 closes the automation gap with separate Node 22.12 CI jobs for Desktop, relay, and Bridge and a documented `verify:all` command covering every software component.
 - `verify:all` deliberately excludes installer creation and cannot prove the public WSS, separate-network, or physical K40 workflow; those remain Phase 4 responsibilities.
+- The untracked `deployment` file is an older cPanel web-release PowerShell script tied to a different branch; it contains no usable public relay host configuration and should not be executed for Phase 4.
+- The relay is intentionally provider-independent: it binds to `127.0.0.1:8787` by default, requires TLS termination in front, and persists only public identities plus authorization relationships via `AMS_RELAY_STORE`.
+- Actual public deployment still requires a chosen host/domain with long-lived WebSocket support, TLS, and a persistent filesystem or volume; no such target is configured in the repository.
+- Commit `5327235` is now pushed, but this host cannot read the repository's Actions run: GitHub CLI is absent and the unauthenticated Actions API returns 404, consistent with a private/inaccessible repository surface.
+- `RelayStore._load()` currently treats every JSON read/parse failure as an empty store. In production, a corrupt or unreadable persistent file could silently discard all pairing/authorization state in memory and later overwrite the damaged evidence.
+- Relay persistence now fails closed on unreadable, corrupt, unsupported, or structurally invalid state while preserving normal first-start behavior when the store file does not yet exist.
+- The relay now serves `GET /health` with only service/status fields and returns 404 for other ordinary HTTP paths; WebSocket traffic continues on the same listener.
+- Persisted authorizations now require both the referenced gateway and every client identity/public key to exist, preventing damaged orphan relationships from granting access to a later replacement identity.
+- Relay startup now clears partially initialized listener state after a bind failure and can retry once the port becomes available; WebSocket server errors are logged instead of becoming unhandled events.
 
 ## Technical Decisions
 | Decision | Rationale |
@@ -42,6 +51,7 @@
 | Serialize sync-all writes | A single K40 command connection must not receive overlapping writes. |
 | Keep component CI jobs separate | Each package gets an explicit lockfile cache, install boundary, timeout, and failure signal. |
 | Keep installer creation outside `verify:all` | The full software gate should be fast and repeatable; packaging and installed-app smoke tests remain the final release phase. |
+| Do not reuse the old untracked cPanel release script for the relay | It packages the web backend/frontend, checks a stale branch name, and does not configure a persistent WSS service. |
 
 ## Issues Encountered
 | Issue | Resolution |

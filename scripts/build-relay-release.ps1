@@ -71,9 +71,13 @@ Run behind TLS/WSS:
   node src/server.js
 
 Expose the service through a TLS reverse proxy as wss://...
+Configure hosting health checks against HTTPS GET /health.
 
 Persistent relay data contains only public installation identities and pairing authorizations.
 It does not contain AMS attendance databases, employee data, user passwords or private keys.
+
+If an existing relay store is unreadable or invalid, startup fails closed. Preserve
+the file for diagnosis and restore a known-good backup instead of deleting it.
 
 Never expose K40 port 4370 publicly.
 "@

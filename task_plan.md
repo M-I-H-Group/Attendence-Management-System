@@ -4,7 +4,7 @@
 Deliver secure, reliable remote K40 access between Desktop installations on different networks, with packaging deferred until the final phase.
 
 ## Next Step
-Deploy the relay behind public WSS with persistent state, then test two Desktop installations on separate internet connections with the office K40.
+Select/provide a public host and TLS hostname with long-lived WebSocket support and persistent storage, deploy the hardened relay, then test two Desktop installations on separate internet connections with the office K40.
 
 ## Current Phase
 Phase 4 - Real environment verification
@@ -35,7 +35,7 @@ Phase 4 - Real environment verification
 - [ ] Deploy relay behind public WSS with persistent state
 - [ ] Test two Desktop installations on separate internet connections
 - [ ] Verify real K40 connect, Pull Logs, recovery, revocation, and failure states
-- **Status:** pending
+- **Status:** in_progress
 
 ### Phase 5: Windows release
 - [ ] Run the complete release gate on supported Node 22
