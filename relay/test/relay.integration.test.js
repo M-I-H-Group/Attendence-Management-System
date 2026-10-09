@@ -193,8 +193,11 @@ test('relay pairs installations, enforces allowlist, routes commands, and blocks
     await revokedAtClient;
     assert.equal(relay.store.isAuthorized(gatewayId, clientId), false);
 
+    const unauthorizedRequestId = crypto.randomUUID();
     const unauthorizedAfterRevoke = nextMessage(clientSocket, (message) => (
-      message.type === 'error' && message.code === 'GATEWAY_NOT_AUTHORIZED'
+      message.type === 'command.result'
+      && message.requestId === unauthorizedRequestId
+      && message.code === 'GATEWAY_NOT_AUTHORIZED'
     ));
     clientSocket.send(JSON.stringify(signed(
       clientKeys.privateKeyPem,
@@ -202,15 +205,18 @@ test('relay pairs installations, enforces allowlist, routes commands, and blocks
       clientId,
       {
         gatewayId,
-        requestId: crypto.randomUUID(),
+        requestId: unauthorizedRequestId,
         action: 'device.status',
         payload: { deviceId: 1, payload: {} },
       }
     )));
     await unauthorizedAfterRevoke;
 
+    const rejectedActionRequestId = crypto.randomUUID();
     const rejectedAction = nextMessage(clientSocket, (message) => (
-      message.type === 'error' && message.code === 'REMOTE_ACTION_NOT_ALLOWED'
+      message.type === 'command.result'
+      && message.requestId === rejectedActionRequestId
+      && message.code === 'REMOTE_ACTION_NOT_ALLOWED'
     ));
     clientSocket.send(JSON.stringify(signed(
       clientKeys.privateKeyPem,
@@ -218,7 +224,7 @@ test('relay pairs installations, enforces allowlist, routes commands, and blocks
       clientId,
       {
         gatewayId,
-        requestId: crypto.randomUUID(),
+        requestId: rejectedActionRequestId,
         action: 'os.exec',
         payload: { deviceId: 0, payload: { command: 'whoami' } },
       }

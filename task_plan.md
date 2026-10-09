@@ -1,13 +1,13 @@
 # Task Plan: AMS Remote Gateway Phased Delivery
 
 ## Goal
-Deliver secure, reliable remote K40 access between Desktop installations on different networks, with packaging deferred until the final phase.
+Deliver a verified Windows Desktop application with secure remote-K40 capability implemented, while deferring public relay hosting and real cross-network rollout.
 
 ## Next Step
-Select/provide a public host and TLS hostname with long-lived WebSocket support and persistent storage, deploy the hardened relay, then test two Desktop installations on separate internet connections with the office K40.
+Perform a visual remote-access UI smoke test in a Windows session that exposes native windows, then run the supported Node 22 release gate before packaging.
 
 ## Current Phase
-Phase 4 - Real environment verification
+Phase 4 - Desktop end-to-end validation
 
 ## Phases
 
@@ -31,10 +31,12 @@ Phase 4 - Real environment verification
 - [x] Add one documented full-software verification command
 - **Status:** complete
 
-### Phase 4: Real environment verification
-- [ ] Deploy relay behind public WSS with persistent state
-- [ ] Test two Desktop installations on separate internet connections
-- [ ] Verify real K40 connect, Pull Logs, recovery, revocation, and failure states
+### Phase 4: Desktop end-to-end validation
+- [x] Exercise two independent Desktop identities through a real local relay
+- [x] Verify pairing, gateway discovery, progress/result routing, and revocation
+- [x] Verify isolated Electron Desktop startup without using the real AMS database
+- [ ] Visually inspect the remote-access UI in a native-window-capable session
+- [x] Document the remaining physical K40 verification boundary
 - **Status:** in_progress
 
 ### Phase 5: Windows release
@@ -44,12 +46,19 @@ Phase 4 - Real environment verification
 - [ ] Produce the final EXE only after prior phases pass
 - **Status:** pending
 
+### Deferred: Public remote rollout
+- [ ] Deploy relay behind public WSS with persistent state
+- [ ] Test two installed Desktop applications on separate internet connections
+- [ ] Verify real K40 Pull Logs, recovery, and revocation across networks
+- **Status:** deferred at user request
+
 ## Decisions Made
 | Decision | Rationale |
 |----------|-----------|
 | Keep the EXE in Phase 5 | The user explicitly wants packaging at the end. |
 | Preserve the office database boundary | Remote Pull Logs must execute and persist on the office Gateway; the relay must not become an attendance database. |
 | Use action-specific deadlines | Short commands should fail quickly while K40 pulls need the documented multi-minute budget. |
+| Defer public hosting | The current priority is the Desktop application; localhost end-to-end coverage will validate the software path without choosing infrastructure. |
 
 ## Errors Encountered
 | Error | Resolution |

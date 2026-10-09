@@ -40,6 +40,12 @@
 - The relay now serves `GET /health` with only service/status fields and returns 404 for other ordinary HTTP paths; WebSocket traffic continues on the same listener.
 - Persisted authorizations now require both the referenced gateway and every client identity/public key to exist, preventing damaged orphan relationships from granting access to a later replacement identity.
 - Relay startup now clears partially initialized listener state after a bind failure and can retry once the port becomes available; WebSocket server errors are logged instead of becoming unhandled events.
+- Public WSS deployment is intentionally deferred. The highest-value Desktop-only substitute is an end-to-end localhost test using the real relay plus distinct Gateway and remote-client identities; this validates the application protocol but cannot prove real internet routing or K40 hardware behavior.
+- The real Desktop classes can be exercised against the actual local relay with two generated Ed25519 identities and a fake device executor, without launching Electron or touching a K40.
+- Relay validation failures for `command.request` are currently emitted as generic `error` messages without the request ID. `RemoteGatewayClient` cannot correlate them to its pending promise, so unauthorized/offline/invalid requests can appear to hang until the client timeout.
+- The localhost two-identity test reproduced that timeout after revocation. Relay command rejections now return a request-correlated `command.result`, allowing the existing remote client to reject immediately with the authoritative error code.
+- The real local path now verifies distinct identities, pairing, online discovery, Pull Logs progress/result routing, revocation, and post-revocation denial without Electron UI or K40 hardware.
+- The actual Electron entrypoint also starts successfully against an isolated temporary database. The current UI controller returned no native app inventory, so visual renderer behavior remains unverified rather than inferred.
 
 ## Technical Decisions
 | Decision | Rationale |
@@ -52,6 +58,8 @@
 | Keep component CI jobs separate | Each package gets an explicit lockfile cache, install boundary, timeout, and failure signal. |
 | Keep installer creation outside `verify:all` | The full software gate should be fast and repeatable; packaging and installed-app smoke tests remain the final release phase. |
 | Do not reuse the old untracked cPanel release script for the relay | It packages the web backend/frontend, checks a stale branch name, and does not configure a persistent WSS service. |
+| Validate two Desktop identities locally before packaging | It exercises the real signed pairing/command path without expanding into hosting, while keeping the public-network and physical-device limitation explicit. |
+| Never use the existing development database for launch smoke tests | Desktop startup may initialize or migrate storage; a temporary `AMS_DB_PATH` keeps real attendance data outside the test boundary. |
 
 ## Issues Encountered
 | Issue | Resolution |

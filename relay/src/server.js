@@ -97,13 +97,36 @@ class RelayServer {
     };
 
     ws.on('message', (raw) => {
-      this._handleMessage(ws, context, raw).catch((error) => {
-        this.logger.warn?.('[Relay] Message rejected:', error.message);
+      let message;
+      try {
+        message = JSON.parse(String(raw));
+      } catch (_) {
         this._send(ws, {
           type: 'error',
-          code: error.code || 'RELAY_MESSAGE_REJECTED',
-          error: error.message || 'Relay request rejected.',
+          code: 'RELAY_MESSAGE_REJECTED',
+          error: 'Relay message must be valid JSON.',
         });
+        return;
+      }
+
+      this._handleMessage(ws, context, message).catch((error) => {
+        this.logger.warn?.('[Relay] Message rejected:', error.message);
+        const requestId = message.type === 'command.request'
+          ? String(message.requestId || '')
+          : '';
+        this._send(ws, requestId
+          ? {
+              type: 'command.result',
+              requestId,
+              ok: false,
+              code: error.code || 'RELAY_MESSAGE_REJECTED',
+              error: error.message || 'Relay request rejected.',
+            }
+          : {
+              type: 'error',
+              code: error.code || 'RELAY_MESSAGE_REJECTED',
+              error: error.message || 'Relay request rejected.',
+            });
       });
     });
 
@@ -250,12 +273,7 @@ class RelayServer {
     }
   }
 
-  async _handleMessage(ws, context, raw) {
-    let message;
-    try { message = JSON.parse(String(raw)); } catch (_) {
-      throw new Error('Relay message must be valid JSON.');
-    }
-
+  async _handleMessage(ws, context, message) {
     if (!context.role) {
       if (await this._handleHello(ws, context, message, 'gateway')) return;
       if (await this._handleHello(ws, context, message, 'client')) return;

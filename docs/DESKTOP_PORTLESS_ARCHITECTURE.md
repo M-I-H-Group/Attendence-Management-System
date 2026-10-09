@@ -265,6 +265,20 @@ Pull progress is transient. The office Gateway forwards only progress for the
 active request, the relay delivers it only to the authorized requesting Desktop,
 and the relay does not persist it.
 
+### Desktop-only end-to-end validation
+
+The automated localhost integration uses two independent Ed25519 installation
+identities with the real `GatewayManager`, `RemoteGatewayClient`, and relay. It
+verifies pairing, online discovery, Pull Logs progress/result routing, access
+revocation, and immediate post-revocation denial. The executor is a deterministic
+fake K40 boundary, so this test does not claim physical terminal or public-network
+coverage.
+
+The Electron entrypoint has also been launched successfully against an isolated
+temporary database. A visual native-window smoke test remains required before the
+Windows release because the current automation host could not expose the Electron
+window for inspection.
+
 ### Phase 9 — Release targets
 
 Status: implemented.

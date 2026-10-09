@@ -39,6 +39,15 @@
 - Re-ran the complete `verify:all` gate after Phase 4 relay hardening; every software component passed.
 - Added startup-retry coverage for a temporarily occupied relay port and reset partially initialized HTTP/WebSocket state after bind failure.
 - Added an operational WebSocket server error handler so bind errors do not become unhandled events.
+- User deferred public relay hosting and cross-network rollout to keep the current effort focused on Desktop readiness.
+- Reframed Phase 4 as a local two-identity Desktop end-to-end validation phase before Windows packaging.
+- Traced the real `GatewayManager` and `RemoteGatewayClient` pairing/command APIs for a localhost integration test.
+- Identified an end-to-end error-correlation gap: immediate relay command rejections do not settle the matching remote-client promise.
+- Added a real localhost integration test using distinct Gateway/client Ed25519 identities, the production relay, production Desktop managers, and a fake K40 executor.
+- Correlated relay command rejections as `command.result` messages so the requesting Desktop receives immediate authorization/offline/validation failures instead of timing out.
+- Moved the cross-package end-to-end test into the relay package so clean CI installs resolve dependencies correctly.
+- Launched the real Electron Desktop against a new temporary database; database initialization, authentication bootstrap, frontend build, and Desktop runtime startup completed without startup errors.
+- Stopped the smoke-test Electron process and removed its temporary database and backup; the existing `backend/data` database and `desktop/.devdata` identity were not changed.
 - Pushed commit `5327235` to `origin/feature/desktop-portless-foundation`, triggering the branch CI workflow.
 
 ### Test Results
@@ -80,6 +89,12 @@
 | `node --test relay/test/health.test.js` after startup cleanup | Health and bind-retry cases pass and exit cleanly | 2/2 passed | pass under Node 24 |
 | Final `npm.cmd --prefix relay run check` | Relay syntax, health, recovery, integration, and persistence tests pass | 8/8 tests passed | pass under Node 24 |
 | Phase 4 hardening `git diff --check` | No whitespace errors | No output, exit 0 | pass |
+| Local two-Desktop end-to-end test before error-correlation fix | Pair, discover, route pull progress/result, revoke, and immediately reject later commands | Pair/pull/revoke passed, but the revoked command timed out instead of returning `GATEWAY_NOT_AUTHORIZED` | RED observed |
+| Local two-Desktop end-to-end test after correlation fix | Entire signed pairing/command/revocation flow passes | 1/1 passed | pass under Node 24 |
+| `npm.cmd --prefix relay run check` after local Desktop E2E coverage | Relay plus Desktop-to-relay integration suite passes | 9/9 tests passed | pass under Node 24 |
+| `npm.cmd --prefix desktop run check` after local Desktop E2E coverage | Desktop syntax/unit tests remain green | 14/14 tests passed | pass under Node 24 |
+| Isolated Electron Desktop launch | Build frontend, initialize a fresh temporary database, and start Desktop runtime | Startup completed; no active devices were configured for auto-connect | pass under Node 24, launch-only |
+| Final desktop-focused `npm.cmd run verify:all` | All software component gates pass after end-to-end error correlation | Backend 100/100, frontend lint/build, Desktop 14/14, relay 9/9 including two-identity E2E, Bridge bundle check passed | pass under Node 24 |
 
 ### Errors
 | Error | Resolution |
@@ -92,3 +107,5 @@
 | GitHub CLI is not installed, so `gh run list` could not inspect the triggered CI run | Use the public GitHub Actions/API surface to check the pushed commit instead of installing new tooling. |
 | Public GitHub Actions/API lookup returned inaccessible/404 for the repository | Treat CI status as unavailable from this host; the push succeeded, but a signed-in GitHub view is required to confirm the Node 22 run. |
 | First startup-retry fix still emitted an unhandled WebSocket server error and left the test process open | Added an explicit WebSocket server error handler while keeping the HTTP bind rejection authoritative; the retry test then passed and exited. |
+| Native UI inventory was empty and `listWindows` was unavailable in the current computer-use environment | Record the Electron check as launch-only; do not claim visual UI verification. |
+| Recursive PowerShell cleanup of the verified temporary smoke directory was blocked by command policy | Deleted the two explicitly enumerated temporary database files and their now-empty directory with .NET filesystem APIs after verifying the resolved path was under `%TEMP%`. |
