@@ -41,6 +41,7 @@ export default function Devices() {
   const [activeDevice, setActiveDevice] = useState(null);
   const [connecting, setConnecting] = useState(false);
   const [pulling, setPulling] = useState(false);
+  const [deviceOperation, setDeviceOperation] = useState(null);
   const [deviceLogs, setDeviceLogs] = useState([]);
   const [logSummary, setLogSummary] = useState(null);
   const [empSummary, setEmpSummary] = useState([]);
@@ -69,8 +70,10 @@ export default function Devices() {
       if (deviceId) {
         const requested = nextDevices.find((device) => Number(device.id) === Number(deviceId)) || null;
         setActiveDevice(requested);
+        setDeviceOperation(requested?.operation_status?.active ? requested.operation_status : null);
       } else {
         setActiveDevice(null);
+        setDeviceOperation(null);
       }
     } catch (err) { console.error(err); }
     finally { setLoading(false); }
@@ -108,6 +111,18 @@ export default function Devices() {
       }
     }
 
+    function onDeviceOperation(data) {
+      if (!data?.deviceId) return;
+      setDevices((previous) => previous.map((device) =>
+        Number(device.id) === Number(data.deviceId)
+          ? { ...device, operation_status: data }
+          : device
+      ));
+      if (Number(data.deviceId) === Number(activeDevice?.id)) {
+        setDeviceOperation(data.active ? data : null);
+      }
+    }
+
     function onAttendanceNew(data) {
       if (data.deviceInfo) {
         setLiveFeed(prev => {
@@ -127,9 +142,11 @@ export default function Devices() {
     }
 
     socket.on('device:status', onDeviceStatus);
+    socket.on('device:operation', onDeviceOperation);
     socket.on('attendance:new', onAttendanceNew);
     return () => {
       socket.off('device:status', onDeviceStatus);
+      socket.off('device:operation', onDeviceOperation);
       socket.off('attendance:new', onAttendanceNew);
     };
   }, [activeDevice?.id]);
@@ -280,7 +297,7 @@ export default function Devices() {
   async function handlePullLogs(device) {
     setPulling(true); setDeviceLogs([]); setSyncResult(null); setLogSummary(null); setEmpSummary([]);
     try {
-      const res = await api.get(`/devices/${device.id}/pull-logs`);
+      const res = await api.get(`/devices/${device.id}/pull-logs`, { timeout: 300000 });
       setDeviceLogs(res.data.records || []);
       setLogSummary(res.data.summary || null);
       setEmpSummary(res.data.employeeSummary || []);
@@ -311,6 +328,7 @@ export default function Devices() {
   }
 
   function selectDevice(device, section = 'overview') {
+    setDeviceOperation(device?.operation_status?.active ? device.operation_status : null);
     setDeviceLogs([]);
     setLogSummary(null);
     setEmpSummary([]);
@@ -333,6 +351,25 @@ export default function Devices() {
     if (sortField !== field) return '\u2195';
     return sortDir === 'asc' ? '\u2191' : '\u2193';
   }
+
+  const pullStageLabel = useMemo(() => {
+    const stage = deviceOperation?.stage;
+    if (!deviceOperation?.active) return null;
+    if (stage === 'queued') return 'Waiting for device...';
+    if (stage === 'preparing') return 'Preparing K40...';
+    if (stage === 'reading') {
+      const fetched = Number(deviceOperation.fetched || 0);
+      const total = Number(deviceOperation.total || 0);
+      return total > 0 ? `Reading logs ${fetched}/${total}` : 'Reading logs...';
+    }
+    if (stage === 'processing') {
+      const processed = Number(deviceOperation.processed || 0);
+      const total = Number(deviceOperation.total || 0);
+      return total > 0 ? `Processing ${processed}/${total}` : 'Processing logs...';
+    }
+    if (stage === 'restoring') return 'Restoring realtime...';
+    return deviceOperation.message || 'Working...';
+  }, [deviceOperation]);
 
   const dateRange = useMemo(() => {
     if (!deviceLogs.length) return '';
@@ -602,7 +639,7 @@ export default function Devices() {
                           onClick={() => handlePullLogs(activeDevice)}
                           loading={pulling}
                         >
-                          {deviceLogs.length > 0 ? 'Re-sync logs' : 'Pull logs'}
+                          {pullStageLabel || (deviceLogs.length > 0 ? 'Re-sync logs' : 'Pull logs')}
                         </Button>
                         <Button variant="danger" size="sm" onClick={() => handleDisconnect(activeDevice)}>
                           Disconnect
@@ -637,6 +674,28 @@ export default function Devices() {
                       ? 'border-red-100 bg-red-50 text-red-700'
                       : 'border-blue-100 bg-blue-50 text-blue-700'}`}>
                     {connectionTest.message}
+                  </div>
+                )}
+
+                {deviceOperation?.active && (
+                  <div className="border-b border-indigo-100 bg-indigo-50 px-5 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-semibold text-indigo-900">
+                          {pullStageLabel || 'Device operation in progress'}
+                        </p>
+                        <p className="mt-0.5 text-xs text-indigo-700">
+                          {deviceOperation.message || 'AMS is communicating with the biometric terminal.'}
+                        </p>
+                      </div>
+                      {Number(deviceOperation.total || 0) > 0 && (
+                        <span className="font-mono text-xs font-semibold text-indigo-700">
+                          {deviceOperation.stage === 'processing'
+                            ? `${deviceOperation.processed || 0}/${deviceOperation.total}`
+                            : `${deviceOperation.fetched || 0}/${deviceOperation.total}`}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -730,7 +789,7 @@ export default function Devices() {
                           </div>
                           {activeDevice.is_online && (
                             <Button variant="secondary" size="sm" onClick={() => handlePullLogs(activeDevice)} loading={pulling}>
-                              {deviceLogs.length > 0 ? 'Re-sync logs' : 'Pull logs'}
+                              {pullStageLabel || (deviceLogs.length > 0 ? 'Re-sync logs' : 'Pull logs')}
                             </Button>
                           )}
                         </div>
