@@ -5,12 +5,19 @@ const RECONNECT_MIN_MS = 2000;
 const RECONNECT_MAX_MS = 30000;
 
 class RemoteGatewayClient extends EventEmitter {
-  constructor({ WebSocketImpl, identityStore, protocol, logger = console } = {}) {
+  constructor({
+    WebSocketImpl,
+    identityStore,
+    protocol,
+    logger = console,
+    commandTimeoutMs,
+  } = {}) {
     super();
     this.WebSocketImpl = WebSocketImpl;
     this.identityStore = identityStore;
     this.protocol = protocol;
     this.logger = logger;
+    this.commandTimeoutMs = commandTimeoutMs || protocol.remoteClientTimeoutMs;
     this.relayUrl = '';
     this.ws = null;
     this.state = 'disabled';
@@ -185,8 +192,9 @@ class RemoteGatewayClient extends EventEmitter {
     this._send(this._signed('gateway.list'));
   }
 
-  command(gatewayId, action, deviceId, payload = {}, timeoutMs = 35000) {
+  command(gatewayId, action, deviceId, payload = {}, timeoutMs) {
     this.protocol.assertAllowedRemoteAction(action);
+    const effectiveTimeoutMs = timeoutMs ?? this.commandTimeoutMs(action);
     const requestId = crypto.randomUUID();
     const message = this._signed('command.request', {
       gatewayId,
@@ -199,10 +207,17 @@ class RemoteGatewayClient extends EventEmitter {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
         reject(new Error('Remote gateway command timed out.'));
-      }, timeoutMs);
+      }, effectiveTimeoutMs);
       timer.unref?.();
 
-      this.pending.set(requestId, { resolve, reject, timer });
+      this.pending.set(requestId, {
+        resolve,
+        reject,
+        timer,
+        gatewayId: String(gatewayId || ''),
+        action: String(action || ''),
+        deviceId: Number(deviceId || 0),
+      });
       try {
         this._send(message);
       } catch (error) {
@@ -256,6 +271,20 @@ class RemoteGatewayClient extends EventEmitter {
       this.gateways = this.gateways.filter((gateway) => gateway.gatewayId !== gatewayId);
       this.emit('gateways', this.gateways);
       this.emit('status', this.getStatus());
+      return;
+    }
+
+    if (message.type === 'command.progress') {
+      const requestId = String(message.requestId || '');
+      const pending = this.pending.get(requestId);
+      if (!pending) return;
+      this.emit('command-progress', {
+        requestId,
+        gatewayId: pending.gatewayId,
+        action: pending.action,
+        deviceId: pending.deviceId,
+        progress: message.progress || {},
+      });
       return;
     }
 

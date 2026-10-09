@@ -311,6 +311,17 @@ class GatewayManager extends EventEmitter {
     const action = this.protocol.assertAllowedRemoteAction(message.action);
     const requestId = String(message.requestId || '');
     const deviceId = Number(message.deviceId || 0);
+    const reportProgress = (progress) => {
+      try {
+        this._send(this._signed('command.progress', {
+          requestId,
+          action,
+          payload: progress || {},
+        }));
+      } catch (error) {
+        this.logger.warn?.('[Gateway] Unable to report command progress:', error.message);
+      }
+    };
 
     let payload;
     try {
@@ -319,6 +330,7 @@ class GatewayManager extends EventEmitter {
         deviceId,
         payload: message.payload || {},
         clientId: message.clientId || null,
+        onProgress: reportProgress,
       });
       payload = { ok: true, result };
     } catch (error) {

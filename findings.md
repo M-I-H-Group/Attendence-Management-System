@@ -1,0 +1,59 @@
+# Findings & Decisions
+
+## Requirements
+- Office Desktop remains connected to a locally reachable K40 and acts as a Gateway.
+- A paired Desktop on another Wi-Fi/internet connection can securely execute approved device commands through a public relay.
+- Pull Logs executes on the office Gateway and updates the office AMS database; the remote computer receives a result, not a database copy.
+- Build the Windows EXE only in the final phase.
+
+## Research Findings
+- The full Gateway/relay/client path and pairing UI already exist on `feature/desktop-portless-foundation`.
+- Remote UI currently exposes device list, Test, Info, Connect, Pull Logs, and Disconnect.
+- Protocol also allowlists `users.list` and `users.sync`, but the remote UI does not expose them.
+- Relay command timeout is 30 seconds and remote-client timeout is 35 seconds.
+- Direct K40 attendance reads allow 180 seconds by default; the local Devices UI allows 300 seconds.
+- Therefore a remote pull can be reported as failed while it is still executing and may later commit records on the office Gateway.
+- Relay integration tests cover pairing, authorization, routing, revocation, allowlist enforcement, and replay rejection, but not long-running command deadlines.
+- Phase 1 now centralizes deadlines in `shared/gatewayProtocol.js`: 30s ordinary commands, 60s user inventory, and 300s attendance pull/user sync.
+- The remote client waits 5s beyond the relay deadline so relay timeout/error responses remain authoritative.
+- Local Pull Logs already publishes structured `device:operation` stages (`queued`, `preparing`, `reading`, `processing`, `restoring`, final state) with record counts.
+- Those operation events currently reach only the office Desktop renderer; the Gateway/relay/client path forwards only the final command result.
+- The smallest coherent Phase 2 design is to forward progress only for the active authorized command, keyed by request ID, without persisting it in the relay.
+- Remote user management will remain bounded to the existing allowlist: read device users and explicitly synchronize one employee or all employees. Create/edit/delete terminal users remains local-only.
+- `syncAllEmployeesToDevice` currently uses `Promise.all`, which can issue multiple writes concurrently through one K40 connection. The remote "sync all" UI must not ship until this is serialized.
+- Device-user reads previously converted K40 connection failures into an empty list, making an offline terminal indistinguishable from a terminal with no users.
+- Phase 2 now forwards transient pull progress end-to-end, exposes read-only user inventory plus confirmed sync-all, serializes K40 writes, and preserves device read failures.
+- Phase 3 inventory found six npm packages, but only root, backend, frontend, and Bridge lockfiles are tracked; Desktop and relay lockfiles are present locally but untracked.
+- CI currently installs and verifies only backend and frontend. Desktop, relay, and Bridge checks are not automated.
+- The root `verify:remote` command covers backend, frontend, Desktop, and relay, but omits the Bridge, so there is no single complete software verification command yet.
+- All six lockfiles are npm lockfile version 3 and declare root metadata consistent with their package manifests, including the Node `>=22.12.0 <23` engine contract.
+- The current host provides Node 24.19.0/npm 11.17.0 only; CI must remain the supported Node 22.12.0 verification authority until a local Node 22 runtime is available.
+- Desktop, relay, and Bridge package-lock-only validation completed offline with lifecycle scripts disabled; each lockfile was accepted as up to date and remained byte-for-byte unchanged.
+- Phase 3 closes the automation gap with separate Node 22.12 CI jobs for Desktop, relay, and Bridge and a documented `verify:all` command covering every software component.
+- `verify:all` deliberately excludes installer creation and cannot prove the public WSS, separate-network, or physical K40 workflow; those remain Phase 4 responsibilities.
+
+## Technical Decisions
+| Decision | Rationale |
+|----------|-----------|
+| Phase 1 fixes deadline consistency before adding features | False failure/unknown outcome is a correctness risk for the user's primary remote Pull Logs workflow. |
+| Do not copy attendance data through the relay | Existing architecture intentionally keeps business data in the office AMS database. |
+| Forward transient progress through the existing signed command correlation | Reuses request authorization, keeps the relay stateless for attendance data, and prevents a second operation system. |
+| Keep destructive terminal-user CRUD local-only | The existing protocol authorizes list/sync only; expanding the security boundary is unnecessary for the requested remote workflow. |
+| Serialize sync-all writes | A single K40 command connection must not receive overlapping writes. |
+| Keep component CI jobs separate | Each package gets an explicit lockfile cache, install boundary, timeout, and failure signal. |
+| Keep installer creation outside `verify:all` | The full software gate should be fast and repeatable; packaging and installed-app smoke tests remain the final release phase. |
+
+## Issues Encountered
+| Issue | Resolution |
+|-------|------------|
+| Supported Node 22 runtime is not currently on PATH | Investigate available runtimes; do not describe Node 24 results as release verification. |
+| Relay/client abandoned Pull Logs before the device's supported 180s read window | Replaced fixed 30s/35s limits with shared action-specific relay/client deadlines and regression coverage. |
+| K40 user-read failures appeared as an empty device | Preserve and surface the connector error so remote users can distinguish offline/error from a real empty inventory. |
+
+## Resources
+- `docs/DESKTOP_PORTLESS_ARCHITECTURE.md`
+- `shared/gatewayProtocol.js`
+- `relay/src/server.js`
+- `desktop/src/gateway/remoteClient.js`
+- `backend/src/services/device/remoteCommandService.js`
+- `frontend/src/features/devices/RemoteGatewaysPanel.jsx`

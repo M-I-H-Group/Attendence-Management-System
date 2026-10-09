@@ -271,6 +271,7 @@ async function initializeRuntime() {
   remoteGatewayClient.on('status', (status) => forwardEvent('remote-gateway:status', status));
   remoteGatewayClient.on('paired', (pairing) => forwardEvent('remote-gateway:paired', pairing));
   remoteGatewayClient.on('gateways', (gateways) => forwardEvent('remote-gateway:list', gateways));
+  remoteGatewayClient.on('command-progress', (progress) => forwardEvent('remote-command:progress', progress));
 }
 
 function registerIpc() {

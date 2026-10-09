@@ -24,7 +24,7 @@ function requireDevice(deviceId) {
   return { id, device };
 }
 
-async function executeRemoteDeviceCommand({ action, deviceId, payload = {} } = {}) {
+async function executeRemoteDeviceCommand({ action, deviceId, payload = {}, onProgress } = {}) {
   if (action === 'devices.list') {
     const devices = deviceRepository.list().map((device) => ({
       ...device,
@@ -76,8 +76,20 @@ async function executeRemoteDeviceCommand({ action, deviceId, payload = {} } = {
     case 'device.info':
       return { device, info: await getDeviceInformation(id, device) };
 
-    case 'attendance.pull':
-      return { device, result: await syncService.pullLogsFromDevice(id) };
+    case 'attendance.pull': {
+      const unsubscribe = typeof onProgress === 'function'
+        ? syncService.subscribeEvents((event, data) => {
+          if (event === 'device:operation' && Number(data?.deviceId) === id) {
+            onProgress(data);
+          }
+        })
+        : null;
+      try {
+        return { device, result: await syncService.pullLogsFromDevice(id) };
+      } finally {
+        unsubscribe?.();
+      }
+    }
 
     case 'users.list':
       return { device, users: await deviceMapping.getDeviceUsers(id) };

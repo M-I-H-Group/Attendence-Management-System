@@ -23,6 +23,27 @@ function statusVariant(status) {
   return 'gray';
 }
 
+function progressLabel(operation) {
+  const progress = operation?.progress || {};
+  const stage = progress.stage;
+  if (stage === 'queued') return 'Waiting for the office device...';
+  if (stage === 'preparing') return 'Preparing an exclusive K40 session...';
+  if (stage === 'reading') {
+    const fetched = Number(progress.fetched || 0);
+    const total = Number(progress.total || 0);
+    return total > 0 ? `Reading logs ${fetched}/${total}` : 'Reading attendance logs...';
+  }
+  if (stage === 'processing') {
+    const processed = Number(progress.processed || 0);
+    const total = Number(progress.total || 0);
+    return total > 0 ? `Processing logs ${processed}/${total}` : 'Processing attendance logs...';
+  }
+  if (stage === 'restoring') return 'Restoring office realtime connection...';
+  if (stage === 'complete') return progress.message || 'Remote operation complete.';
+  if (stage === 'error') return progress.message || 'Remote operation failed.';
+  return progress.message || 'Remote operation in progress...';
+}
+
 export default function RemoteGatewaysPanel() {
   const desktop = typeof window !== 'undefined' && !!window.amsDesktop?.isDesktop;
   const [gateways, setGateways] = useState([]);
@@ -32,6 +53,10 @@ export default function RemoteGatewaysPanel() {
   const [loadingDevices, setLoadingDevices] = useState(false);
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState(null);
+  const [operationProgress, setOperationProgress] = useState(null);
+  const [usersDeviceId, setUsersDeviceId] = useState(null);
+  const [remoteUsers, setRemoteUsers] = useState([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
 
   async function loadGateways() {
     if (!desktop) return;
@@ -66,12 +91,15 @@ export default function RemoteGatewaysPanel() {
     const onStatus = (status) => {
       if (Array.isArray(status?.gateways)) onGateways(status.gateways);
     };
+    const onCommandProgress = (progress) => setOperationProgress(progress || null);
 
     socket.on('remote-gateway:list', onGateways);
     socket.on('remote-gateway:status', onStatus);
+    socket.on('remote-command:progress', onCommandProgress);
     return () => {
       socket.off('remote-gateway:list', onGateways);
       socket.off('remote-gateway:status', onStatus);
+      socket.off('remote-command:progress', onCommandProgress);
     };
   }, [desktop]);
 
@@ -113,6 +141,9 @@ export default function RemoteGatewaysPanel() {
 
   useEffect(() => {
     setDevices([]);
+    setUsersDeviceId(null);
+    setRemoteUsers([]);
+    setOperationProgress(null);
     setMessage(null);
     if (selected?.online) loadRemoteDevices();
   }, [selectedGateway, selected?.online]);
@@ -120,6 +151,14 @@ export default function RemoteGatewaysPanel() {
   async function runAction(action, device) {
     const key = `${action}:${device.id}`;
     setBusy(key);
+    if (action === 'attendance.pull') {
+      setOperationProgress({
+        gatewayId: selectedGateway,
+        action,
+        deviceId: Number(device.id),
+        progress: { stage: 'queued', message: 'Sending Pull Logs request to the office Gateway...' },
+      });
+    }
     setMessage(null);
     try {
       const result = await remoteCommand(action, device.id);
@@ -134,6 +173,12 @@ export default function RemoteGatewaysPanel() {
       } else if (action === 'device.info') {
         const info = result?.info || {};
         successText = `${device.name}: ${info.device_name || info.name || info.model || 'device info received'}.`;
+      } else if (action === 'users.sync') {
+        const rows = Array.isArray(result?.result) ? result.result : [];
+        const failures = rows.filter((item) => item.success === false);
+        successText = failures.length > 0
+          ? `${device.name}: synchronized ${rows.length - failures.length}/${rows.length} mapped employee(s); ${failures.length} failed.`
+          : `${device.name}: synchronized ${rows.length} mapped employee(s).`;
       } else {
         successText = `${device.name}: remote ${action.split('.')[1]} completed.`;
       }
@@ -143,6 +188,44 @@ export default function RemoteGatewaysPanel() {
       setMessage({ type: 'error', text: error.message || 'Remote device action failed.' });
     } finally {
       setBusy('');
+      if (action === 'attendance.pull') setOperationProgress(null);
+    }
+  }
+
+  async function toggleRemoteUsers(device) {
+    if (Number(usersDeviceId) === Number(device.id)) {
+      setUsersDeviceId(null);
+      setRemoteUsers([]);
+      return;
+    }
+
+    setUsersDeviceId(Number(device.id));
+    setRemoteUsers([]);
+    setLoadingUsers(true);
+    setMessage(null);
+    try {
+      const result = await remoteCommand('users.list', device.id);
+      setRemoteUsers(result?.users || []);
+    } catch (error) {
+      setMessage({ type: 'error', text: error.message || 'Unable to read office device users.' });
+    } finally {
+      setLoadingUsers(false);
+    }
+  }
+
+  async function syncMappedUsers(device) {
+    if (!window.confirm(`Synchronize every mapped AMS employee to ${device.name}?`)) return;
+    await runAction('users.sync', device);
+    if (Number(usersDeviceId) === Number(device.id)) {
+      setLoadingUsers(true);
+      try {
+        const result = await remoteCommand('users.list', device.id);
+        setRemoteUsers(result?.users || []);
+      } catch {
+        // The sync result remains authoritative even if the follow-up refresh fails.
+      } finally {
+        setLoadingUsers(false);
+      }
     }
   }
 
@@ -273,6 +356,15 @@ export default function RemoteGatewaysPanel() {
                         </Button>
                         <Button
                           size="xs"
+                          variant="secondary"
+                          loading={loadingUsers && Number(usersDeviceId) === Number(device.id)}
+                          disabled={!!busy || loadingUsers}
+                          onClick={() => toggleRemoteUsers(device)}
+                        >
+                          {Number(usersDeviceId) === Number(device.id) ? 'Hide Users' : 'Users'}
+                        </Button>
+                        <Button
+                          size="xs"
                           variant="ghost"
                           loading={busy === `device.disconnect:${device.id}`}
                           disabled={!!busy}
@@ -282,6 +374,62 @@ export default function RemoteGatewaysPanel() {
                         </Button>
                       </div>
                     </div>
+
+                    {operationProgress?.gatewayId === selectedGateway
+                      && Number(operationProgress?.deviceId) === Number(device.id) && (
+                      <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2" role="status" aria-live="polite">
+                        <p className="text-xs font-semibold text-blue-900">{progressLabel(operationProgress)}</p>
+                      </div>
+                    )}
+
+                    {Number(usersDeviceId) === Number(device.id) && (
+                      <div className="mt-4 border-t border-slate-200 pt-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <p className="text-sm font-semibold text-slate-900">Device users</p>
+                            <p className="mt-1 text-xs text-slate-500">Read-only terminal inventory from the office K40.</p>
+                          </div>
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            loading={busy === `users.sync:${device.id}`}
+                            disabled={!!busy || loadingUsers}
+                            onClick={() => syncMappedUsers(device)}
+                          >
+                            Sync all mapped employees
+                          </Button>
+                        </div>
+
+                        {loadingUsers ? (
+                          <p className="mt-3 text-xs text-slate-500">Reading users from the office device...</p>
+                        ) : remoteUsers.length === 0 ? (
+                          <p className="mt-3 text-xs text-slate-500">No users were returned by this device.</p>
+                        ) : (
+                          <div className="mt-3 max-h-64 overflow-auto rounded-lg border border-slate-200">
+                            <table className="w-full text-left text-xs">
+                              <thead className="sticky top-0 bg-slate-50 text-slate-500">
+                                <tr>
+                                  <th className="px-3 py-2 font-medium">User ID</th>
+                                  <th className="px-3 py-2 font-medium">Name</th>
+                                  <th className="px-3 py-2 font-medium">Privilege</th>
+                                  <th className="px-3 py-2 font-medium">Card</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {remoteUsers.map((user) => (
+                                  <tr key={`${user.device_user_id}:${user.uid}`}>
+                                    <td className="px-3 py-2 font-mono text-slate-700">{user.device_user_id || '—'}</td>
+                                    <td className="px-3 py-2 text-slate-800">{user.name || 'Unnamed user'}</td>
+                                    <td className="px-3 py-2 text-slate-600">{user.privilege_label || 'User'}</td>
+                                    <td className="px-3 py-2 font-mono text-slate-500">{user.card_no || '—'}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}

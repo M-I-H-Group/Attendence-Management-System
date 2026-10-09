@@ -127,7 +127,19 @@ npm run lint
 npm run build
 ```
 
-CI runs these gates on master, feature, fix, security, and UX branches, on pull requests to master, and through manual workflow dispatch.
+Full software verification after dependencies are installed:
+
+```powershell
+cd E:\AMS
+npm run verify:all
+```
+
+This runs the backend tests, frontend lint/build, Desktop checks/tests, relay
+checks/tests, and the Bridge syntax/bundle check. It does not build an installer
+or replace the real two-network/K40 smoke test.
+
+CI runs the same five component gates on master, feature, fix, security, and UX
+branches, on pull requests to master, and through manual workflow dispatch.
 
 ## Authentication and security baseline
 

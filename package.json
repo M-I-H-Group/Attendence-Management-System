@@ -28,6 +28,7 @@
     "relay:check": "npm --prefix relay run check",
     "relay:dev": "npm --prefix relay start",
     "verify:remote": "npm run verify:desktop && npm run relay:check",
+    "verify:all": "npm run verify:remote && npm run bridge:check",
     "release:bridge": "npm run bridge:installer",
     "release:web": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-web-release.ps1",
     "release:relay": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-relay-release.ps1"

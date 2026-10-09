@@ -15,6 +15,13 @@ const REMOTE_ACTIONS = Object.freeze([
 const REMOTE_ACTION_SET = new Set(REMOTE_ACTIONS);
 const DEFAULT_MAX_AGE_MS = 2 * 60 * 1000;
 const DEFAULT_FUTURE_SKEW_MS = 30 * 1000;
+const DEFAULT_REMOTE_COMMAND_TIMEOUT_MS = 30 * 1000;
+const REMOTE_CLIENT_TIMEOUT_GRACE_MS = 5 * 1000;
+const REMOTE_ACTION_TIMEOUTS_MS = new Map([
+  ['attendance.pull', 5 * 60 * 1000],
+  ['users.list', 60 * 1000],
+  ['users.sync', 5 * 60 * 1000],
+]);
 
 function stableValue(value) {
   if (Array.isArray(value)) return value.map(stableValue);
@@ -123,6 +130,15 @@ function assertAllowedRemoteAction(action) {
   return value;
 }
 
+function remoteCommandTimeoutMs(action) {
+  const value = assertAllowedRemoteAction(action);
+  return REMOTE_ACTION_TIMEOUTS_MS.get(value) || DEFAULT_REMOTE_COMMAND_TIMEOUT_MS;
+}
+
+function remoteClientTimeoutMs(action) {
+  return remoteCommandTimeoutMs(action) + REMOTE_CLIENT_TIMEOUT_GRACE_MS;
+}
+
 module.exports = {
   REMOTE_ACTIONS,
   DEFAULT_MAX_AGE_MS,
@@ -135,4 +151,6 @@ module.exports = {
   createSignedEnvelope,
   assertFreshEnvelope,
   assertAllowedRemoteAction,
+  remoteCommandTimeoutMs,
+  remoteClientTimeoutMs,
 };

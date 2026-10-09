@@ -1,0 +1,67 @@
+# Progress Log
+
+## Session: 2026-10-09
+
+### Current Status
+- **Phase:** 4 - Real environment verification
+- **Started:** 2026-10-09
+
+### Actions Taken
+- Confirmed `feature/desktop-portless-foundation` is synchronized with origin and is the most-committed remote branch.
+- Read repository architecture, deployment, and project-state documentation.
+- Traced signed Gateway pairing, relay authorization, command forwarding, office execution, and remote UI behavior.
+- Identified the 30s relay / 35s client / 180s device-pull deadline mismatch.
+- Added shared remote command deadline policy and wired both relay and remote Desktop client to it.
+- Added protocol, relay integration, and remote-client regression tests.
+- Documented the deadline contract in the Desktop architecture.
+- Added request-correlated Pull Logs progress across office Gateway, relay, remote Desktop client, Electron IPC events, and the remote UI.
+- Added read-only remote device-user inventory and an explicitly confirmed sync-all action; terminal-user create/edit/delete remains local-only.
+- Serialized bulk employee synchronization so one K40 connection never receives overlapping user writes.
+- Preserved device-user connection errors so an unreachable K40 is no longer displayed as an empty inventory.
+- Completed the Phase 2 source review and documented the progress/user-management boundary.
+- Started Phase 3 with a Git-visible repository inventory and reviewed every package manifest plus the existing CI workflow.
+- Confirmed the reproducibility gaps: untracked Desktop/relay lockfiles, missing Desktop/relay/Bridge CI jobs, and no root command covering all five application checks.
+- Verified all six lockfiles use lockfile version 3 and their root dependency/engine metadata matches the corresponding manifests.
+- Confirmed the machine has only Node 24.19.0/npm 11.17.0 available; Node 22 is still unavailable locally.
+- Validated Desktop, relay, and Bridge manifests against their lockfiles with offline, script-free package-lock-only installs; all exited 0 and all SHA-256 hashes remained unchanged.
+- Added Node 22.12 CI jobs for Desktop, relay, and Bridge, each using its package lockfile and native check command.
+- Added and documented `npm run verify:all` as the non-packaging software gate across backend, frontend, Desktop, relay, and Bridge.
+- Completed Phase 3; the Windows installer remains deferred until after real cross-network/K40 verification.
+
+### Test Results
+| Test | Expected | Actual | Status |
+|------|----------|--------|--------|
+| Repository test/build baseline | Supported Node 22 | Host currently reports Node 24.19.0 | unavailable on supported runtime |
+| `node --test desktop/test/gatewayProtocol.test.js` before policy implementation | New deadline contract fails | `remoteCommandTimeoutMs is not a function` | RED observed |
+| `node --test relay/test/relay.integration.test.js` before relay wiring | Relay respects injected action deadline | Timed out waiting for relay result | RED observed |
+| `node --test desktop/test/remoteGatewayClient.test.js` before client wiring | Client respects injected action deadline | Test deadline won the race | RED observed |
+| `npm.cmd --prefix desktop run check` | Desktop syntax and tests pass | 12/12 tests passed | pass under Node 24 |
+| `npm.cmd --prefix relay run check` | Relay syntax and tests pass | 2/2 tests passed | pass under Node 24 |
+| `git diff --check` | No whitespace errors | No output, exit 0 | pass |
+| Relay progress integration test before implementation | Signed progress reaches the pending authorized client | Timed out waiting for progress | RED observed |
+| Gateway progress test before implementation | Executor progress precedes final response | No progress envelope emitted | RED observed |
+| Remote-client progress test before implementation | Correlated renderer event emitted | Timed out waiting for progress | RED observed |
+| Bulk K40 sync test before implementation | Maximum concurrent device writes is 1 | Observed 3 concurrent writes | RED observed |
+| Device-user read error test before implementation | K40 errors remain distinguishable from an empty inventory | Error was swallowed and returned as `[]` | RED observed |
+| `npm.cmd --prefix desktop run check` after Phase 2 changes | Desktop syntax and tests pass | 14/14 tests passed | pass under Node 24 |
+| `npm.cmd --prefix relay run check` after Phase 2 changes | Relay syntax and tests pass | 2/2 tests passed | pass under Node 24 |
+| Full backend suite, first concurrent run | All backend tests pass | 98/99 passed; auth integration health startup timed out while four suites/builds ran concurrently | investigated |
+| Isolated auth integration rerun | Auth integration passes without competing builds | Passed | pass under Node 24 |
+| `npm.cmd --prefix backend test` serial rerun after final backend change | Full backend suite passes | 100/100 tests passed | pass under Node 24 |
+| Frontend lint, first run | No warnings | One unused catch parameter warning | RED observed and fixed |
+| `npm.cmd --prefix frontend run lint` | No lint errors or warnings | Passed | pass under Node 24 |
+| `npm.cmd --prefix frontend run build` | Production bundle builds | 1124 modules transformed; build completed | pass under Node 24 |
+| Offline package-lock-only validation | Desktop, relay, and Bridge lockfiles match manifests without rewrites | All three exited 0; SHA-256 hashes unchanged | pass under Node 24/npm 11 |
+| `npm.cmd run verify:all` | All software component gates pass | Backend 100/100, frontend lint/build, Desktop 14/14, relay 2/2, Bridge bundle check passed | pass under Node 24 |
+| `package.json` JSON parse | Root manifest remains valid | Parsed successfully | pass |
+| `.github/workflows/ci.yml` YAML parse | CI workflow remains syntactically valid | Parsed successfully | pass |
+| Final `git diff --check` | No whitespace errors | No output, exit 0 | pass |
+
+### Errors
+| Error | Resolution |
+|-------|------------|
+| Node runtime mismatch | Locate Node 22 before the final verification gate. |
+| Initial isolated bulk-sync fixture omitted migrations and had no `device_configs` table | Run repository migrations after test database initialization. |
+| Backend auth integration health timeout during concurrent validation | Re-run the auth integration and full backend suite without competing builds before assigning cause. |
+| PowerShell `ConvertFrom-Json` rejected npm lockfiles because `packages` contains an empty-string root key | Re-read with `ConvertFrom-Json -AsHashtable`; all lockfile metadata parsed successfully. |
+| Combined offline `npm ci --dry-run` did not produce a conclusive completion/result after the Desktop package | Switched to offline `npm install --package-lock-only --ignore-scripts` plus before/after SHA-256 comparison; validation completed without lockfile changes. |

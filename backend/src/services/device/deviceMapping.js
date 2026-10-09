@@ -92,7 +92,7 @@ async function getDeviceUsers(deviceId) {
     return (users.data || []).map((u) => sanitizeDeviceUser(u));
   } catch (err) {
     console.error(`[deviceMapping] Failed to get device users for device=${deviceId}:`, err.message);
-    return [];
+    throw err;
   }
 }
 
@@ -195,9 +195,14 @@ async function removeEmployeeFromAllDevices(employeeId) {
   return { success: failures.length === 0, results, failures };
 }
 
-function syncAllEmployeesToDevice(deviceId) {
+async function syncAllEmployeesToDevice(deviceId) {
   const mappings = getMappings(deviceId);
-  return Promise.all(mappings.map(m => syncEmployeeToDevice(deviceId, m.employee_id).then(r => ({ employee_id: m.employee_id, emp_name: m.emp_name, ...r }))));
+  const results = [];
+  for (const mapping of mappings) {
+    const result = await syncEmployeeToDevice(deviceId, mapping.employee_id);
+    results.push({ employee_id: mapping.employee_id, emp_name: mapping.emp_name, ...result });
+  }
+  return results;
 }
 
 async function importDeviceUsersAsEmployees(deviceId) {

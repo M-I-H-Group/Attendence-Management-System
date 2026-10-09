@@ -123,9 +123,6 @@ test('relay pairs installations, enforces allowlist, routes commands, and blocks
     const forwarded = nextMessage(gatewaySocket, (message) => (
       message.type === 'command.forward' && message.requestId === requestId
     ));
-    const clientResult = nextMessage(clientSocket, (message) => (
-      message.type === 'command.result' && message.requestId === requestId
-    ));
 
     clientSocket.send(JSON.stringify(signed(
       clientKeys.privateKeyPem,
@@ -143,6 +140,25 @@ test('relay pairs installations, enforces allowlist, routes commands, and blocks
     assert.equal(command.action, 'devices.list');
     assert.equal(command.clientId, clientId);
 
+    const clientProgress = nextMessage(clientSocket, (message) => (
+      message.type === 'command.progress' && message.requestId === requestId
+    ), 500);
+    gatewaySocket.send(JSON.stringify(signed(
+      gatewayKeys.privateKeyPem,
+      'command.progress',
+      gatewayId,
+      {
+        requestId,
+        action: 'devices.list',
+        payload: { stage: 'reading', fetched: 25, total: 100 },
+      }
+    )));
+    const progress = await clientProgress;
+    assert.deepEqual(progress.progress, { stage: 'reading', fetched: 25, total: 100 });
+
+    const clientResult = nextMessage(clientSocket, (message) => (
+      message.type === 'command.result' && message.requestId === requestId
+    ));
     gatewaySocket.send(JSON.stringify(signed(
       gatewayKeys.privateKeyPem,
       'command.response',
@@ -219,6 +235,84 @@ test('relay pairs installations, enforces allowlist, routes commands, and blocks
     ));
     clientSocket.send(JSON.stringify(listMessage));
     await replayRejected;
+  } finally {
+    try { gatewaySocket?.close(); } catch (_) {}
+    try { clientSocket?.close(); } catch (_) {}
+    await relay.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('relay applies the action-specific deadline to forwarded commands', async () => {
+  const root = tempRoot();
+  let timedAction = null;
+  const relay = new RelayServer({
+    host: '127.0.0.1',
+    port: 0,
+    storePath: path.join(root, 'relay-store.json'),
+    logger: { warn() {} },
+    commandTimeoutMs(action) {
+      timedAction = action;
+      return 20;
+    },
+  });
+  let gatewaySocket;
+  let clientSocket;
+
+  try {
+    const address = await relay.start();
+    const url = `ws://127.0.0.1:${address.port}`;
+    const gatewayId = 'inst_' + 'g'.repeat(24);
+    const clientId = 'inst_' + 'c'.repeat(24);
+    const gatewayKeys = keys();
+    const clientKeys = keys();
+
+    gatewaySocket = await openSocket(url);
+    const gatewayReady = nextMessage(gatewaySocket, (message) => message.type === 'gateway.ready');
+    gatewaySocket.send(JSON.stringify(signed(
+      gatewayKeys.privateKeyPem,
+      'gateway.hello',
+      gatewayId,
+      { payload: { publicKey: gatewayKeys.publicKeyPem } }
+    )));
+    await gatewayReady;
+
+    clientSocket = await openSocket(url);
+    const clientReady = nextMessage(clientSocket, (message) => message.type === 'client.ready');
+    clientSocket.send(JSON.stringify(signed(
+      clientKeys.privateKeyPem,
+      'client.hello',
+      clientId,
+      { payload: { publicKey: clientKeys.publicKeyPem } }
+    )));
+    await clientReady;
+    relay.store.authorize(gatewayId, clientId);
+
+    const requestId = crypto.randomUUID();
+    const forwarded = nextMessage(gatewaySocket, (message) => (
+      message.type === 'command.forward' && message.requestId === requestId
+    ));
+    const timedOut = nextMessage(clientSocket, (message) => (
+      message.type === 'command.result'
+      && message.requestId === requestId
+      && message.code === 'REMOTE_COMMAND_TIMEOUT'
+    ), 250);
+
+    clientSocket.send(JSON.stringify(signed(
+      clientKeys.privateKeyPem,
+      'command.request',
+      clientId,
+      {
+        gatewayId,
+        requestId,
+        action: 'attendance.pull',
+        payload: { deviceId: 1, payload: {} },
+      }
+    )));
+
+    await forwarded;
+    await timedOut;
+    assert.equal(timedAction, 'attendance.pull');
   } finally {
     try { gatewaySocket?.close(); } catch (_) {}
     try { clientSocket?.close(); } catch (_) {}

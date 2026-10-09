@@ -5,7 +5,6 @@ const { RelayStore } = require('./store');
 const protocol = require('../../shared/gatewayProtocol');
 
 const PAIRING_TTL_MS = 10 * 60 * 1000;
-const COMMAND_TIMEOUT_MS = 30 * 1000;
 const MAX_PAIRING_FAILURES = 5;
 
 class RelayServer {
@@ -14,11 +13,13 @@ class RelayServer {
     port = 8787,
     storePath = path.resolve(__dirname, '../data/relay-store.json'),
     logger = console,
+    commandTimeoutMs = protocol.remoteCommandTimeoutMs,
   } = {}) {
     this.host = host;
     this.port = Number(port);
     this.store = new RelayStore(storePath);
     this.logger = logger;
+    this.commandTimeoutMs = commandTimeoutMs;
     this.wss = null;
     this.gateways = new Map();
     this.clients = new Map();
@@ -330,6 +331,7 @@ class RelayServer {
         throw error;
       }
 
+      const commandTimeoutMs = this.commandTimeoutMs(action);
       const timer = setTimeout(() => {
         const pending = this.pendingCommands.get(requestId);
         if (!pending) return;
@@ -341,7 +343,7 @@ class RelayServer {
           error: 'Remote device command timed out.',
           code: 'REMOTE_COMMAND_TIMEOUT',
         });
-      }, COMMAND_TIMEOUT_MS);
+      }, commandTimeoutMs);
       timer.unref?.();
 
       this.pendingCommands.set(requestId, {
@@ -360,6 +362,22 @@ class RelayServer {
         action,
         deviceId: Number(message.payload?.deviceId || 0),
         payload: message.payload?.payload || {},
+      });
+      return;
+    }
+
+    if (message.type === 'command.progress') {
+      if (context.role !== 'gateway') throw new Error('Only a gateway can report device command progress.');
+      const requestId = String(message.requestId || '');
+      const pending = this.pendingCommands.get(requestId);
+      if (!pending || pending.gatewayId !== context.id || pending.gatewaySocket !== ws) return;
+
+      this._send(pending.clientSocket, {
+        type: 'command.progress',
+        requestId,
+        gatewayId: pending.gatewayId,
+        action: pending.action,
+        progress: message.payload ?? null,
       });
       return;
     }

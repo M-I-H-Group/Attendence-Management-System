@@ -78,8 +78,14 @@ Commands:
 ```powershell
 npm run desktop:install
 npm run verify:desktop
+npm run verify:all
 npm run desktop:dev
 ```
+
+`verify:all` is the repository-wide software gate: backend tests, frontend
+lint/build, Desktop checks/tests, relay checks/tests, and the Bridge build check.
+It intentionally does not create the Windows installer or claim physical K40 or
+cross-network validation.
 
 ### Phase 2 — Core desktop API coverage
 
@@ -237,12 +243,27 @@ A paired remote Desktop can:
 - Test device handshake
 - request device information
 - Connect / Disconnect
-- Pull Logs on the office AMS
-- invoke additional allowlisted user synchronization operations through the protocol
+- Pull Logs on the office AMS with request-correlated progress
+- view a read-only inventory of users currently stored on the office K40
+- explicitly confirm synchronization of all AMS-mapped employees to the office K40
+
+Terminal-user create, edit, and delete operations remain local-only. They are not
+part of the remote command allowlist or exposed by the remote Desktop UI.
 
 The two computers do not need to share the same AMS database or local device IDs. Device IDs are discovered from the office Gateway.
 
 Remote Pull Logs executes against the office Gateway's local AMS database; the relay itself does not become an attendance database.
+
+Remote command deadlines are shared by the relay and Desktop client so the client
+does not abandon an operation before the relay can return its authoritative result:
+- ordinary status/control commands: 30 seconds
+- device-user inventory: 60 seconds
+- attendance pulls and bulk user synchronization: 5 minutes
+- the remote Desktop waits an additional 5-second transport grace period
+
+Pull progress is transient. The office Gateway forwards only progress for the
+active request, the relay delivers it only to the authorized requesting Desktop,
+and the relay does not persist it.
 
 ### Phase 9 — Release targets
 
