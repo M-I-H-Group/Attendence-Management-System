@@ -153,13 +153,24 @@ function SlotTimeInput({ record, slot, saving, onSaveTime, onToggleUnused }) {
         disabled={saving}
         onClick={() => onToggleUnused(slot, isUnused)}
         title={isUnused ? 'Return this slot to automatic mapping' : 'Mark this slot as not used'}
-        className={`flex h-7 min-w-7 items-center justify-center rounded-md border px-1.5 text-[10px] font-bold transition-colors disabled:opacity-50 ${
+        aria-label={isUnused ? `Return ${meta.label} to automatic mapping` : `Mark ${meta.label} as not used`}
+        aria-pressed={isUnused}
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:opacity-50 ${
           isUnused
             ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
             : 'border-slate-200 bg-white text-slate-400 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700'
         }`}
       >
-        {isUnused ? 'Auto' : '0'}
+        {isUnused ? (
+          <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h5M5.6 9A7.5 7.5 0 1112 19.5" />
+          </svg>
+        ) : (
+          <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="8.5" strokeWidth="2" />
+            <path strokeLinecap="round" strokeWidth="2" d="M6 6l12 12" />
+          </svg>
+        )}
       </button>
     </div>
   );
@@ -745,9 +756,8 @@ export default function FormattedAttendanceTable({
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 bg-slate-50 px-5 py-3 text-xs text-slate-500">
               <span><strong className="text-emerald-700">● IN fields</strong> show only IN logs.</span>
               <span><strong className="text-red-600">● OUT fields</strong> show only OUT logs.</span>
-              <span><strong className="text-slate-700">0</strong> = explicitly unused slot.</span>
-              <span><strong className="text-slate-700">Auto</strong> = device-derived mapping.</span>
-              <span>Select <strong>0 + 0 + In 2 + Out 2</strong> for a second-half-day record.</span>
+              <span>The crossed-circle button excludes a slot; the restore button returns it to automatic mapping.</span>
+              <span>For a second-half day, exclude <strong>Check-in</strong> and <strong>Out 1</strong>.</span>
             </div>
           </div>
 
