@@ -125,3 +125,72 @@ test('direct adapter honors manager-provided timeout and single-attempt policy',
   assert.deepEqual(received, { timeout: 12500, attempts: 1 });
   assert.equal(adapter.connected, true);
 });
+
+
+test('fresh direct command session uses bounded timeout and one connect attempt', async () => {
+  const adapter = new ZKTecoAdapter({
+    id: 2,
+    ip_address: '192.168.1.72',
+    port: 4370,
+  });
+
+  const previous = process.env.DEVICE_COMMAND_CONNECT_TIMEOUT_SECONDS;
+  process.env.DEVICE_COMMAND_CONNECT_TIMEOUT_SECONDS = '11';
+  let received = null;
+  let disconnected = false;
+
+  adapter._createCommandDevice = () => ({
+    connect: async (timeout, attempts) => {
+      received = { timeout, attempts };
+    },
+    disconnect: async () => {
+      disconnected = true;
+    },
+  });
+
+  try {
+    const result = await adapter._withCommandDevice(async () => 'ok');
+    assert.equal(result, 'ok');
+    assert.deepEqual(received, { timeout: 11000, attempts: 1 });
+    assert.equal(disconnected, true);
+  } finally {
+    if (previous === undefined) delete process.env.DEVICE_COMMAND_CONNECT_TIMEOUT_SECONDS;
+    else process.env.DEVICE_COMMAND_CONNECT_TIMEOUT_SECONDS = previous;
+  }
+});
+
+test('device operation lock serializes full-history work per device', async () => {
+  const { withDeviceLock } = require('../src/services/device/syncService');
+  const order = [];
+
+  const first = withDeviceLock(77, async () => {
+    order.push('first:start');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    order.push('first:end');
+  });
+
+  const second = withDeviceLock(77, async () => {
+    order.push('second:start');
+    order.push('second:end');
+  });
+
+  await Promise.all([first, second]);
+  assert.deepEqual(order, [
+    'first:start',
+    'first:end',
+    'second:start',
+    'second:end',
+  ]);
+});
+
+test('attendance-read watchdog rejects hung operations with a useful error', async () => {
+  const ZKTecoDevice = require('../src/services/device/zkteco');
+  await assert.rejects(
+    ZKTecoDevice.withTimeout(
+      new Promise(() => {}),
+      25,
+      'Attendance log read timed out after test interval.'
+    ),
+    /Attendance log read timed out/i
+  );
+});
