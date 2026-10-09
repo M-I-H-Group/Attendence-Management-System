@@ -4,6 +4,43 @@ const { EventEmitter } = require('node:events');
 const RECONNECT_MIN_MS = 2000;
 const RECONNECT_MAX_MS = 30000;
 
+function friendlyRelayConnectionError(error) {
+  const code = String(error?.code || '').toUpperCase();
+  const message = String(error?.message || error || '').trim();
+
+  if (['ENOTFOUND', 'EAI_AGAIN'].includes(code) || /getaddrinfo|name.*not.*resolved/i.test(message)) {
+    return 'The office PC address could not be reached. Make sure both PCs are signed in to the same Tailscale network, then try again.';
+  }
+  if (code === 'ECONNREFUSED' || /connection refused/i.test(message)) {
+    return 'The office PC is reachable, but AMS sharing is not running. Open AMS on the office PC and turn on Remote Access sharing.';
+  }
+  if (['ETIMEDOUT', 'ESOCKETTIMEDOUT'].includes(code) || /timed?\s*out/i.test(message)) {
+    return 'The office PC did not respond. Keep AMS and Tailscale running on the office PC, and confirm both PCs can access the same Tailscale network.';
+  }
+  if (/unexpected server response:\s*(401|403)/i.test(message)) {
+    return 'Tailscale denied access to the office PC. Sign both PCs in to the same Tailscale network or allow this PC in the tailnet access rules.';
+  }
+  if (/unexpected server response:\s*404/i.test(message)) {
+    return 'The connection address does not point to an AMS relay. Copy the complete address again from the office PC.';
+  }
+  if (/certificate|tls|ssl/i.test(message)) {
+    return 'The secure connection could not be verified. Check that Windows date and time are correct on both PCs, then try again.';
+  }
+  if (code === 'ECONNRESET' || /socket hang up|connection reset/i.test(message)) {
+    return 'The secure connection was interrupted. Keep AMS and Tailscale running on the office PC, then try again.';
+  }
+  return message ? `Could not connect to the office PC: ${message}` : 'Could not connect to the office PC.';
+}
+
+function friendlyRelayCloseError(code, reason) {
+  const reasonText = String(reason || '').trim();
+  if (reasonText) return `The office relay closed the connection: ${reasonText}`;
+  if (Number(code) === 1006) {
+    return 'The office relay could not be reached. Keep sharing enabled on the office PC and make sure both PCs are signed in to the same Tailscale network.';
+  }
+  return `The office relay closed the connection${code ? ` (code ${code})` : ''}.`;
+}
+
 class RemoteGatewayClient extends EventEmitter {
   constructor({
     WebSocketImpl,
@@ -84,6 +121,40 @@ class RemoteGatewayClient extends EventEmitter {
     return this.start();
   }
 
+  waitUntilConnected(timeoutMs = 12000) {
+    if (this.state === 'connected') return Promise.resolve(this.getStatus());
+
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        this.off('status', onStatus);
+      };
+      const onStatus = (status) => {
+        if (status.connected) {
+          cleanup();
+          resolve(status);
+          return;
+        }
+        if (status.state === 'reconnecting' && status.last_error) {
+          cleanup();
+          reject(new Error(status.last_error));
+        }
+        if (['disabled', 'stopped'].includes(status.state)) {
+          cleanup();
+          reject(new Error('The office connection is not enabled.'));
+        }
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error(
+          'Connection timed out. Confirm that office sharing is Ready and both PCs are online in the same Tailscale network.'
+        ));
+      }, timeoutMs);
+
+      this.on('status', onStatus);
+    });
+  }
+
   async stop() {
     this.stopping = true;
     clearTimeout(this.reconnectTimer);
@@ -99,6 +170,7 @@ class RemoteGatewayClient extends EventEmitter {
     this._setState('connecting');
     const ws = new this.WebSocketImpl(this.relayUrl);
     this.ws = ws;
+    let transportError = null;
 
     ws.on('open', () => {
       const identity = this.identityStore.publicIdentity();
@@ -109,17 +181,20 @@ class RemoteGatewayClient extends EventEmitter {
 
     ws.on('message', (raw) => this._handleMessage(raw));
 
-    ws.on('close', () => {
+    ws.on('close', (code, reason) => {
       if (this.ws !== ws) return;
       this.ws = null;
       if (this.stopping) return;
-      this._rejectPending(new Error('Relay connection closed.'));
-      this.lastError = 'Relay connection closed.';
+      const message = transportError || friendlyRelayCloseError(code, reason);
+      this._rejectPending(new Error(message));
+      this.lastError = message;
+      this.logger.warn?.(`[Remote Gateway] ${message}`);
       this._scheduleReconnect();
     });
 
     ws.on('error', (error) => {
-      this.lastError = error.message;
+      transportError = friendlyRelayConnectionError(error);
+      this.lastError = transportError;
       this.emit('status', this.getStatus());
     });
   }

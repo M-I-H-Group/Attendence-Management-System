@@ -163,11 +163,11 @@ export default function RemoteAccessSettings() {
         relay_url: relayUrl.trim(),
         private_relay_enabled: false,
       });
+      if (result?.config) setRelayUrl(result.config.relay_url || '');
+      if (result?.gateway) setGateway(result.gateway);
+      if (result?.remote) setRemote(result.remote);
       if (!result?.ok) throw new Error(result?.error || 'Unable to connect to the office PC.');
-      setGateway(result.gateway || null);
-      setRemote(result.remote || null);
-      setRelayUrl(result.config?.relay_url || '');
-      setMessage({ type: 'success', text: 'Connection address saved. AMS is connecting to the office PC.' });
+      setMessage({ type: 'success', text: 'Connected to the office PC. Enter the pairing code to finish setup.' });
     } catch (error) {
       setMessage({ type: 'error', text: error.message || 'Unable to connect to the office PC.' });
     } finally {

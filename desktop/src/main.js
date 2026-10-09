@@ -335,9 +335,13 @@ function registerIpc() {
     if (!gatewayConfigStore || !gatewayManager || !remoteGatewayClient) {
       return { ok: false, error: 'Remote Gateway runtime is unavailable.' };
     }
+    let config = null;
     try {
-      const config = gatewayConfigStore.write(patch);
+      config = gatewayConfigStore.write(patch);
       await applyGatewayRuntimeConfig(config);
+      if (config.relay_url && config.gateway_enabled !== true) {
+        await remoteGatewayClient.waitUntilConnected(12000);
+      }
       return {
         ok: true,
         config,
@@ -345,7 +349,14 @@ function registerIpc() {
         remote: remoteGatewayClient.getStatus(),
       };
     } catch (error) {
-      return { ok: false, error: error.message || 'Unable to update Remote Gateway settings.' };
+      return {
+        ok: false,
+        saved: !!config,
+        error: error.message || 'Unable to update Remote Gateway settings.',
+        config: config || gatewayConfigStore.read(),
+        gateway: gatewayManager.getStatus(),
+        remote: remoteGatewayClient.getStatus(),
+      };
     }
   });
 

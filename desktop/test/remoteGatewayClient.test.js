@@ -139,3 +139,31 @@ test('remote client emits progress correlated to the pending command', async () 
     await command?.catch(() => {});
   }
 });
+
+test('remote client reports the real initial transport failure instead of a generic close', async () => {
+  FakeWebSocket.instances = [];
+  const client = new RemoteGatewayClient({
+    WebSocketImpl: FakeWebSocket,
+    identityStore: identityStore(),
+    protocol,
+    logger: { warn() {} },
+  });
+
+  try {
+    client.configure({ relayUrl: 'wss://office.example-tailnet.ts.net/ams-relay' });
+    await client.start();
+    const connected = client.waitUntilConnected(250);
+    const socket = FakeWebSocket.instances[0];
+    const transportError = Object.assign(new Error('getaddrinfo ENOTFOUND office.example-tailnet.ts.net'), {
+      code: 'ENOTFOUND',
+    });
+    socket.emit('error', transportError);
+    socket.emit('close', 1006, Buffer.alloc(0));
+
+    await assert.rejects(connected, /same Tailscale network/i);
+    assert.match(client.getStatus().last_error, /same Tailscale network/i);
+    assert.doesNotMatch(client.getStatus().last_error, /^Relay connection closed\.$/);
+  } finally {
+    await client.stop();
+  }
+});
