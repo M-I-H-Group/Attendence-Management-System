@@ -35,17 +35,32 @@ function Ensure-ProjectDependencies {
   }
 
   $lockFile = Join-Path $ProjectPath 'package-lock.json'
-  if ($ForceRefresh) {
-    Invoke-Step "Refreshing $ProjectName dependencies" {
-      npm --prefix $ProjectPath install
+  Push-Location $ProjectPath
+  try {
+    if (Test-Path $lockFile) {
+      $verb = if ($ForceRefresh) { 'Refreshing' } else { 'Installing' }
+      Invoke-Step "$verb $ProjectName dependencies from lockfile" {
+        npm.cmd ci
+      }
+    } else {
+      Invoke-Step "Installing $ProjectName dependencies" {
+        npm.cmd install
+      }
     }
-  } elseif (Test-Path $lockFile) {
-    Invoke-Step "Installing $ProjectName dependencies" {
-      npm --prefix $ProjectPath ci
-    }
-  } else {
-    Invoke-Step "Installing $ProjectName dependencies" {
-      npm --prefix $ProjectPath install
+  } finally {
+    Pop-Location
+  }
+}
+
+function Assert-NoLocalDesktopDependencies {
+  param(
+    [Parameter(Mandatory = $true)][string]$ProjectPath
+  )
+
+  $package = Get-Content (Join-Path $ProjectPath 'package.json') -Raw | ConvertFrom-Json
+  foreach ($dependency in $package.dependencies.PSObject.Properties) {
+    if ([string]$dependency.Value -match '^(file:|link:)') {
+      throw "Desktop packaging refuses local dependency '$($dependency.Name)' ($($dependency.Value)); it can embed files outside the application boundary."
     }
   }
 }
@@ -67,6 +82,7 @@ Write-Host "Desktop version: $desktopVersion"
 Ensure-ProjectDependencies -ProjectName 'backend' -ProjectPath (Join-Path $repoRoot 'backend')
 Ensure-ProjectDependencies -ProjectName 'frontend' -ProjectPath (Join-Path $repoRoot 'frontend')
 Ensure-ProjectDependencies -ProjectName 'AMS Desktop' -ProjectPath (Join-Path $repoRoot 'desktop') -ForceRefresh
+Assert-NoLocalDesktopDependencies -ProjectPath (Join-Path $repoRoot 'desktop')
 
 if (-not $SkipVerify) {
   Invoke-Step "Running shared + Desktop verification" {

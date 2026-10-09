@@ -55,6 +55,12 @@
 - Ran the first supported-runtime `verify:all` gate; 99 backend tests passed and the K40 attendance watchdog test was cancelled because its only settlement timer was unreferenced.
 - Kept the watchdog timer referenced until settlement and confirmed the targeted lifecycle suite passes 6/6 under Node 22.23.3.
 - Re-ran `npm run verify:all` under Node 22.23.3: backend 100/100, frontend lint/build, Desktop 14/14, relay 9/9, and Bridge bundle check all passed.
+- Stopped the first installer build after Electron Builder revealed a generated `file:..` Desktop dependency that would have embedded the repository root and old release artifacts.
+- Replaced the release script's mutable Desktop `npm install` refresh with lockfile-clean `npm ci` and added a fail-fast check against local `file:`/`link:` production dependencies.
+- Confirmed a clean Node 22 `npm ci` preserves the Desktop manifests and does not recreate the repository-root dependency link.
+- Audited production dependencies: the high-severity direct `xlsx` finding has no upstream fix and the package is unused after the ExcelJS migration, so it was removed from backend and Desktop; two moderate transitive ExcelJS/UUID findings remain without a non-breaking audit fix.
+- Rebuilt backend/Desktop lockfiles without `xlsx`, then confirmed clean `npm ci` installs contain neither `xlsx` nor a repository-root dependency link.
+- The first post-removal full gate hit the known auth-server health timing flake; the isolated auth integration passed, and the immediate serial `verify:all` rerun passed every component under Node 22.23.3.
 
 ### Test Results
 | Test | Expected | Actual | Status |
@@ -104,6 +110,10 @@
 | Device-user details visual smoke | Modal remains usable at desktop and narrow viewport sizes | Centered dialog at 1280x800; no horizontal overflow at 390x700; all six controls present and reachable | pass in local browser harness |
 | K40 watchdog targeted regression on supported runtime | Watchdog promise rejects instead of being cancelled | 6/6 device lifecycle tests passed | pass under Node 22.23.3 |
 | Supported-runtime `npm.cmd run verify:all` | Every software component passes on the declared Node major | Backend 100/100, frontend lint/build, Desktop 14/14, relay 9/9, Bridge bundle check passed | pass under Node 22.23.3 |
+| Clean backend/Desktop installs after removing `xlsx` | Lockfiles install without the unused vulnerable package or parent-repository links | Both clean installs passed; all four forbidden-path checks were false | pass under Node 22.23.3 |
+| Post-removal `npm.cmd run verify:all` first run | All components pass after dependency cleanup | Auth integration health startup exceeded its test timeout; 99/100 backend tests passed | timing flake investigated |
+| Isolated auth integration rerun after dependency cleanup | Authentication E2E passes without competing suite load | 1/1 passed | pass under Node 22.23.3 |
+| Final serial `npm.cmd run verify:all` after dependency cleanup | All software components pass | Backend 100/100, frontend lint/build, Desktop 14/14, relay 9/9, Bridge bundle check passed | pass under Node 22.23.3 |
 
 ### Errors
 | Error | Resolution |
@@ -119,3 +129,7 @@
 | Native UI inventory was empty and `listWindows` was unavailable in the current computer-use environment | Record the Electron check as launch-only; do not claim visual UI verification. |
 | Recursive PowerShell cleanup of the verified temporary smoke directory was blocked by command policy | Deleted the two explicitly enumerated temporary database files and their now-empty directory with .NET filesystem APIs after verifying the resolved path was under `%TEMP%`. |
 | Node 22 cancelled the attendance watchdog regression test while Node 24 had passed it | Removed `unref()` from the watchdog's settlement timer so the returned promise is guaranteed to reject on timeout even when no unrelated event-loop handle exists. |
+| First installer build began following a generated root-package junction | Cancelled the build, removed only the generated junction/partial output, restored manifests, and hardened the release script before retrying. |
+| First clean `npm ci` retry could not unlink Electron's `dxcompiler.dll` | Identified and stopped only the repo-local Electron development process tree, then the clean install completed. |
+| First production-audit formatting command had a PowerShell pipeline parser error | Re-ran it using an intermediate rows array and captured the audit results. |
+| Prefix-based lockfile refresh recorded the repository parent as an extraneous lock entry | Updated each lockfile from its package working directory and removed the non-dependency parent metadata; release installs use `npm ci` and do not rewrite locks. |

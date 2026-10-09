@@ -49,6 +49,8 @@
 - Web and Desktop render the same `frontend` bundle, so moving `DeviceUsersPanel` details into one shared modal changes both products without duplicating UI logic.
 - The existing modal already handles focus trapping, Escape, backdrop close, reduced motion, scroll locking, and focus restoration. Follow-up link/import/edit/confirmation dialogs must replace the details modal while open rather than stack a second focus trap over it.
 - The first full gate on Node 22.23.3 exposed a runtime-specific cancellation in the K40 attendance watchdog test: `withTimeout()` unreferenced the only timer responsible for settling its returned promise. The watchdog contract must keep that timer referenced until the wrapped operation settles or times out.
+- The Desktop release script's `npm install` refresh can persist an extraneous local root junction as `"attendance-management-system": "file:.."`. Electron Builder follows that link and embeds the checkout, including local-only files. Release dependency refreshes must use the tracked lockfile (`npm ci`) and fail before packaging if any Desktop production dependency uses `file:` or `link:`.
+- The Desktop production audit reported one high-severity direct vulnerability in `xlsx` 0.18.5 with no fix. Repository-wide source search and existing audit docs confirm all workbook generation uses `exceljs` and `xlsx` is unused, so it should be removed from backend and Desktop rather than shipped.
 
 ## Technical Decisions
 | Decision | Rationale |

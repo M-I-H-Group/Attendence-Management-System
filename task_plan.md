@@ -66,3 +66,5 @@ Phase 4 - Desktop end-to-end validation
 |-------|------------|
 | Current host runs Node 24.19.0 while the repository supports Node 22 only | Locate a supported Node 22 runtime before claiming full verification; focused checks may be informative but must be labeled if run under Node 24. |
 | One repository search command contained an invalid quoted regex | Re-ran the inventory with fixed-string searches; no source change was involved. |
+| The first installer attempt added the repository root as a local Desktop dependency and began embedding the checkout | Stopped the invalid build before distribution; switch release refreshes to deterministic `npm ci` and reject `file:`/`link:` Desktop dependencies before packaging. |
+| A repo-local Electron development process locked `dxcompiler.dll` during clean install | Stopped only that development process tree and retried `npm ci` successfully. |
