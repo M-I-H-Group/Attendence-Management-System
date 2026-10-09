@@ -63,6 +63,12 @@
 - The first post-removal full gate hit the known auth-server health timing flake; the isolated auth integration passed, and the immediate serial `verify:all` rerun passed every component under Node 22.23.3.
 - The clean NSIS build produced a 125,325,783-byte installer without the repository-root dependency, but the wrapper then failed because Windows PowerShell could not resolve `Get-FileHash`; the copied EXE therefore did not yet have a matching fresh manifest.
 - Replaced the shell-specific hashing cmdlet with a disposable .NET SHA-256 stream implementation so both Windows PowerShell and PowerShell 7 can create the release manifest.
+- Built the final NSIS installer from commit `2309db3` under Node 22.23.3 and copied it with a fresh manifest to `C:\Users\DELL\Documents\AMS-Releases`.
+- Independently recomputed the source and copied-installer hashes; both match manifest SHA-256 `E55A529B41A2828A477653861FB5A36585E0D31F10CD1B2C2471F0C5D75E251D` for the 125,325,785-byte EXE.
+- Inspected 5,947 packaged ASAR entries plus unpacked content: required backend/frontend/shared runtime is present and no database, `.env`, Git metadata, old `xlsx` package, deployment file, or repository-root dependency is packaged.
+- Confirmed the installer is not Authenticode-signed, so Windows SmartScreen may warn on another PC.
+- Launched the final unpacked application with `APPDATA` and `LOCALAPPDATA` redirected under `%TEMP%`; four packaged Electron processes stayed healthy and created the expected fresh database/profile under the isolated production data layout.
+- Stopped the packaged smoke-test process tree and removed its verified temporary directory; no install/update/uninstall operation was performed.
 
 ### Test Results
 | Test | Expected | Actual | Status |
@@ -116,6 +122,10 @@
 | Post-removal `npm.cmd run verify:all` first run | All components pass after dependency cleanup | Auth integration health startup exceeded its test timeout; 99/100 backend tests passed | timing flake investigated |
 | Isolated auth integration rerun after dependency cleanup | Authentication E2E passes without competing suite load | 1/1 passed | pass under Node 22.23.3 |
 | Final serial `npm.cmd run verify:all` after dependency cleanup | All software components pass | Backend 100/100, frontend lint/build, Desktop 14/14, relay 9/9, Bridge bundle check passed | pass under Node 22.23.3 |
+| Final release wrapper with `-SkipVerify` | Build frontend, check Desktop, compile installer, copy artifact, and create manifest | Completed from commit `2309db3`; 125,325,785-byte EXE and manifest created | pass under Node 22.23.3 |
+| Installer hash verification | Source EXE, copied EXE, and manifest SHA-256 match | All equal `E55A529B41A2828A477653861FB5A36585E0D31F10CD1B2C2471F0C5D75E251D` | pass |
+| Packaged-content inspection | Required runtime present; local/private and removed dependency content absent | 5,947 ASAR entries inspected, 0 exact forbidden matches; unpacked scan also 0 | pass |
+| Final packaged-app isolated launch | Packaged process starts and initializes only redirected temporary state | Four Electron processes healthy; 212,992-byte database plus identity/profile created under redirected `%APPDATA%` | pass, launch-only |
 
 ### Errors
 | Error | Resolution |
@@ -136,3 +146,5 @@
 | First production-audit formatting command had a PowerShell pipeline parser error | Re-ran it using an intermediate rows array and captured the audit results. |
 | Prefix-based lockfile refresh recorded the repository parent as an extraneous lock entry | Updated each lockfile from its package working directory and removed the non-dependency parent metadata; release installs use `npm ci` and do not rewrite locks. |
 | Clean installer wrapper could not call `Get-FileHash` in Windows PowerShell | Replaced it with `System.Security.Cryptography.SHA256` and require a fresh manifest before treating the copied EXE as final. |
+| First ASAR forbidden-name scan treated ExcelJS's internal `xlsx` folders as the removed `xlsx` package | Tightened the check to the exact `node_modules/xlsx` package path and exact sensitive paths; the precise scan found zero forbidden entries. |
+| First packaged-app smoke assertion looked for `AMS_DB_PATH` instead of the production Desktop data layout | Confirmed production intentionally resets the database path under Electron `userData`; redirected `%APPDATA%` contained the isolated database, and the smoke process was stopped and cleaned up. |

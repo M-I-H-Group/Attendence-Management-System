@@ -4,10 +4,10 @@
 Deliver a verified Windows Desktop application with secure remote-K40 capability implemented, while deferring public relay hosting and real cross-network rollout.
 
 ## Next Step
-Replace the inline device-user detail strip with a shared modal for web/Desktop, verify the UI build, then run the supported Node 22 release gate and package the Windows installer.
+Have the user install and exercise the generated Windows installer on a second PC; public cross-network remote access still requires the separately deferred WSS relay rollout.
 
 ## Current Phase
-Phase 4 - Desktop end-to-end validation
+Phase 5 - Windows release
 
 ## Phases
 
@@ -42,10 +42,10 @@ Phase 4 - Desktop end-to-end validation
 
 ### Phase 5: Windows release
 - [x] Run the complete release gate on supported Node 22
-- [ ] Build and inspect the Windows installer
+- [x] Build and inspect the Windows installer
 - [ ] Perform install/update/uninstall smoke tests
-- [ ] Produce the final EXE only after prior phases pass
-- **Status:** pending
+- [x] Produce the final EXE only after prior phases pass
+- **Status:** in_progress
 
 ### Deferred: Public remote rollout
 - [ ] Deploy relay behind public WSS with persistent state
