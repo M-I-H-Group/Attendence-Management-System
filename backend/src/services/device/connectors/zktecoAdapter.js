@@ -23,7 +23,11 @@ class ZKTecoAdapter extends DeviceConnector {
 
     const device = this._createCommandDevice();
     try {
-      await device.connect();
+      const timeoutSeconds = Math.min(
+        Math.max(parseInt(process.env.DEVICE_COMMAND_CONNECT_TIMEOUT_SECONDS || '8', 10) || 8, 2),
+        30
+      );
+      await device.connect(timeoutSeconds * 1000, 1);
       return await operation(device);
     } finally {
       try { await device.disconnect(); } catch (_) {}
