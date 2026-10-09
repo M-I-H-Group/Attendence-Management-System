@@ -229,7 +229,11 @@ async function initializeRuntime() {
   const { GatewayConfigStore } = require('./gateway/configStore');
   const { GatewayManager } = require('./gateway/gatewayManager');
   const { RemoteGatewayClient } = require('./gateway/remoteClient');
-  const { PrivateRelayManager } = require('./gateway/privateRelayManager');
+  const {
+    PrivateRelayManager,
+    TailscaleClient,
+    createTailscaleLookup,
+  } = require('./gateway/privateRelayManager');
   const { RelayServer } = require(relaySrcPath('server.js'));
   const { executeRemoteDeviceCommand } = requireBackend('services', 'device', 'remoteCommandService');
   const WebSocket = require('ws');
@@ -261,15 +265,18 @@ async function initializeRuntime() {
   });
   gatewayManager.configure(gatewayConfig);
 
+  const tailscaleClient = new TailscaleClient();
   remoteGatewayClient = new RemoteGatewayClient({
     WebSocketImpl: WebSocket,
     identityStore: installationIdentity,
     protocol: gatewayProtocol,
+    lookup: createTailscaleLookup(tailscaleClient),
   });
   remoteGatewayClient.configure({ relayUrl: gatewayConfig.relay_url });
 
   privateRelayManager = new PrivateRelayManager({
     RelayServerImpl: RelayServer,
+    tailscaleClient,
     relayStorePath: path.join(gatewayRoot, 'private-relay-store.json'),
   });
 

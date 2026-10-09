@@ -9,10 +9,11 @@ class FakeWebSocket extends EventEmitter {
   static OPEN = 1;
   static instances = [];
 
-  constructor() {
+  constructor(_url, options) {
     super();
     this.readyState = FakeWebSocket.OPEN;
     this.sent = [];
+    this.options = options;
     FakeWebSocket.instances.push(this);
   }
 
@@ -163,6 +164,26 @@ test('remote client reports the real initial transport failure instead of a gene
     await assert.rejects(connected, /same Tailscale network/i);
     assert.match(client.getStatus().last_error, /same Tailscale network/i);
     assert.doesNotMatch(client.getStatus().last_error, /^Relay connection closed\.$/);
+  } finally {
+    await client.stop();
+  }
+});
+
+test('remote client gives its WebSocket transport the Tailscale DNS fallback', async () => {
+  FakeWebSocket.instances = [];
+  const lookup = () => {};
+  const client = new RemoteGatewayClient({
+    WebSocketImpl: FakeWebSocket,
+    identityStore: identityStore(),
+    protocol,
+    logger: { warn() {} },
+    lookup,
+  });
+
+  try {
+    client.configure({ relayUrl: 'wss://office.example-tailnet.ts.net/ams-relay' });
+    await client.start();
+    assert.equal(FakeWebSocket.instances[0].options.lookup, lookup);
   } finally {
     await client.stop();
   }

@@ -8,6 +8,9 @@ function friendlyRelayConnectionError(error) {
   const code = String(error?.code || '').toUpperCase();
   const message = String(error?.message || error || '').trim();
 
+  if (code === 'TAILSCALE_PEER_NOT_FOUND') {
+    return 'The shared office PC is not visible in Tailscale on this computer. Open the sharing invitation with the same Tailscale account used by this PC, accept it, then reconnect.';
+  }
   if (['ENOTFOUND', 'EAI_AGAIN'].includes(code) || /getaddrinfo|name.*not.*resolved/i.test(message)) {
     return 'The office PC address could not be reached. Make sure both PCs are signed in to the same Tailscale network, then try again.';
   }
@@ -48,6 +51,7 @@ class RemoteGatewayClient extends EventEmitter {
     protocol,
     logger = console,
     commandTimeoutMs,
+    lookup,
   } = {}) {
     super();
     this.WebSocketImpl = WebSocketImpl;
@@ -55,6 +59,7 @@ class RemoteGatewayClient extends EventEmitter {
     this.protocol = protocol;
     this.logger = logger;
     this.commandTimeoutMs = commandTimeoutMs || protocol.remoteClientTimeoutMs;
+    this.lookup = lookup;
     this.relayUrl = '';
     this.ws = null;
     this.state = 'disabled';
@@ -168,7 +173,10 @@ class RemoteGatewayClient extends EventEmitter {
   _connect() {
     if (this.stopping || !this.relayUrl) return;
     this._setState('connecting');
-    const ws = new this.WebSocketImpl(this.relayUrl);
+    const ws = new this.WebSocketImpl(
+      this.relayUrl,
+      this.lookup ? { lookup: this.lookup } : undefined
+    );
     this.ws = ws;
     let transportError = null;
 

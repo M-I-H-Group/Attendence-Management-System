@@ -4,6 +4,7 @@ const { EventEmitter } = require('node:events');
 const {
   PrivateRelayManager,
   TailscaleClient,
+  createTailscaleLookup,
   parseTailscaleStatus,
 } = require('../src/gateway/privateRelayManager');
 
@@ -177,6 +178,56 @@ test('Tailscale status parsing requires a running online node with DNS', () => {
 
   assert.equal(parseTailscaleStatus('{}').connected, false);
   assert.throws(() => parseTailscaleStatus('not-json'), /invalid status/i);
+});
+
+test('Tailscale lookup resolves a shared peer even when Windows DNS cannot', async () => {
+  const client = new TailscaleClient({
+    async run(args) {
+      assert.deepEqual(args, ['status', '--json']);
+      return JSON.stringify({
+        Peer: {
+          'nodekey:shared': {
+            Online: true,
+            DNSName: 'sanam.tail8183ab.ts.net.',
+            TailscaleIPs: ['100.117.210.52', 'fd7a:115c:a1e0::5f01:d2e8'],
+          },
+        },
+      });
+    },
+  });
+  const lookup = createTailscaleLookup(client, (_hostname, _options, callback) => {
+    callback(Object.assign(new Error('Windows DNS failed'), { code: 'ENOTFOUND' }));
+  });
+
+  const result = await new Promise((resolve, reject) => {
+    lookup('sanam.tail8183ab.ts.net', { family: 0 }, (error, address, family) => {
+      if (error) reject(error);
+      else resolve({ address, family });
+    });
+  });
+
+  assert.deepEqual(result, { address: '100.117.210.52', family: 4 });
+});
+
+test('Tailscale lookup distinguishes a missing share from ordinary DNS failure', async () => {
+  const client = new TailscaleClient({
+    async run() {
+      return JSON.stringify({ Peer: {} });
+    },
+  });
+  const lookup = createTailscaleLookup(client, (_hostname, _options, callback) => {
+    callback(Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }));
+  });
+
+  await assert.rejects(
+    new Promise((resolve, reject) => {
+      lookup('sanam.tail8183ab.ts.net', { family: 0 }, (error, address, family) => {
+        if (error) reject(error);
+        else resolve({ address, family });
+      });
+    }),
+    (error) => error.code === 'TAILSCALE_PEER_NOT_FOUND'
+  );
 });
 
 test('Tailscale client uses only the fixed Serve endpoint command surface', async () => {

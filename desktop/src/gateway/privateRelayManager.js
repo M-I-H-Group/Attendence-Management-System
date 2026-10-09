@@ -1,6 +1,8 @@
 const { EventEmitter } = require('node:events');
 const { execFile } = require('node:child_process');
+const dns = require('node:dns');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 
 const DEFAULT_PORT = 8787;
@@ -39,6 +41,60 @@ function parseTailscaleStatus(raw) {
     installed: true,
     connected: parsed?.BackendState === 'Running' && parsed?.Self?.Online === true && !!dnsName,
     dnsName,
+  };
+}
+
+function normalizeDnsName(value) {
+  return String(value || '').trim().replace(/\.$/, '').toLowerCase();
+}
+
+function findTailscalePeerAddress(raw, hostname, preferredFamily = 0) {
+  let parsed;
+  try {
+    parsed = JSON.parse(String(raw || '{}'));
+  } catch (_) {
+    return null;
+  }
+
+  const target = normalizeDnsName(hostname);
+  if (!target.endsWith('.ts.net')) return null;
+  const peers = Object.values(parsed?.Peer || {});
+  const peer = peers.find((candidate) => normalizeDnsName(candidate?.DNSName) === target);
+  if (!peer?.Online) return null;
+
+  const addresses = (peer.TailscaleIPs || [])
+    .map((address) => ({ address: String(address || ''), family: net.isIP(String(address || '')) }))
+    .filter((entry) => entry.family === 4 || entry.family === 6);
+  if (preferredFamily === 4 || preferredFamily === 6) {
+    return addresses.find((entry) => entry.family === preferredFamily) || null;
+  }
+  return addresses.find((entry) => entry.family === 4) || addresses[0] || null;
+}
+
+function createTailscaleLookup(tailscaleClient, systemLookup = dns.lookup) {
+  return (hostname, options, callback) => {
+    const lookupOptions = typeof options === 'number' ? { family: options } : (options || {});
+    const finish = (entry) => {
+      if (lookupOptions.all) callback(null, [entry]);
+      else callback(null, entry.address, entry.family);
+    };
+    const fallback = () => systemLookup(hostname, options, (error, address, family) => {
+      if (error && normalizeDnsName(hostname).endsWith('.ts.net')) {
+        callback(Object.assign(
+          new Error('The shared office PC is not visible in this Tailscale connection.'),
+          { code: 'TAILSCALE_PEER_NOT_FOUND', cause: error }
+        ));
+        return;
+      }
+      callback(error, address, family);
+    });
+
+    tailscaleClient.resolveHostname(hostname, lookupOptions.family || 0)
+      .then((entry) => {
+        if (entry) finish(entry);
+        else fallback();
+      })
+      .catch(() => fallback());
   };
 }
 
@@ -117,6 +173,11 @@ class TailscaleClient {
         { actionUrl: error?.actionUrl || '' }
       );
     }
+  }
+
+  async resolveHostname(hostname, preferredFamily = 0) {
+    const raw = await this.run(['status', '--json']);
+    return findTailscalePeerAddress(raw, hostname, preferredFamily);
   }
 
   async serveStatus() {
@@ -351,6 +412,8 @@ class PrivateRelayManager extends EventEmitter {
 module.exports = {
   PrivateRelayManager,
   TailscaleClient,
+  createTailscaleLookup,
+  findTailscalePeerAddress,
   parseTailscaleStatus,
   findActionUrl,
 };
