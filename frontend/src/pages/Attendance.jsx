@@ -67,6 +67,7 @@ export default function Attendance() {
   const [recordsRefreshToken, setRecordsRefreshToken] = useState(0);
   const [metaRefreshToken, setMetaRefreshToken] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [liveConnected, setLiveConnected] = useState(false);
   const [dailySummary, setDailySummary] = useState([]);
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [recordsLoadError, setRecordsLoadError] = useState('');
@@ -306,6 +307,10 @@ export default function Attendance() {
   useEffect(() => {
     const socket = getSocket();
     if (!socket) return undefined;
+    const updateLiveStatus = () => setLiveConnected(Boolean(socket.connected));
+    updateLiveStatus();
+    socket.on('connect', updateLiveStatus);
+    socket.on('disconnect', updateLiveStatus);
 
     let timer = null;
     let refreshMeta = false;
@@ -328,6 +333,8 @@ export default function Attendance() {
 
     return () => {
       if (timer) window.clearTimeout(timer);
+      socket.off('connect', updateLiveStatus);
+      socket.off('disconnect', updateLiveStatus);
       socket.off('attendance:new', handleAttendance);
       socket.off('device:user-imported', handleEmployeeMapping);
       socket.off('device:user-mapped', handleEmployeeMapping);
@@ -677,7 +684,7 @@ export default function Attendance() {
     }
   }
 
-  const tabBtn = (active) => `${active ? 'tab tab-active' : 'tab'}`;
+  const tabBtn = (active) => `${active ? 'tab tab-active' : 'tab'} whitespace-nowrap`;
 
   function selectPreset(preset) {
     const today = todayLocal();
@@ -777,235 +784,11 @@ export default function Attendance() {
         </Alert>
       )}
 
-      {recordView !== 'formatted' && (
-      <div className="card !rounded-xl !shadow-none">
-        <div className="flex flex-wrap items-center gap-2 p-2">
-          {[
-            ['today', 'Today'],
-            ['week', 'This Week'],
-            ['month', 'This Month'],
-            ['last3', 'Last 3 Months'],
-          ].map(([key, label]) => {
-            const active =
-              (key === 'today' && period === 'day' && date === todayLocal()) ||
-              (key === 'week' && period === 'week') ||
-              (key === 'month' && period === 'month') ||
-              (key === 'last3' && isLastThreeMonthsPreset(period, customFrom, customTo, todayLocal()));
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => selectPreset(key)}
-                className={`rounded-lg border px-3.5 py-2 text-sm font-medium transition-colors ${
-                  active
-                    ? 'border-blue-200 bg-blue-50 text-blue-700'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
-
-          <div className="mx-1 hidden h-7 w-px bg-slate-200 lg:block" />
-
-          <div className="flex min-w-[330px] flex-1 flex-wrap items-center gap-2">
-            {isBs ? (
-              <>
-                <BsDatePicker
-                  value={selectedRangeFrom ? adToBs(selectedRangeFrom) : ''}
-                  onChange={(bs) => {
-                    setCustomFrom(bsToAd(bs));
-                    setCustomTo(selectedRangeTo || bsToAd(bs));
-                    setPeriod('custom');
-                    setRecordView('records');
-                  }}
-                  className="min-w-36 flex-1"
-                />
-                <span className="text-xs text-slate-400">to</span>
-                <BsDatePicker
-                  value={selectedRangeTo ? adToBs(selectedRangeTo) : ''}
-                  onChange={(bs) => {
-                    setCustomFrom(selectedRangeFrom || bsToAd(bs));
-                    setCustomTo(bsToAd(bs));
-                    setPeriod('custom');
-                    setRecordView('records');
-                  }}
-                  className="min-w-36 flex-1"
-                />
-              </>
-            ) : (
-              <>
-                <input
-                  type="date"
-                  value={selectedRangeFrom}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    setCustomFrom(next);
-                    setCustomTo(selectedRangeTo || next);
-                    setPeriod('custom');
-                    setRecordView('records');
-                  }}
-                  className="min-w-36 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
-                />
-                <span className="text-xs text-slate-400">to</span>
-                <input
-                  type="date"
-                  value={selectedRangeTo}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    setCustomFrom(selectedRangeFrom || next);
-                    setCustomTo(next);
-                    setPeriod('custom');
-                    setRecordView('records');
-                  }}
-                  className="min-w-36 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
-                />
-              </>
-            )}
-          </div>
-
-          <div className="mx-1 hidden h-7 w-px bg-slate-200 xl:block" />
-
-          <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">Data</span>
-          <select
-            value={exportData}
-            onChange={(event) => setExportData(event.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none"
-          >
-            <option value="both">Daily Summary + Punch Details</option>
-            <option value="organized">Daily Summary Only</option>
-            <option value="raw">Punch Details Only</option>
-          </select>
-
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setExportMenuOpen((open) => !open)}
-              disabled={exporting || period === 'all' || !!rangeValidationError}
-              aria-haspopup="menu"
-              aria-expanded={exportMenuOpen}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:opacity-40"
-            >
-              <svg className="h-4 w-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14a2 2 0 002-2v-4M3 15v4a2 2 0 002 2" />
-              </svg>
-              {exporting ? 'Exporting…' : 'Export'}
-              <svg className={`h-3.5 w-3.5 text-slate-400 transition-transform ${exportMenuOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-              </svg>
-            </button>
-
-            {exportMenuOpen && !exporting && (
-              <div
-                role="menu"
-                className="absolute right-0 z-30 mt-2 w-72 overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setExportMenuOpen(false);
-                    handleExportAttendance('xlsx');
-                  }}
-                  className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-slate-50"
-                >
-                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
-                    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 3h7l5 5v13H7a2 2 0 01-2-2V5a2 2 0 012-2zm7 0v6h6M9 13h6m-6 4h6" />
-                    </svg>
-                  </span>
-                  <span className="min-w-0">
-                    <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                      Excel (.xlsx)
-                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700">Recommended</span>
-                    </span>
-                    <span className="mt-0.5 block text-xs leading-4 text-slate-500">
-                      Best for reviewing, filtering, sharing, and separate daily summary and punch detail sheets.
-                    </span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setExportMenuOpen(false);
-                    handleExportAttendance('csv');
-                  }}
-                  className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-slate-50"
-                >
-                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-                    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 3h7l5 5v13H7a2 2 0 01-2-2V5a2 2 0 012-2zm7 0v6h6" />
-                    </svg>
-                  </span>
-                  <span className="min-w-0">
-                    <span className="text-sm font-semibold text-slate-900">CSV (.csv)</span>
-                    <span className="mt-0.5 block text-xs leading-4 text-slate-500">
-                      External analysis or integrations only; not an AMS import file. CSV exports one view (Daily Summary unless Punch Details Only is selected).
-                    </span>
-                  </span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-      )}
-
-      {recordView === 'records' && (
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        {[
-          {
-            label: 'Total Records',
-            value: !recordsScopeStale && recordsLoadedScope ? recordCounts.total : '—',
-            tone: 'blue',
-            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5h6m-6 4h6m-6 4h4M7 3h10a2 2 0 012 2v14a2 2 0 01-2 2H7a2 2 0 01-2-2V5a2 2 0 012-2z" /></svg>,
-          },
-          {
-            label: 'Employees',
-            value: !recordsScopeStale && recordsLoadedScope ? recordCounts.employees : '—',
-            tone: 'indigo',
-            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2m7-10a4 4 0 100-8 4 4 0 000 8zm13 10v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" /></svg>,
-          },
-          {
-            label: 'Check Ins',
-            value: !recordsScopeStale && recordsLoadedScope ? recordCounts.check_ins : '—',
-            tone: 'emerald',
-            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>,
-          },
-          {
-            label: 'Check Outs',
-            value: !recordsScopeStale && recordsLoadedScope ? recordCounts.check_outs : '—',
-            tone: 'blue',
-            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12H9m0 0 3-3m-3 3 3 3m9-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>,
-          },
-        ].map((stat) => {
-          const toneClasses = {
-            blue: 'bg-blue-50 text-blue-600',
-            indigo: 'bg-indigo-50 text-indigo-600',
-            emerald: 'bg-emerald-50 text-emerald-600',
-          };
-          return (
-            <div key={stat.label} className="card flex min-h-28 items-center gap-4 px-5 py-4">
-              <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${toneClasses[stat.tone]}`}>
-                {stat.icon}
-              </div>
-              <div>
-                <p className="text-xs font-bold uppercase tracking-[0.04em] text-slate-500">{stat.label}</p>
-                <p className="mt-1 text-3xl font-semibold tracking-tight text-slate-950">{stat.value}</p>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      )}
-
       <div className="card !p-4">
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
-          <div className="flex min-w-0 flex-1 flex-col gap-3 lg:flex-row lg:items-center">
-            <div className="flex shrink-0 rounded-xl bg-slate-100 p-1" role="group" aria-label="Attendance record view">
+        <div className="flex flex-col gap-4">
+          <div className="flex min-w-0 flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex max-w-full flex-wrap rounded-xl bg-slate-100 p-1" role="group" aria-label="Attendance record view">
               <button
                 type="button"
                 aria-pressed={recordView === 'formatted'}
@@ -1037,8 +820,11 @@ export default function Attendance() {
                 Daily Summary
               </button>
             </div>
-
-            <p className="max-w-xl text-xs leading-5 text-slate-400">
+            <span role="status" aria-live="polite" className="shrink-0 text-xs font-medium text-slate-500">
+              {liveConnected ? '● Live updates connected' : '○ Live updates unavailable · use Refresh'}
+            </span>
+            </div>
+            <p className="w-full max-w-3xl text-xs leading-5 text-slate-500">
               {recordView === 'formatted'
                 ? 'Editable four-slot attendance table. Auto chooses punch mappings, the crossed-circle excludes a slot, and restore returns to automatic mapping.'
                 : recordView === 'day'
@@ -1047,7 +833,7 @@ export default function Attendance() {
             </p>
           </div>
 
-          {recordView !== 'formatted' && (
+          {recordView === 'day' && (
           <div className="flex flex-wrap items-end gap-2">
             {recordView === 'day' && (
               <div>
@@ -1104,8 +890,259 @@ export default function Attendance() {
             </Button>
           </div>
           )}
+      {recordView !== 'formatted' && (
+      <div className="border-t border-slate-100 pt-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-3 py-2">
+          {recordView === 'records' && (<>
+          {[
+            ['today', 'Today'],
+            ['week', 'This Week'],
+            ['month', 'This Month'],
+            ['last3', 'Last 3 Months'],
+          ].map(([key, label]) => {
+            const active =
+              (key === 'today' && period === 'day' && date === todayLocal()) ||
+              (key === 'week' && period === 'week') ||
+              (key === 'month' && period === 'month') ||
+              (key === 'last3' && isLastThreeMonthsPreset(period, customFrom, customTo, todayLocal()));
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => selectPreset(key)}
+                className={`rounded-lg border px-3.5 py-2 text-sm font-medium transition-colors ${
+                  active
+                    ? 'border-blue-200 bg-blue-50 text-blue-700'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+
+          <div className="mx-1 hidden h-7 w-px bg-slate-200 lg:block" />
+
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 lg:w-auto lg:flex-1">
+            {isBs ? (
+              <>
+                <BsDatePicker
+                  value={selectedRangeFrom ? adToBs(selectedRangeFrom) : ''}
+                  onChange={(bs) => {
+                    setCustomFrom(bsToAd(bs));
+                    setCustomTo(selectedRangeTo || bsToAd(bs));
+                    setPeriod('custom');
+                    setRecordView('records');
+                  }}
+                  className="min-w-36 flex-1"
+                />
+                <span className="text-xs text-slate-400">to</span>
+                <BsDatePicker
+                  value={selectedRangeTo ? adToBs(selectedRangeTo) : ''}
+                  onChange={(bs) => {
+                    setCustomFrom(selectedRangeFrom || bsToAd(bs));
+                    setCustomTo(bsToAd(bs));
+                    setPeriod('custom');
+                    setRecordView('records');
+                  }}
+                  className="min-w-36 flex-1"
+                />
+              </>
+            ) : (
+              <>
+                <input
+                  type="date"
+                  aria-label="From date"
+                  value={selectedRangeFrom}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setCustomFrom(next);
+                    setCustomTo(selectedRangeTo || next);
+                    setPeriod('custom');
+                    setRecordView('records');
+                  }}
+                  className="min-w-36 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
+                />
+                <span className="text-xs text-slate-400">to</span>
+                <input
+                  type="date"
+                  aria-label="To date"
+                  value={selectedRangeTo}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setCustomFrom(selectedRangeFrom || next);
+                    setCustomTo(next);
+                    setPeriod('custom');
+                    setRecordView('records');
+                  }}
+                  className="min-w-36 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
+                />
+              </>
+            )}
+          </div>
+
+          <div className="mx-1 hidden h-7 w-px bg-slate-200 xl:block" />
+
+          <div className="w-full min-w-0 sm:w-auto sm:min-w-44">
+            <label className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">Department</label>
+            <select value={filterDept} onChange={(event) => setFilterDept(event.target.value)} className="select !py-2">
+              <option value="">All departments</option>
+              {departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}
+            </select>
+          </div>
+          <div className="w-full min-w-0 sm:w-auto sm:min-w-44">
+            <label className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">Employee</label>
+            <select value={filterEmp} onChange={(event) => setFilterEmp(event.target.value)} className="select !py-2">
+              <option value="">All employees</option>
+              {employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.employee_id} · {employee.first_name} {employee.last_name}</option>)}
+            </select>
+          </div>
+          </>)}
+          <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500">Export contents</span>
+          <select
+            aria-label="Export contents"
+            value={exportData}
+            onChange={(event) => setExportData(event.target.value)}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none"
+          >
+            <option value="both">Daily Summary + Punch Details</option>
+            <option value="organized">Daily Summary Only</option>
+            <option value="raw">Punch Details Only</option>
+          </select>
+
+          {recordView === 'records' && (
+            <Button variant="secondary" size="sm" onClick={handleManualRefresh} loading={refreshing}>
+              {!refreshing && ICONS.refresh}
+              {refreshing ? 'Refreshing...' : 'Refresh'}
+            </Button>
+          )}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setExportMenuOpen((open) => !open)}
+              disabled={exporting || period === 'all' || !!rangeValidationError}
+              aria-haspopup="menu"
+              aria-expanded={exportMenuOpen}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:opacity-40"
+            >
+              <svg className="h-4 w-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14a2 2 0 002-2v-4M3 15v4a2 2 0 002 2" />
+              </svg>
+              {exporting ? 'Exporting…' : 'Export'}
+              <svg className={`h-3.5 w-3.5 text-slate-400 transition-transform ${exportMenuOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+              </svg>
+            </button>
+
+            {exportMenuOpen && !exporting && (
+              <div
+                role="menu"
+                className="absolute right-0 z-30 mt-2 w-72 max-w-[calc(100vw-3rem)] overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    handleExportAttendance('xlsx');
+                  }}
+                  className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-slate-50"
+                >
+                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 3h7l5 5v13H7a2 2 0 01-2-2V5a2 2 0 012-2zm7 0v6h6M9 13h6m-6 4h6" />
+                    </svg>
+                  </span>
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                      Excel (.xlsx)
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700">Recommended</span>
+                    </span>
+                    <span className="mt-0.5 block text-xs leading-4 text-slate-500">
+                      Best for reviewing, filtering, sharing, and separate daily summary and punch detail sheets.
+                    </span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    handleExportAttendance('csv');
+                  }}
+                  className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-slate-50"
+                >
+                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+                    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 3h7l5 5v13H7a2 2 0 01-2-2V5a2 2 0 012-2zm7 0v6h6" />
+                    </svg>
+                  </span>
+                  <span className="min-w-0">
+                    <span className="text-sm font-semibold text-slate-900">CSV (.csv)</span>
+                    <span className="mt-0.5 block text-xs leading-4 text-slate-500">
+                      External analysis or integrations only; not an AMS import file. CSV exports one view (Daily Summary unless Punch Details Only is selected).
+                    </span>
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
+      )}
+
+
+        </div>
+      </div>
+
+      {recordView === 'records' && (
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        {[
+          {
+            label: 'Total Records',
+            value: !recordsScopeStale && recordsLoadedScope ? recordCounts.total : '—',
+            tone: 'blue',
+            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5h6m-6 4h6m-6 4h4M7 3h10a2 2 0 012 2v14a2 2 0 01-2 2H7a2 2 0 01-2-2V5a2 2 0 012-2z" /></svg>,
+          },
+          {
+            label: 'Employees',
+            value: !recordsScopeStale && recordsLoadedScope ? recordCounts.employees : '—',
+            tone: 'indigo',
+            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2m7-10a4 4 0 100-8 4 4 0 000 8zm13 10v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" /></svg>,
+          },
+          {
+            label: 'Check Ins',
+            value: !recordsScopeStale && recordsLoadedScope ? recordCounts.check_ins : '—',
+            tone: 'emerald',
+            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>,
+          },
+          {
+            label: 'Check Outs',
+            value: !recordsScopeStale && recordsLoadedScope ? recordCounts.check_outs : '—',
+            tone: 'blue',
+            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12H9m0 0 3-3m-3 3 3 3m9-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>,
+          },
+        ].map((stat) => {
+          const toneClasses = {
+            blue: 'bg-blue-50 text-blue-600',
+            indigo: 'bg-indigo-50 text-indigo-600',
+            emerald: 'bg-emerald-50 text-emerald-600',
+          };
+          return (
+            <div key={stat.label} className="card flex min-h-28 items-center gap-4 px-5 py-4">
+              <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${toneClasses[stat.tone]}`}>
+                {stat.icon}
+              </div>
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.04em] text-slate-500">{stat.label}</p>
+                <p className="mt-1 text-3xl font-semibold tracking-tight text-slate-950">{stat.value}</p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      )}
 
       {recordView === 'records' && selected.size > 0 && !recordsScopeStale && (
         <div className="sticky top-20 z-10 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 shadow-sm">
