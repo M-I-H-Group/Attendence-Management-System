@@ -39,15 +39,22 @@ for (const suite of suites) {
   }
   for (const mode of modes) {
     process.stdout.write(`Auditing ${suite} (${mode.key})...\n`);
-    const proc = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm',
-      ['audit', '--json', ...mode.args],
+    // Windows .cmd launch through cmd.exe with a fixed, non-user-supplied
+    // command string. Avoid shell:true with an argument array (DEP0190).
+    // No package or registry-derived input is interpolated into this command.
+    const onWindows = process.platform === 'win32';
+    const auditCommand = mode.key === 'production'
+      ? 'npm.cmd audit --json --omit=dev'
+      : 'npm.cmd audit --json';
+    const proc = spawnSync(onWindows ? (process.env.ComSpec || 'cmd.exe') : 'npm',
+      onWindows ? ['/d', '/s', '/c', auditCommand] : ['audit', '--json', ...mode.args],
       {
         cwd: dir,
         env: { ...process.env, npm_config_audit: 'true' },
         encoding: 'utf8',
         timeout: 120000,
         maxBuffer: 16 * 1024 * 1024,
-        shell: process.platform === 'win32',
+        shell: false,
         windowsHide: true,
       });
     let payload;
