@@ -92,7 +92,10 @@ function backfillLegacyAudit() {
       CASE WHEN json_valid(after_json) THEN substr(json_extract(after_json, '$.check_time'), 1, 10) END,
       actor_user_id, actor_username, actor_session_id,
       COALESCE(created_at, strftime('%Y-%m-%d %H:%M:%f', 'now'))
-    FROM attendance_audit_log
+    FROM attendance_audit_log AS a
+    WHERE NOT EXISTS (
+      SELECT 1 FROM attendance_change_events AS e WHERE e.event_uid = 'legacy-audit:' || a.id
+    )
   `).run().changes;
 }
 
@@ -113,7 +116,7 @@ function mapEvent(row) {
     before: parse(row.before_json),
     after: parse(row.after_json),
     metadata: parse(row.metadata_json),
-    actor: { user_id: row.actor_user_id, username: row.actor_username, session_id: row.actor_session_id },
+    actor: { user_id: row.actor_user_id, username: row.actor_username },
     source: { instance_id: row.source_instance_id, event_uid: row.source_event_uid },
     created_at: row.created_at,
   };
