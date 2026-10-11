@@ -114,6 +114,8 @@ The detailed dependency order, vertical slices, target files, acceptance criteri
 - [ ] **Verify the migration tests on Node 22 against disposable pre-Phase-12 and new SQLite databases**
 - [ ] Verify full Node 22 `npm run verify:all`, frontend lint/build, and browser/Desktop History workflows
 - [ ] Reconcile original working tree changes and Phase 11 PR merge gate before integrating Phase 12
+- [x] Address Records visibility, duplicate manual actions and AD/BS controls in the Phase 12 draft branch, with separate recovery runbook
+- [ ] Verify all-records discovery, the new read-only diagnostic tests, and the Formatted date/user interactions before considering merge
 - **Status:** implementation committed on isolated branch; tests and visual checks pending; do not merge
 
 ### Phase 13: Portable AMS Records transfer foundation

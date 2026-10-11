@@ -1,5 +1,15 @@
 # Progress Log
 
+## Session: 2026-10-11 — Records visibility and date UX recovery (unverified)
+
+- **Source findings:** Records previously opened on Formatted Attendance with today's date; its query only groups saved punches, so imported employees with no punches or historical punches outside the range appear missing. Device-data transfer creates/links employees separately from attendance log processing, and unmatched/unknown-state logs do not become saved punches.
+- Changed initial Records landing to **Punch Details / All Dates** (paginated); added All Dates preset, filter reset, empty-state explanation and Data Transfer link. Bookmarked explicit `view`/`from`/`to` routes continue to apply.
+- Removed top-level `+ Manual Attendance` from Formatted; retained global Add Record and contextual slot editing, which now solicits a reason before manual creation under Phase 12.
+- Formatted Attendance date inputs now display one AD or BS picker per From/To/edit/add field, reading `DateSystemContext` and storing canonical AD values internally.
+- Added a read-only aggregate SQLite diagnostic at `backend/scripts/diagnose-records.js`, a recovery decision tree at `docs/RECORDS_VISIBILITY_RECOVERY_PLAN.md`, and tests for historical filters, pagination and diagnostic non-mutation.
+- **Not runtime verified:** fresh Node 22 lint/build/tests and real import-data diagnostics; local operator DB is not accessible from GitHub. Do not claim previously imported punches are present or missing without read-only count checks.
+- **No destructive changes:** no database reset, no automatic punch generation, no original worktree modifications or branch merge.
+
 ## Session: 2026-10-11 — Phase 12 immutable change-history implementation (unverified)
 
 - **Branch:** `feature/records-phase12-immutable-history`, based on unmerged Phase 11 `feature/records-phase11-trust-ux`; original `E:\\AMS` files, production database and deployment contents remain untouched.
