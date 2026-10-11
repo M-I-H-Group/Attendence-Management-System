@@ -384,6 +384,18 @@ class DesktopApi {
       return invokeController(settingsController.updateSettings, context);
     }
 
+    // Immutable record history is available through Desktop's same auth context.
+    routeParams = matchPath(path, '/attendance/history/record/:id');
+    if (routeParams && verb === 'GET') {
+      return invokeController(attendanceController.getAttendanceRecordHistory,
+        { ...context, params: routeParams });
+    }
+    routeParams = matchPath(path, '/attendance/history/employee/:employee_id/:date');
+    if (routeParams && verb === 'GET') {
+      return invokeController(attendanceController.getAttendanceEmployeeDayHistory,
+        { ...context, params: routeParams });
+    }
+
     // Attendance / Records
     if (verb === 'GET' && path === '/attendance/formatted') {
       return invokeController(attendanceController.getFormattedAttendanceTable, context);

@@ -13,11 +13,15 @@ import { adToBs, bsToAd } from '../../utils/bikramSambat';
 
 const MIME = 'application/vnd.mih.ams-records+json';
 const MAX_BYTES = 16 * 1024 * 1024;
-const today = () => new Date().toLocaleDateString('en-CA');
+function localDateString(date) {
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+const today = () => localDateString(new Date());
 const recentStart = () => {
   const date = new Date();
   date.setDate(date.getDate() - 29);
-  return date.toLocaleDateString('en-CA');
+  return localDateString(date);
 };
 function errorMessage(error, fallback) {
   return error?.response?.data?.error || error?.message || fallback;
