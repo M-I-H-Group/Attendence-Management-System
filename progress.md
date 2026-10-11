@@ -1,3 +1,14 @@
+## Session: 2026-10-11 — Phase 14 Node 22 green and Phase 15 device-transfer safety slice
+
+- Phase 14 `E:\\AMS-phase14` Node v22.23.3 full verification **passed**. Focused controller+import tests 7/7; backend 136/136; frontend lint 0 warnings/errors and Vite production build; Desktop 25/25; Relay 9/9; Bridge build; `git diff --check` clean.
+- `npm ci` raised security findings: root critical (1), backend 5 moderate/5 high/1 critical, frontend 2 high, Desktop 10 moderate, Bridge 8 moderate. Need `npm audit` and dependency reachability triage, not `npm audit fix --force`.
+- New Phase 15 branch `feature/records-phase15-hardening` based on verified Phase 14, deliberately **not merged** into original worktree.
+- Existing device-data import previously created multiple duplicate `device_transfer_imports` rows for identical repeated imports, even when attendance punches were deduplicated. A new nullable per-selected-users digest + per-outcome digest, protected by a partial UNIQUE index, now suppresses exact repeats and leaves old log rows intact. Distinct selections and materially changed retry results remain visible.
+- Device-data import now creates and SHA-256 verifies a durable SQLite recovery snapshot **before** adding a device/employee/mapping/punch. The import refuses to proceed if backup creation/verification fails.
+- Regression tests added for three successive repeated imports (third history row suppressed), backup existence and refusing device imports when backup destination is unwritable. New tests authored but **not executed**.
+- **Remaining risk:** async device ingestion may partially commit individual punches; a pre-import snapshot provides recovery evidence but is not equivalent to transaction atomicity. Do not label the legacy Device Data workflow atomic without additional restructuring/verification.
+- Manual browser/portless Desktop Records transfer workflow and original `E:\\AMS` dirty-tree reconciliation remain open. No live original DB accessed; no merge/deploy/installer performed.
+
 ## Session: 2026-10-11 — Phase 13 green and Phase 14 draft Web + Desktop Records transfer (unverified)
 
 - User's Node v22.23.3 verification on `E:\\AMS-phase13` completed: 12/12 focused transfer tests, **135/135 backend tests**, frontend lint/build, Desktop 25/25, Relay 9/9, Bridge build and full `verify:all`; `git diff --check` produced no errors. Source branch at verified commit `3181b40`.

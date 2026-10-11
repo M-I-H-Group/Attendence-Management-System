@@ -142,19 +142,23 @@ The detailed dependency order, vertical slices, target files, acceptance criteri
 - [x] Show local import history and distinguish verified file signature from explicitly trusted source
 - [x] Wire same authenticated transfer controller to Express Web and portless Desktop routes, including Attendance History routes
 - [x] Author backend integration test for missing session, wrong password, fingerprint mismatch, trust approval, session actor attribution and replay
-- [ ] Run Node22 focused new controller integration tests and full `verify:all` with fresh disposable DB
+- [x] Node22 focused controller+import integration tests passed 7/7 and full `verify:all` passed (136 backend, frontend lint/build, Desktop 25, Relay 9, Bridge)
 - [ ] Visual/manual acceptance at 390/768/1024/1440 widths in browser and portless Desktop, including AD/BS switching and employee selection
 - [ ] Verify signed export/import between two disposable AMS instances through the actual UI, then reconcile existing dirty checkout before merging
-- **Status:** complete draft implementation in isolated Phase 14 branch; newly authored controller/UI work unverified; do not deploy/merge
+- **Status:** automated verification passed on Node 22; browser/Desktop UI acceptance and two-installation manual flow remain pending; do not deploy/merge
 
 ### Phase 15: Transfer hardening and release gate
-- [ ] Make existing Device Data import atomic where practical and prevent duplicate package-history rows
-- [ ] Run focused backend transfer/audit suites and frontend lint/build after each vertical slice
-- [ ] Run `npm run verify:all` on supported Node 22 after all phases
-- [ ] Smoke-test export/import between two isolated AMS databases, including repeat import and conflict cases
-- [ ] Inspect package contents and logs for secrets; confirm no destination data is overwritten or deleted
-- [ ] Perform installed Desktop smoke only after source/runtime validation; build a new EXE only when the user asks for the final release
-- **Status:** planned
+- [x] Require a verified pre-import recovery snapshot for existing Device Data imports; fail closed if backup creation/verification fails
+- [x] Prevent duplicate Device Data import-history rows for an identical package, selected users and result while allowing legitimate remapping retries
+- [x] Author tests for repeat import-history deduplication and fail-closed backup creation; preserve preexisting history through nullable migration
+- [ ] Rework async device-log processing into proven atomic/recoverable chunks; currently not fully transaction-atomic across async ingestion
+- [ ] Run new focused backend Device Data transfer regression tests and full Node22 `verify:all`
+- [ ] Manually test both transfer tabs at 390/768/1024/1440 widths and signed cross-installation export/import
+- [ ] Review npm security advisories, determine runtime reachability and upgrade without unreviewed breaking changes
+- [ ] Inspect packages and logs for secrets and ensure original destination data is never overwritten/deleted
+- [ ] Reconcile original E:\\AMS uncommitted changes before any merge or deployment
+- [ ] Perform installed Desktop smoke only after source/runtime validation; new EXE only on user request
+- **Status:** Phase 14 automated tests passed; Phase 15 batch A source committed, newly added tests unverified; PRs remain draft
 
 ### Deferred: Public remote rollout
 - [ ] Deploy relay behind public WSS with persistent state

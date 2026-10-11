@@ -2555,3 +2555,11 @@ Prior Phase 13 checkpoint green on Node 22 (127 backend tests, all frontend/Desk
 - Existing Data Transfer destination now has Device data / AMS records tabs; export, AD/BS dates, employee filtering, separate file integrity and source-trust indicators, approval, import result and history.
 - Added controller tests for authorization and source trust/actor attribution and explicit re-authentication; run before merge.
 - No original AMS or Desktop data touched; no merge/deploy/installer produced. Visual acceptance and Node22 verification required.
+
+
+## Phase 14 verification and Phase 15 safety slice — 2026-10-11
+
+- User-run Phase 14 Node 22.23.3: 7/7 focused, **136/136 backend**, frontend lint/build, Desktop 25/25, Relay 9/9 and Bridge build all passed; `verify:all` green and Git whitespace check clean. No browser/Desktop manual transfer acceptance yet.
+- Phase 15 branch `feature/records-phase15-hardening` adds required pre-import SQLite snapshot for Device Data transfers plus outcome/selection-aware import-history deduplication. Historical import rows remain untouched. New tests cover snapshot failure and repeated identical retries; these are **unverified** until next Node22 run.
+- Async biometric device-log processing is not claimed to be fully transactional. Incident recovery must retain verified snapshots; no direct restore button has been enabled.
+- Security advisories from npm installs require separate audit. No production DB change or branch merge.
