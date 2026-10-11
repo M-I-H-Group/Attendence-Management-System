@@ -4,7 +4,7 @@
 Deliver a verified Windows Desktop AMS with reliable local/remote K40 workflows, trustworthy and usable Records, and a safe offline way to merge AMS attendance between established installations while deferring public relay hosting.
 
 ## Next Step
-Verify Phase 11 on supported Node 22 (frontend presentation tests, lint/build, backend tests) and visually at desktop/tablet/narrow widths. Fix any failures before starting Phase 12. See docs/PROJECT_STATE.md for the exact checklist.
+Phase 16: run the newly committed transfer-readiness tests, full Node22 `verify:all`, six-workspace non-destructive npm security audits, and synthetic Web/Desktop transfer acceptance. Follow `docs/PHASE16_TRANSFER_ACCEPTANCE.md`. Preserve original E:\\AMS state and do not merge or deploy.
 
 ## Current Phase
 Phase 11 - implementation committed on feature/records-phase11-trust-ux; **verification pending**
@@ -162,6 +162,20 @@ The detailed dependency order, vertical slices, target files, acceptance criteri
 - [ ] Reconcile original E:\\AMS uncommitted changes before any merge or deployment
 - [ ] Perform installed Desktop smoke only after source/runtime validation; new EXE only on user request
 - **Status:** Phase 15 automated verification PASS on Node v22.23.3 (focused 14/14, backend 140/140, full `verify:all` green). Manual Web/Desktop acceptance, dependency audits and original worktree reconciliation are still blockers; PR remains draft.
+
+### Phase 16: AMS transfer acceptance and security audit gates
+- [x] Keep Phase 15 at its operator-verified 140/140 backend checkpoint on an isolated dependent branch
+- [x] Extract and test pure Records import UI consent/conflict guards and include tests in `verify:all` + frontend CI
+- [x] Correct ambiguous post-request error guidance: check history before retrying uncertain import
+- [x] Add read-only full + production npm security audit collector for six project lockfiles
+- [x] Provide a branch-guarded disposable database launcher and Web/Desktop/manual acceptance runbook
+- [ ] Run new Node22 transfer-readiness tests and full verification
+- [ ] Collect actual audit findings, classify runtime reachability and remediate/record justified exceptions
+- [ ] Verify signed synthetic Web source -> destination, bad fingerprints/passwords, replay, corrections and history
+- [ ] Test native development Desktop import with a third disposable database
+- [ ] Check four responsive widths, AD/BS switching, keyboard use and unchanged Device tab
+- [ ] Reconcile uncommitted original E:\\AMS worktree before any sequential PR-chain merge
+- **Status:** acceptance tooling and docs authored on separate Phase 16 draft branch; latest tests, audits, UI and Desktop smoke pending
 
 ### Deferred: Public remote rollout
 - [ ] Deploy relay behind public WSS with persistent state

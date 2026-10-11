@@ -1,3 +1,16 @@
+## Session: 2026-10-11 — Phase 16 transfer acceptance gates authored (verification pending)
+
+- Created isolated dependent `feature/records-phase16-acceptance-gates` based on Phase 15's verified Node22 green checkpoint; no changes to original `E:\\AMS` checkout, installed Desktop or live attendance databases.
+- Introduced pure `transferReadiness.js` with five tests for file signature, source trust, replay conflicts, new-employee approvals, warnings, fingerprint and typed/password confirmation; shared the guard with Records Transfer UI, replacing duplicated inline logic.
+- Replaced a misleading import error with a safer instruction to check Recent Imports first when a connection failure could occur after database commit.
+- Updated frontend `test:records`, root `verify`, and CI frontend job to include the new presentation/transfer tests.
+- Added `scripts/audit-ams-dependencies.mjs`: read-only 6-workspace x (full + production) `npm audit` reports; sanitizer only persists packages, ranges, counts and fix flags under ignored `.local/security-audit`. No package updates are automatic.
+- Added branch-guarded `scripts/ams-acceptance-backend.ps1` which starts Source/Destination backend from isolated `.local/acceptance/<RunId>` databases; packaged Desktop stays untouched.
+- Added `docs/PHASE16_TRANSFER_ACCEPTANCE.md` with synthetic source/destination Web flow, fingerprint verification, duplicate/conflict handling, four breakpoints, AD/BS checks, and disposable Electron development acceptance. Physical K40 operation explicitly out of scope for this test.
+- Verified Phase 15 prior results remain 14/14 focused, backend 140/140, Desktop 25/25, Relay 9/9, frontend lint/build, Bridge build. **Phase 16 code has not yet run a Node22 gate, npm audit or manual UI test**.
+- Blockers: security advisories in npm installation logs, actual browser/desktop acceptance, and original worktree reconciliation. No merge/deployment/installer.
+
+
 ## Session: 2026-10-11 — Phase 15 operator Node22 verification PASS (runtime gated; no merge)
 
 - User ran `git pull --ff-only` in isolated `E:\\AMS-phase15`, installed workspace dependencies, and used Node **v22.23.3** and a **disposable AMS_DB_PATH** for validation.
