@@ -99,8 +99,11 @@ The detailed dependency order, vertical slices, target files, acceptance criteri
 - [x] Remove the browser-derived Late/On Time badge from punch details, or make it backend-authoritative with employee shift/timezone rules
 - [x] Add persistent load-error/retry states that preserve the last successful Raw/Daily data
 - [x] Correct CSV copy, Last 3 Months active state, focus/overflow behavior, and responsive layouts
-- [ ] Verify frontend lint/build and visually inspect desktop, tablet, and narrow Desktop-window widths
-- **Status:** code committed; Node 22 and responsive visual verification pending
+- [x] Verify frontend `test:records` (3/3), lint (0 errors) and production build on Node 22.23.3; backend 105/105 tests and diff whitespace check passed
+- [ ] Re-run frontend lint/build after a one-line invalid-range feedback correction
+- [ ] Visually inspect responsive desktop, tablet, and narrow Desktop-window widths; verify failed/delayed requests, keyboard and export flows
+- [ ] Reconcile existing uncommitted Records/Formatted Attendance work in the original `E:\\AMS` worktree before merging
+- **Status:** supported-runtime gate passed in user worktree; visual and overlapping-change integration checks pending. PR #3 stays draft.
 
 ### Phase 12: Complete attendance change history
 - [ ] Add a generalized append-only attendance event ledger without weakening the existing immutable audit table

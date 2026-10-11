@@ -2505,7 +2505,7 @@ Remaining release verification:
 
 **Files changed:** `frontend/src/pages/Attendance.jsx`, `frontend/src/utils/recordsPresentation.js`, `frontend/test/recordsPresentation.test.mjs`, `frontend/package.json`, `backend/src/controllers/reportController.js`, and planning/status docs.
 
-**Verification:** User worktree run on Node 24.19.0 passed frontend presentation tests 3/3 and backend tests 105/105, but frontend lint/build hit a JSX Export button syntax defect, corrected in commit `8457c1c`. Rerun pending under supported Node 22. Security audit warnings remain to triage separately. Earlier note: GitHub edits themselves were not runtime-verified. No Node, browser, SQLite, Electron, or device runtime verification has run for these changes. CI must not be assumed green. User to run:
+**Verification:** User worktree with portable Node **v22.23.3** passed frontend presentation tests **3/3**, oxlint **0 warnings/0 errors**, Vite production build (**1127 modules transformed**), backend tests **105/105**, and diff whitespace check with no errors. The earlier JSX Export expression is fixed in `8457c1c`. A follow-up review corrected the invalid-date-range refresh return in `a87067e`; a quick lint/build rerun after this edit is needed. UI viewport/manual error-injection verification and original worktree reconciliation remain pending. Npm audit warnings (frontend 2 high, backend 5 moderate/5 high/1 critical during installation on Node 24) require separate triage. No Node, browser, SQLite, Electron, or device runtime verification has run for these changes. CI must not be assumed green. User to run:
 ```powershell
 cd E:\AMS
 git fetch origin
@@ -2525,4 +2525,4 @@ Expected: Node 22.12+ (under 23), 3 presentation tests passed, exit code 0 from 
 
 **Risks:** Static source-level review is not equivalent to a React production build or visual check. Third-party XLSX consumers relying on the former workbook sheet name `Raw Punch Log` need to adapt to `Punch Details` (no file columns changed). Existing `docs/PROJECT_STATE.md` historical audit entries may no longer describe the current authentication and desktop implementation.
 
-**Next:** Complete Phase 11 verification, fix any regressions, then and only then begin Phase 12 immutable attendance change history. Phase 13 signed and insert-only transfer, Phase 14 GUI, and Phase 15 cross-installation/release hardening remain unstarted. Do not merge/deploy or build an installer before the agreed gates.
+**Next:** Complete Phase 11 UI/manual behavior verification and integrate overlapping original-worktree changes safely, then and only then begin Phase 12 immutable attendance change history. Phase 13 signed and insert-only transfer, Phase 14 GUI, and Phase 15 cross-installation/release hardening remain unstarted. Do not merge/deploy or build an installer before the agreed gates.

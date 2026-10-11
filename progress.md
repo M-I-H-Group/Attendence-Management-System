@@ -2,6 +2,11 @@
 
 ## Session: 2026-10-11 — Phase 11 Records UI and trust implementation
 
+- **Supported-runtime gate verified on portable Node v22.23.3:** frontend `test:records` 3/3 passed, oxlint 0 warnings/0 errors, production Vite build succeeded (1127 transformed modules), backend 105/105 passed, and `git diff --check feature/desktop-portless-foundation...HEAD` reported no errors.
+- A follow-up static review fixed an invalid date-range loader returning `true` to manual Refresh despite displaying a validation error (`a87067e`); this small post-gate change needs a quick fresh lint/build run.
+- **Still pending before Phase 11 acceptance:** responsive visual check at 390/768/1024/1280/1440 CSS pixels; AD/BS filters; CSV/XLSX behavior; keyboard controls; induced failure, delayed-response and reconnect checks; reconciliation with the original worktree's uncommitted overlapping changes. The draft PR remains unmerged.
+
+
 - User worktree verification on 2026-10-11: the isolated worktree was created successfully; `frontend test:records` passed 3/3 and backend tests passed 105/105 on Node 24.19.0 (unsupported runtime). Frontend lint and Vite build failed on an Export button `disabled` JSX expression from Phase 11; corrected in commit `8457c1c`. Re-run required; **not yet verified green**. `npm ci` emitted npm audit warnings (frontend: 2 high; backend: 5 moderate, 5 high, 1 critical), which require separate triage without blind `npm audit fix --force`.
 
 - Branch: `feature/records-phase11-trust-ux`; branched from `feature/desktop-portless-foundation`.
@@ -10,7 +15,7 @@
 - Committed per-view API error/retry state, preservation of last successful data, stale-request guards, responsive view-first toolbar and live socket status.
 - Committed stale-data mutation protections for punch edits/deletions and daily status corrections.
 - Preserved report endpoint compatibility and kept schema, importer, production database, desktop installer, deployment file and master unchanged.
-- **Verification pending:** supported Node 22 presentation tests, frontend lint/build, backend regression suite, five-width UI/browser+Desktop-dev checks and induced API failure tests. None has been executed in this GitHub-only session.
+- **Verification pending:** supported Node 22 tests/lint/build and backend suite passed in user worktree; visual UI tests, failure-injection and compatibility/reconciliation checks remain pending.
 - **Next:** verify Phase 11 and fix failures before Phase 12. Details and commands: `docs/PROJECT_STATE.md`.
 
 
