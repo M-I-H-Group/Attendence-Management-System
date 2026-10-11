@@ -158,6 +158,14 @@ test('offline device-data import is idempotent and preserves unmapped punches fo
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM employees').get().n, 1);
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 1);
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM device_transfer_imports').get().n, 2);
+      const third = await importDeviceDataPackage(packageData, { createUnmappedEmployees: false });
+      assert.equal(third.attendance.imported, 0);
+      assert.equal(third.attendance.duplicate, 1);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM device_transfer_imports').get().n, 2,
+        'Identical retry outcomes must not add another history row');
+      const backupFolder = require('./src/services/recordsTransferBackup').backupRoot();
+      assert.ok(require('node:fs').readdirSync(backupFolder).some((name) => name.endsWith('.db')),
+        'Device-data import always requires a pre-import recovery snapshot');
     })().catch((error) => {
       console.error(error);
       process.exit(1);
@@ -249,6 +257,46 @@ test('offline device-data import limits employees and attendance to selected use
   `, dbPath);
 
   assert.equal(result.error, undefined);
+  assert.equal(result.status, 0, result.stderr);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('unwritable recovery location blocks device data import before creating employees or punches', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-device-transfer-backup-fail-'));
+  const dbPath = path.join(dir, 'app.db');
+  const blocker = path.join(dir, 'occupied-file.txt');
+  fs.writeFileSync(blocker, 'cannot create directory here');
+  const result = spawnSync(process.execPath, ['-e', `
+    const assert = require('node:assert/strict');
+    const { initDatabase, getDb } = require('./src/config/database');
+    const { runMigrations } = require('./src/services/migrations');
+    const { buildDeviceDataPackage, importDeviceDataPackage } =
+      require('./src/services/device/deviceDataTransferService');
+    (async () => {
+      await initDatabase();
+      runMigrations();
+      const data = buildDeviceDataPackage({
+        source: { transfer_key:'d2a22119-40da-4d91-a043-aa39097c14ee', name:'Test K40',
+          ip_address:'192.168.1.130', port:4370 },
+        users: [{ uid:1, device_user_id:'17', name:'Backup Example',
+          mapping: { employee_code:'B-01', employee_name:'Backup Example' } }],
+        attendance: [{ enrollId:'17', deviceRecordId:31, inOutMode:0,
+          checkTime:'2026-10-10T03:15:00.000Z' }]
+      });
+      await assert.rejects(() => importDeviceDataPackage(data,
+        { createUnmappedEmployees: true }), /ENOTDIR|EEXIST|backup|directory/i);
+      const db = getDb();
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM employees').get().n, 0);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM device_configs').get().n, 0);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM device_transfer_imports').get().n, 0);
+    })().catch((error) => { console.error(error); process.exitCode = 1; });
+  `], {
+    cwd: path.join(__dirname, '..'),
+    encoding: 'utf8', timeout: 15000,
+    env: { ...process.env, AMS_DB_PATH: dbPath,
+      AMS_RECORDS_BACKUP_DIR: blocker, NODE_ENV: 'test' },
+  });
   assert.equal(result.status, 0, result.stderr);
   fs.rmSync(dir, { recursive: true, force: true });
 });
