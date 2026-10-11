@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const { getDb } = require('../config/database');
 
 function runMigrations() {
@@ -164,6 +165,57 @@ function runMigrations() {
     BEGIN
       SELECT RAISE(ABORT, 'attendance change events are immutable');
     END;
+
+    -- Phase 13: portable identities. This database stores public identity only;
+    -- the future signing private key must remain in a separate protected file.
+    CREATE TABLE IF NOT EXISTS records_transfer_installation (
+      installation_id TEXT PRIMARY KEY,
+      signing_public_key TEXT,
+      signing_fingerprint TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS records_transfer_trusted_sources (
+      source_installation_id TEXT PRIMARY KEY,
+      signing_public_key TEXT NOT NULL,
+      signing_fingerprint TEXT NOT NULL,
+      source_name TEXT,
+      trust_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK(trust_status IN ('pending', 'trusted', 'blocked')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS records_transfer_packages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      package_id TEXT NOT NULL UNIQUE,
+      source_installation_id TEXT NOT NULL,
+      package_digest TEXT NOT NULL,
+      destination_actor_user_id INTEGER,
+      destination_actor_username TEXT,
+      import_reason TEXT NOT NULL,
+      imported_records INTEGER NOT NULL DEFAULT 0,
+      skipped_records INTEGER NOT NULL DEFAULT 0,
+      blocked_records INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_records_packages_source
+      ON records_transfer_packages(source_installation_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS records_transfer_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_installation_id TEXT NOT NULL,
+      source_record_uid TEXT NOT NULL,
+      source_payload_digest TEXT NOT NULL,
+      destination_record_id INTEGER,
+      import_package_id TEXT NOT NULL,
+      disposition TEXT NOT NULL CHECK(disposition IN ('inserted', 'semantic_duplicate')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(source_installation_id, source_record_uid)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_records_transfer_items_target
+      ON records_transfer_items(destination_record_id);
 
     CREATE TABLE IF NOT EXISTS holidays (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -335,6 +387,7 @@ function runMigrations() {
   ensureColumn('attendance_records', 'device_model', 'TEXT');
   ensureColumn('attendance_records', 'device_serial', 'TEXT');
   ensureColumn('attendance_records', 'ingest_key', 'TEXT');
+  ensureColumn('attendance_records', 'record_uid', 'TEXT');
   ensureColumn('attendance_audit_log', 'actor_user_id', 'INTEGER');
   ensureColumn('attendance_audit_log', 'actor_username', 'TEXT');
   ensureColumn('attendance_audit_log', 'actor_session_id', 'INTEGER');
@@ -346,6 +399,58 @@ function runMigrations() {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_attendance_ingest_key
       ON attendance_records(ingest_key)
       WHERE ingest_key IS NOT NULL;
+  `);
+
+  // Backfill stable, per-record origin identities in a single transaction.
+  // Do not touch check_time, employee IDs, source, or any existing punch value.
+  const database = getDb();
+  const noUid = database.prepare(
+    "SELECT id FROM attendance_records WHERE record_uid IS NULL OR trim(record_uid) = '' ORDER BY id"
+  ).all();
+  const install = database.prepare(
+    'SELECT installation_id FROM records_transfer_installation LIMIT 1'
+  ).get();
+  if (noUid.length || !install) {
+    database.exec('BEGIN');
+    try {
+      const setUid = database.prepare(
+        "UPDATE attendance_records SET record_uid = ? WHERE id = ? AND (record_uid IS NULL OR trim(record_uid) = '')"
+      );
+      for (const row of noUid) setUid.run(randomUUID(), row.id);
+      if (!install) {
+        database.prepare('INSERT INTO records_transfer_installation (installation_id) VALUES (?)')
+          .run(randomUUID());
+      }
+      database.exec('COMMIT');
+    } catch (error) {
+      try { database.exec('ROLLBACK'); } catch (_) {}
+      throw error;
+    }
+  }
+
+  // SQLite fallback covers legacy insertion paths without duplicating UUID
+  // generation across every writer. Each imported origin is also separately
+  // tracked in records_transfer_items.
+  database.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_attendance_record_uid
+      ON attendance_records(record_uid)
+      WHERE record_uid IS NOT NULL;
+
+    CREATE TRIGGER IF NOT EXISTS trg_attendance_fill_record_uid
+      AFTER INSERT ON attendance_records
+      WHEN NEW.record_uid IS NULL OR trim(NEW.record_uid) = ''
+    BEGIN
+      UPDATE attendance_records
+         SET record_uid = lower(hex(randomblob(16)))
+       WHERE id = NEW.id;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_attendance_lock_record_uid
+      BEFORE UPDATE OF record_uid ON attendance_records
+      WHEN OLD.record_uid IS NOT NULL AND NEW.record_uid IS NOT OLD.record_uid
+    BEGIN
+      SELECT RAISE(ABORT, 'attendance record UID is immutable');
+    END;
   `);
 
   // Legacy update/delete evidence is copied, never altered. Repeated startups are safe.
