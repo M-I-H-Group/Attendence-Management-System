@@ -1,6 +1,6 @@
 # AMS Phase 16 — transfer acceptance and dependency audit
 
-**Status (2026-10-11):** Phase 16 backend 140/140, frontend Records 8/8, frontend lint/build, Desktop 25/25, Relay 9/9 and Bridge build passed on **unsupported Node v24.19.0**. Twelve full/production npm audits completed. **Supported Node22 verification, vulnerability remediation and manual Web/Desktop acceptance pending.**
+**Status (2026-10-11):** Phase 16 automated verification **PASS on supported Node v22.23.3**: backend 140/140, frontend Records 8/8, frontend lint/build, Desktop 25/25, Relay 9/9, Bridge build and diff check. Twelve earlier full/production npm audits completed. **Package-specific vulnerability remediation and manual Web/Desktop acceptance still pending.**
 **Branch:** `feature/records-phase16-acceptance-gates`, based on Phase 15's user-verified
 140/140 backend, 25/25 Desktop, 9/9 Relay, clean frontend/Bridge gates.
 **Not a merge, installer or deployment authorization.**
@@ -86,7 +86,7 @@ Full dependency tree audits: root **1 critical**, backend **1 critical / 5 high 
 
 ### Supported runtime follow-up
 
-The first complete Phase 16 local run used Node v24.19.0 although each package declares `>=22.12.0 <23`. Switch to installed Node v22.23.3 (or another supported v22), verify `node -v`, then run `npm.cmd run verify:all` and `git diff --check feature/records-phase15-hardening...HEAD`. Do not repeat `npm ci` unnecessarily after a completed install unless dependencies are missing.
+The initial Phase 16 run used unsupported Node v24.19.0. A follow-up run with the official portable **Node v22.23.3** completed successfully: 140/140 backend, 8/8 frontend Records, 25/25 Desktop, 9/9 Relay, lint/build and Bridge build, plus clean diff. The supported-runtime verification requirement is now satisfied; manual transfer walkthrough and critical/high advisory remediation are **not** satisfied.
 
 The operator started a second `npm ci` run on Node24 and cancelled it (SIGINT), so that attempt supplies **no new test result**.
 
@@ -193,7 +193,7 @@ Never use the production Desktop DB to test imported packages.
 
 ## 6. Exit criteria
 
-- [ ] Phase 16 tests and full Node22 `verify:all` pass.
+- [x] Phase 16 tests and full Node22 `verify:all` pass (operator's Node v22.23.3 log).
 - [ ] Root + five application npm audits obtained; high/critical risks reviewed
       and either remediated or explicitly accepted with a documented basis.
 - [ ] Synthetic source -> destination Web transfer passes all controls.

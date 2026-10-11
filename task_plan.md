@@ -169,14 +169,14 @@ The detailed dependency order, vertical slices, target files, acceptance criteri
 - [x] Correct ambiguous post-request error guidance: check history before retrying uncertain import
 - [x] Add read-only full + production npm security audit collector for six project lockfiles
 - [x] Provide a branch-guarded disposable database launcher and Web/Desktop/manual acceptance runbook
-- [ ] Run new Node22 transfer-readiness tests and full verification
+- [x] Run Phase16 frontend transfer-readiness tests and full verification on Node v22.23.3: backend 140/140, frontend Records 8/8, Desktop 25/25, Relay 9/9, frontend lint/build and Bridge build green, diff check clean
 - [x] Collect npm full + production audit findings across 6 workspaces (12 audits; collector completed)
 - [ ] Review exact package names/affected versions and production reachability, then remediate or document narrowly justified exceptions; backend critical/high remain release blockers
 - [ ] Verify signed synthetic Web source -> destination, bad fingerprints/passwords, replay, corrections and history
 - [ ] Test native development Desktop import with a third disposable database
 - [ ] Check four responsive widths, AD/BS switching, keyboard use and unchanged Device tab
 - [ ] Reconcile uncommitted original E:\\AMS worktree before any sequential PR-chain merge
-- **Status:** first `verify:all` green on **unsupported Node v24.19.0**: backend 140/140, frontend Records 8/8, lint/build, Desktop 25/25, Relay 9/9, Bridge build. All npm audits collected; supported Node22 rerun, security remediation, and manual Web/Desktop acceptance pending. Later `npm ci` rerun was cancelled with SIGINT, not a test failure.
+- **Status:** full Phase 16 `verify:all` passed on **supported Node v22.23.3** (140 backend, 8 frontend Records, 25 Desktop, 9 Relay, frontend lint/build and Bridge green). Production dependency advisories, synthetic Web/Desktop transfer walkthrough and original worktree reconciliation remain required before release; PRs remain draft.
 
 ### Deferred: Public remote rollout
 - [ ] Deploy relay behind public WSS with persistent state

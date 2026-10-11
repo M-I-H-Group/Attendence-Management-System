@@ -1,3 +1,13 @@
+## Session: 2026-10-11 — Phase 16 supported Node22 verification PASS
+
+- Operator used official Windows Node **v22.23.3**, npm **10.9.9**, in isolated `E:\\AMS-phase16`; the runtime zip checksum check passed before extraction.
+- `npm.cmd ci` for root passed; `AMS_DB_PATH` set to a unique disposable temp filename.
+- Full `npm.cmd run verify:all` **PASSED**: backend **140/140**, frontend Records/presentation & transfer readiness **8/8**, lint **0 warnings/errors**, frontend Vite production build, Desktop **25/25**, Relay **9/9**, Bridge Desktop build. `git diff --check feature/records-phase15-hardening...HEAD` also returned clean. No test failures or skips.
+- The original AMS working directory and installed Desktop attendance database remain outside the verification. Tests do not establish manual browser/native Desktop UX acceptance or physical K40 behavior.
+- Phase 16 security audits already collected on Node24, with production-only findings: backend **1 critical / 2 high / 5 moderate**, frontend **1 high**, Desktop **2 moderate**; root/Relay/Bridge **0**. Exact advisory package names and affected ranges still need the sanitized report at `.local/security-audit/ams-audit-2026-10-11T15-29-23-510Z.json` on the operator machine. Do not automatically upgrade without assessing risk.
+- Next gates: package-level security review and controlled remediation on isolated branch; synthetic Web and portless Desktop transfers via `docs/PHASE16_TRANSFER_ACCEPTANCE.md`; AD/BS, four viewport widths, import provenance and replay behavior; deliberate reconciliation of original dirty `E:\\AMS` checkout. PR #8 remains draft, with **no merge or deployment**.
+
+
 ## Session: 2026-10-11 — Phase16 operator verification on unsupported Node24; audit collected
 
 - Operator log: isolated `E:\\AMS-phase16` at `9c40d86`, initial npm installations succeeded on **Node v24.19.0, npm v11.17.0** despite EBADENGINE (repo explicitly supports v22). Full `npm run verify:all` passed: backend **140/140**, frontend Records tests **8/8**, lint **0 warnings / 0 errors**, Vite build, Desktop **25/25**, Relay **9/9**, Bridge build. Diff check did not stop the command.
