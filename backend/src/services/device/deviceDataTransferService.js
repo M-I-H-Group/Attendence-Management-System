@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const { getDb, saveDatabase } = require('../../config/database');
 const deviceRepository = require('../../repositories/deviceRepository');
 const { withTransaction } = require('../../repositories/db');
+const { createPreImportSnapshot, verifySnapshot } = require('../recordsTransferBackup');
 const { getCachedSettings } = require('../settings');
 const { resyncPunchedEmployees } = require('../sandwichSync');
 const { pullLogsFromDevice, processDeviceLogs } = require('./syncService');
@@ -449,6 +450,13 @@ function previewDeviceDataPackage(packageData) {
 async function importDeviceDataPackage(packageData, options = {}) {
   validateDeviceDataPackage(packageData);
   const selected = selectedPackageData(packageData, options.selectedDeviceUserIds);
+  // A device package may contain multiple user selections, and retrying after
+  // resolving an unmatched user is legitimate. Snapshot before any potential
+  // device, employee, mapping or attendance write, including retried imports.
+  const snapshot = createPreImportSnapshot();
+  if (!verifySnapshot(snapshot)) {
+    throw invalidPackage('Could not verify a pre-import backup. Device data was not imported.');
+  }
   const device = ensureSourceDevice(packageData.data.source);
   const users = prepareUsers(packageData, device, selected.users, options);
   const logs = selected.attendance.map(packageLogToDeviceLog);
@@ -465,13 +473,23 @@ async function importDeviceDataPackage(packageData, options = {}) {
     }
   }
 
+  // Store different selections and materially different retry outcomes, while
+  // deduplicating identical retry summaries. Existing history rows remain
+  // unchanged and visible after migration.
+  const selectionDigest = crypto.createHash('sha256').update(JSON.stringify(
+    selected.users.map((user) => String(user.device_user_id)).sort()
+  )).digest('hex');
+  const outcomeDigest = crypto.createHash('sha256').update(JSON.stringify({
+    users, sync: processed.sync, date_range: attendanceDateRange(processed.records),
+  })).digest('hex');
   db().prepare(`
-    INSERT INTO device_transfer_imports (
+    INSERT OR IGNORE INTO device_transfer_imports (
       package_id, checksum, source_transfer_key, source_name, device_id, exported_at,
       users_total, attendance_total, employees_created, employees_linked,
       employees_needing_review, attendance_imported, attendance_duplicate,
-      attendance_unmatched, attendance_unknown_state, attendance_errors
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      attendance_unmatched, attendance_unknown_state, attendance_errors,
+      selection_digest, outcome_digest
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     text(packageData.package_id, 64),
     packageData.checksum.value,
@@ -488,7 +506,9 @@ async function importDeviceDataPackage(packageData, options = {}) {
     processed.sync.duplicate,
     processed.sync.unmatched,
     processed.sync.unknown_state,
-    processed.sync.errors
+    processed.sync.errors,
+    selectionDigest,
+    outcomeDigest
   );
   saveDatabase();
 
@@ -497,6 +517,7 @@ async function importDeviceDataPackage(packageData, options = {}) {
     users,
     attendance: processed.sync,
     date_range: attendanceDateRange(processed.records),
+    backup_verified: true,
   };
 }
 
