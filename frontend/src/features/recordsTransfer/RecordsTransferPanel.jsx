@@ -10,6 +10,7 @@ import { useToast } from '../../context/ToastContext';
 import { useDateSystem } from '../../context/DateSystemContext';
 import BsDatePicker from '../../components/ui/BsDatePicker';
 import { adToBs, bsToAd } from '../../utils/bikramSambat';
+import { evaluateRecordsImportReadiness } from './transferReadiness';
 
 const MIME = 'application/vnd.mih.ams-records+json';
 const MAX_BYTES = 16 * 1024 * 1024;
@@ -163,9 +164,10 @@ export default function RecordsTransferPanel() {
       await refreshHistory();
       toast.success('Records transfer completed.');
     } catch (err) {
-      setError(errorMessage(err, 'Records import failed. No changes should have been committed.'));
-      // Import may have committed before a derived summary warning; refresh on
-      // any uncertain connection error rather than encouraging blind retries.
+      setError(errorMessage(err,
+        'Import status could not be confirmed. Check Recent AMS Records imports before retrying; a connection error may occur after the database commits.'));
+      // Import may have committed before a response reaches the browser.
+      // Refresh history rather than encouraging a blind repeat.
       try { await refreshHistory(); } catch { /* Preserve the original error */ }
     } finally { setBusy(''); setPassword(''); }
   }
@@ -174,13 +176,16 @@ export default function RecordsTransferPanel() {
   const employeeProblems = (preview?.employees || []).filter((p) => !['matched', 'create_if_approved'].includes(p.status));
   const recordProblems = (preview?.records || []).filter((r) => ['origin_payload_conflict', 'employee_conflict'].includes(r.disposition));
   const isTrusted = preview?.source_status === 'trusted';
-  const canImport = isTrusted && preview?.package_status === 'new' &&
-    !employeeProblems.length && !recordProblems.length &&
-    approveCodes.length === pendingEmployees.length &&
-    pendingEmployees.every((e) => approveCodes.includes(e.employee_code)) &&
-    fingerprint === pkg?.source?.fingerprint && importText === 'IMPORT RECORDS' &&
-    reason.trim().length >= 5 && password.length > 0 &&
-    (!preview?.warnings?.length || acceptWarnings);
+  const { allowed: canImport } = evaluateRecordsImportReadiness({
+    preview,
+    sourceFingerprint: pkg?.source?.fingerprint,
+    confirmedFingerprint: fingerprint,
+    approvedNewEmployeeCodes: approveCodes,
+    acceptWarnings,
+    confirmationText: importText,
+    reason,
+    password,
+  });
 
   return (
     <div className="space-y-5">
