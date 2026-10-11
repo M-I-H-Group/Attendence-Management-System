@@ -210,4 +210,4 @@ process.on('exit', () => { if (wrapper) wrapper.save(); });
 process.on('SIGINT', () => { if (wrapper) wrapper.save(); process.exit(0); });
 process.on('SIGTERM', () => { if (wrapper) wrapper.save(); process.exit(0); });
 
-module.exports = { initDatabase, getDb, saveDatabase, testConnection };
+module.exports = { initDatabase, getDb, saveDatabase, testConnection, getDatabasePath: () => dbPath };
