@@ -276,7 +276,7 @@ async function setDayStatus(req, res) {
       changeRepository.appendEvent({
         entityType: 'day_status', entityKey: `day:${employeeId}:${date}`,
         employeeId, action: before ? (after ? 'update' : 'clear') : 'set',
-        reason: note?.trim() || (status ? `Day status set to ${status}` : 'Day status correction cleared'),
+        reason: note?.trim().slice(0, 500) || (status ? `Day status set to ${status}` : 'Day status correction cleared'),
         before, after, metadata: { source: 'attendance-api' }, actor: auditActor(req),
       });
       db().exec('COMMIT');
