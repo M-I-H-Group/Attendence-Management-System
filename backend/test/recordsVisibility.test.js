@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { spawnSync } = require('node:child_process');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-records-visibility-'));
 process.env.AMS_DB_PATH = path.join(dir, 'records-test.db');
@@ -51,4 +53,20 @@ test('all-date punch discovery remains bounded and paginated', () => {
   assert.equal(first.records.length, 1);
   assert.equal(second.records.length, 1);
   assert.notEqual(first.records[0].id, second.records[0].id);
+});
+
+test('read-only records diagnosis distinguishes empty punches and cannot rewrite the DB', () => {
+  const dbPath = process.env.AMS_DB_PATH;
+  const before = createHash('sha256').update(fs.readFileSync(dbPath)).digest('hex');
+  const run = spawnSync(process.execPath, ['scripts/diagnose-records.js', dbPath], {
+    cwd: path.join(__dirname, '..'), encoding: 'utf8', timeout: 15000,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const output = JSON.parse(run.stdout);
+  assert.equal(output.employee_total, 1);
+  assert.equal(output.saved_punches, 2);
+  assert.equal(output.employee_without_punches, 0);
+  assert.equal(output.earliest_punch, '2025-08-12 09:00:00');
+  const after = createHash('sha256').update(fs.readFileSync(dbPath)).digest('hex');
+  assert.equal(after, before);
 });
