@@ -336,17 +336,25 @@ async function toggleAutoSync(req, res) {
   }
 }
 
-function transferPackageFromRequest(req) {
+function transferRequestFromRequest(req) {
+  let payload;
   if (Buffer.isBuffer(req.body)) {
     try {
-      return JSON.parse(req.body.toString('utf8'));
+      payload = JSON.parse(req.body.toString('utf8'));
     } catch (_) {
       const error = new Error('The selected device-data file is not valid JSON.');
       error.statusCode = 400;
       throw error;
     }
+  } else {
+    payload = req.body;
   }
-  return req.body?.package || req.body;
+  return {
+    packageData: payload?.package || payload,
+    options: payload?.package && payload?.options && typeof payload.options === 'object'
+      ? payload.options
+      : {},
+  };
 }
 
 async function exportDeviceData(req, res) {
@@ -370,7 +378,8 @@ async function exportDeviceData(req, res) {
 
 async function previewDeviceData(req, res) {
   try {
-    const preview = deviceDataTransferService.previewDeviceDataPackage(transferPackageFromRequest(req));
+    const { packageData } = transferRequestFromRequest(req);
+    const preview = deviceDataTransferService.previewDeviceDataPackage(packageData);
     return res.json({ preview });
   } catch (error) {
     return res.status(error.statusCode || 400).json({ error: error.message || 'Unable to read this device-data file.' });
@@ -379,9 +388,15 @@ async function previewDeviceData(req, res) {
 
 async function importDeviceData(req, res) {
   try {
+    const { packageData, options } = transferRequestFromRequest(req);
     const result = await deviceDataTransferService.importDeviceDataPackage(
-      transferPackageFromRequest(req),
-      { createUnmappedEmployees: String(req.query?.create_unmapped || '').toLowerCase() === 'true' }
+      packageData,
+      {
+        createUnmappedEmployees:
+          options.create_unmapped_employees === true ||
+          String(req.query?.create_unmapped || '').toLowerCase() === 'true',
+        selectedDeviceUserIds: options.selected_device_user_ids,
+      }
     );
     return res.json({ message: 'Device data imported.', result });
   } catch (error) {

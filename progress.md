@@ -7,6 +7,16 @@
 - **Started:** 2026-10-09
 
 ### Actions Taken
+- Started Phase 8 after the first real offline package import produced no visible new rows in Records and the user requested per-user/all-user selection before import.
+- Traced the initial import path: mappings are prepared first, then logs are staged/processed; punches without an active per-device employee mapping are counted as unmatched and never enter the Records table.
+- Confirmed Records defaults to today's formatted table, while the transfer file may contain older dates; the current import success panel neither states the imported date range nor navigates Records to that range.
+- Added red-first regressions for per-user preview metadata, package date ranges, invalid selections, and importing only the selected users and their punches. The first run failed as expected because those contracts did not yet exist.
+- Implemented backend-selected import scoping, per-user preview outcomes, punch counts/date ranges, and audit counts that reflect the actual selected subset; the focused transfer suite now passes 3/3.
+- Added the full-width selectable-user review UI with per-user status and punch counts, Select all/Clear actions, conflict protection, an exact selected count, and an import result linking directly to the imported date range in Records.
+- Updated Records to honor validated `from`, `to`, and `view` URL parameters on entry; frontend lint and production build both pass.
+- Extended the selective-import regression through the real controller raw-body wrapper used by the web API, then reran it successfully; Desktop checks also pass 25/25.
+- Restored a fresh official portable Node 22.23.3 runtime and ran `npm run verify:all`: backend 105/105, frontend lint/build, Desktop 25/25, relay 9/9, and Bridge build all passed. The temporary runtime was then removed after validating its path was under `%TEMP%`.
+- Documented the selectable import and exact-date Records handoff, and bumped the Desktop package/lockfile to 0.3.5 so the user can distinguish this fix from the earlier 0.3.4 installer.
 - Visually smoke-tested the new workspace against an isolated temporary database at the narrow app viewport: the content stacked without horizontal overflow, the empty states were clear, and Data Transfer appeared correctly in the mobile navigation. The temporary server, browser tab, and database were removed afterward.
 - Bumped the Desktop version to 0.3.4 for the offline transfer build.
 - Restored a portable Node 22.23.3 runtime from the official archive, verified its ZIP SHA-256, and ran the complete software gate successfully.
@@ -169,6 +179,9 @@
 ### Errors
 | Error | Resolution |
 |-------|------------|
+| New Phase 8 transfer regressions failed because preview rows/date ranges and selected-user validation were not implemented | Expected red state; implemented the service/controller contracts and reran the identical suite successfully. |
+| First Phase 8 progress-log patch targeted the wrong section heading | Re-read the file and applied the entry under its actual `### Errors` heading. |
+| The previously used portable Node 22 runtime and archive are no longer present in the known workspace, Downloads, or temporary paths | Restore a fresh official portable Node 22 runtime before the final supported-runtime verification gate. |
 | The new device-data transfer regression suite could not load `deviceDataTransferService` | Expected red state before implementation; add the service and rerun the identical tests. |
 | The first full backend run passed 103/104 but the auth integration server health check timed out | This is the previously observed startup timing flake; rerun the auth integration alone, then repeat the full supported-runtime gate before completion. |
 | PowerShell `Expand-Archive` was interrupted before the portable Node 22 tree finished extracting, leaving `node.exe` but no npm metadata | Re-extracted the checksum-verified ZIP into a fresh temporary directory with `tar`; `node.exe`, `npm.cmd`, and npm's package metadata are all present. |

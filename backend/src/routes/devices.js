@@ -3,7 +3,8 @@ const router = express.Router();
 const ctrl = require('../controllers/deviceController');
 const deviceDataBody = express.raw({
   type: 'application/vnd.mih.ams-device-data+json',
-  limit: '25mb',
+  // Import requests wrap the verified package with a bounded user selection.
+  limit: '26mb',
 });
 
 router.get('/devices', ctrl.listDevices);

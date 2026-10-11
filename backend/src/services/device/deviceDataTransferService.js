@@ -239,9 +239,46 @@ function generatedEmployeeCode(transferKey, deviceUserId) {
   return `K40-${transferKey.replace(/[^a-z0-9]/gi, '').slice(0, 8).toUpperCase()}-${deviceUserId}`;
 }
 
-function prepareUsers(packageData, device, { createUnmappedEmployees = false } = {}) {
+function attendanceDateRange(records = []) {
+  let from = null;
+  let to = null;
+  for (const record of records) {
+    const date = text(record?.normalizedCheckTime ?? record?.check_time, 64).slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    if (!from || date < from) from = date;
+    if (!to || date > to) to = date;
+  }
+  return from && to ? { from, to } : null;
+}
+
+function selectedPackageData(packageData, selectedDeviceUserIds) {
+  if (selectedDeviceUserIds === undefined || selectedDeviceUserIds === null) {
+    return {
+      users: packageData.data.users,
+      attendance: packageData.data.attendance,
+    };
+  }
+  if (!Array.isArray(selectedDeviceUserIds) || selectedDeviceUserIds.length === 0) {
+    throw invalidPackage('Select at least one device user to import.');
+  }
+
+  const requested = new Set(selectedDeviceUserIds.map((value) => text(value, 32)).filter(Boolean));
+  const available = new Set(packageData.data.users.map((user) => text(user.device_user_id, 32)));
+  for (const deviceUserId of requested) {
+    if (!available.has(deviceUserId)) {
+      throw invalidPackage(`Selected device user ${deviceUserId} is not present in this package.`);
+    }
+  }
+
+  return {
+    users: packageData.data.users.filter((user) => requested.has(text(user.device_user_id, 32))),
+    attendance: packageData.data.attendance.filter((record) => requested.has(text(record.enroll_id, 32))),
+  };
+}
+
+function prepareUsers(packageData, device, usersToPrepare, { createUnmappedEmployees = false } = {}) {
   const summary = {
-    total: packageData.data.users.length,
+    total: usersToPrepare.length,
     created: 0,
     linked_existing: 0,
     already_linked: 0,
@@ -250,7 +287,7 @@ function prepareUsers(packageData, device, { createUnmappedEmployees = false } =
   };
 
   withTransaction(() => {
-    for (const user of packageData.data.users) {
+    for (const user of usersToPrepare) {
       const deviceUserId = text(user.device_user_id, 32);
       const hintedCode = text(user.employee?.employee_code, 100);
       const employeeCode = hintedCode || (createUnmappedEmployees
@@ -332,33 +369,89 @@ function previewDeviceDataPackage(packageData) {
   validateDeviceDataPackage(packageData);
   const existingDevice = db().prepare('SELECT id FROM device_configs WHERE transfer_key = ?')
     .get(packageData.data.source.transfer_key);
+  const attendanceByUser = new Map();
+  for (const record of packageData.data.attendance) {
+    const deviceUserId = text(record.enroll_id, 32);
+    const current = attendanceByUser.get(deviceUserId) || { count: 0, records: [] };
+    current.count += 1;
+    current.records.push(record);
+    attendanceByUser.set(deviceUserId, current);
+  }
   const preview = {
     package_id: packageData.package_id,
     exported_at: packageData.exported_at,
     source: packageData.data.source,
     counts: { ...packageData.counts },
+    date_range: attendanceDateRange(packageData.data.attendance),
     existing_source: !!existingDevice,
-    users: { link_existing: 0, create_from_hint: 0, needs_review: 0, conflicts: 0 },
+    users: { already_linked: 0, link_existing: 0, create_from_hint: 0, needs_review: 0, conflicts: 0, items: [] },
   };
   for (const user of packageData.data.users) {
+    const deviceUserId = text(user.device_user_id, 32);
     const code = text(user.employee?.employee_code, 100);
-    if (!code) {
-      preview.users.needs_review += 1;
-      continue;
+    let importStatus = 'needs_review';
+    let employeeCode = code || null;
+    let employeeName = text(user.employee?.employee_name, 200) || null;
+
+    const mapping = existingDevice
+      ? db().prepare(`
+          SELECT e.employee_id, e.first_name, e.last_name, e.is_active, e.archived_at
+            FROM device_user_mapping dum
+            JOIN employees e ON e.id = dum.employee_id
+           WHERE dum.device_id = ? AND CAST(dum.device_user_id AS TEXT) = ?
+           LIMIT 1
+        `).get(existingDevice.id, deviceUserId)
+      : null;
+
+    if (mapping) {
+      employeeCode = mapping.employee_id;
+      employeeName = `${mapping.first_name || ''} ${mapping.last_name || ''}`.trim();
+      importStatus = Number(mapping.is_active) === 1 && !mapping.archived_at && (!code || code === mapping.employee_id)
+        ? 'already_linked'
+        : 'conflict';
+    } else if (code) {
+      const employee = db().prepare('SELECT id, is_active, archived_at FROM employees WHERE employee_id = ?').get(code);
+      if (!employee) {
+        importStatus = 'create_from_hint';
+      } else if (Number(employee.is_active) === 1 && !employee.archived_at) {
+        const mappedElsewhere = existingDevice
+          ? db().prepare('SELECT device_user_id FROM device_user_mapping WHERE device_id = ? AND employee_id = ?')
+            .get(existingDevice.id, employee.id)
+          : null;
+        importStatus = mappedElsewhere && String(mappedElsewhere.device_user_id) !== deviceUserId
+          ? 'conflict'
+          : 'link_existing';
+      } else {
+        importStatus = 'conflict';
+      }
     }
-    const employee = db().prepare('SELECT is_active, archived_at FROM employees WHERE employee_id = ?').get(code);
-    if (!employee) preview.users.create_from_hint += 1;
-    else if (Number(employee.is_active) === 1 && !employee.archived_at) preview.users.link_existing += 1;
-    else preview.users.conflicts += 1;
+
+    const summaryKey = importStatus === 'conflict' ? 'conflicts' : importStatus;
+    preview.users[summaryKey] += 1;
+    const attendance = attendanceByUser.get(deviceUserId) || { count: 0, records: [] };
+    preview.users.items.push({
+      device_user_id: deviceUserId,
+      uid: integer(user.uid, 0),
+      name: text(user.name, 100) || 'Unnamed user',
+      privilege: integer(user.privilege, 0),
+      card_no: user.card_no ?? null,
+      employee_code: employeeCode,
+      employee_name: employeeName,
+      import_status: importStatus,
+      importable: importStatus !== 'conflict',
+      attendance_count: attendance.count,
+      date_range: attendanceDateRange(attendance.records),
+    });
   }
   return preview;
 }
 
 async function importDeviceDataPackage(packageData, options = {}) {
   validateDeviceDataPackage(packageData);
+  const selected = selectedPackageData(packageData, options.selectedDeviceUserIds);
   const device = ensureSourceDevice(packageData.data.source);
-  const users = prepareUsers(packageData, device, options);
-  const logs = packageData.data.attendance.map(packageLogToDeviceLog);
+  const users = prepareUsers(packageData, device, selected.users, options);
+  const logs = selected.attendance.map(packageLogToDeviceLog);
   const settings = {
     ...getCachedSettings(),
     timezone: packageData.data.timezone || getCachedSettings().timezone || 'Asia/Kathmandu',
@@ -386,7 +479,7 @@ async function importDeviceDataPackage(packageData, options = {}) {
     packageData.data.source.name,
     device.id,
     packageData.exported_at,
-    packageData.data.users.length,
+    selected.users.length,
     logs.length,
     users.created,
     users.linked_existing,
@@ -403,6 +496,7 @@ async function importDeviceDataPackage(packageData, options = {}) {
     source: { id: device.id, name: device.name },
     users,
     attendance: processed.sync,
+    date_range: attendanceDateRange(processed.records),
   };
 }
 

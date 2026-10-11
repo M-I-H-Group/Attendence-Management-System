@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import Alert from '../components/ui/Alert';
 import Badge from '../components/ui/Badge';
@@ -11,6 +12,13 @@ import { useToast } from '../context/ToastContext';
 
 const DEVICE_DATA_TYPE = 'application/vnd.mih.ams-device-data+json';
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const USER_STATUS = {
+  already_linked: { label: 'Already in AMS', variant: 'green' },
+  link_existing: { label: 'Link existing employee', variant: 'blue' },
+  create_from_hint: { label: 'Create employee', variant: 'blue' },
+  needs_review: { label: 'Create employee', variant: 'yellow' },
+  conflict: { label: 'Needs attention', variant: 'red' },
+};
 
 function number(value) {
   return Number(value || 0).toLocaleString();
@@ -75,9 +83,11 @@ export default function DeviceDataTransfer() {
   const [packageData, setPackageData] = useState(null);
   const [preview, setPreview] = useState(null);
   const [importResult, setImportResult] = useState(null);
-  const [createUnmappedEmployees, setCreateUnmappedEmployees] = useState(false);
+  const [selectedUserIds, setSelectedUserIds] = useState(new Set());
+  const [userSearch, setUserSearch] = useState('');
   const fileInputRef = useRef(null);
   const toast = useToast();
+  const navigate = useNavigate();
 
   async function loadPage() {
     setLoading(true);
@@ -129,12 +139,20 @@ export default function DeviceDataTransfer() {
     setPreview(null);
     setPackageData(null);
     setImportResult(null);
+    setSelectedUserIds(new Set());
+    setUserSearch('');
     try {
       if (file.size > MAX_FILE_BYTES) throw new Error('The selected file is larger than the supported 25 MB limit.');
       const parsed = JSON.parse(await file.text());
       const response = await sendPackage('/device-data-transfer/preview', parsed);
       setPackageData(parsed);
-      setPreview(response.data?.preview || null);
+      const nextPreview = response.data?.preview || null;
+      setPreview(nextPreview);
+      setSelectedUserIds(new Set(
+        (nextPreview?.users?.items || [])
+          .filter((user) => user.importable !== false)
+          .map((user) => String(user.device_user_id))
+      ));
     } catch (fileError) {
       setError(responseErrorMessage(fileError, fileError.message || 'Unable to read this device-data file.'));
     } finally {
@@ -143,15 +161,19 @@ export default function DeviceDataTransfer() {
   }
 
   async function importData() {
-    if (!packageData) return;
+    if (!packageData || selectedUserIds.size === 0) return;
     setImporting(true);
     setError('');
     try {
-      const response = await sendPackage('/device-data-transfer/import', packageData, {
-        create_unmapped: createUnmappedEmployees,
+      const response = await sendPackage('/device-data-transfer/import', {
+        package: packageData,
+        options: {
+          create_unmapped_employees: true,
+          selected_device_user_ids: Array.from(selectedUserIds),
+        },
       });
       setImportResult(response.data?.result || null);
-      toast.success('Device users and attendance data imported.');
+      toast.success('Selected device users and attendance data imported.');
       await loadPage();
     } catch (importError) {
       setError(responseErrorMessage(importError, 'Unable to import this device-data file.'));
@@ -160,7 +182,34 @@ export default function DeviceDataTransfer() {
     }
   }
 
-  const unresolvedUsers = Number(preview?.users?.needs_review || 0);
+  const previewUsers = preview?.users?.items || [];
+  const importableUsers = previewUsers.filter((user) => user.importable !== false);
+  const filteredUsers = useMemo(() => {
+    const query = userSearch.trim().toLowerCase();
+    if (!query) return previewUsers;
+    return previewUsers.filter((user) => [
+      user.device_user_id,
+      user.name,
+      user.employee_code,
+      user.employee_name,
+    ].some((value) => String(value || '').toLowerCase().includes(query)));
+  }, [previewUsers, userSearch]);
+
+  function toggleUser(deviceUserId) {
+    setSelectedUserIds((current) => {
+      const next = new Set(current);
+      const key = String(deviceUserId);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  function viewImportedRecords() {
+    const range = importResult?.date_range;
+    if (!range?.from || !range?.to) return;
+    navigate(`/attendance?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}&view=records`);
+  }
 
   return (
     <div>
@@ -224,59 +273,145 @@ export default function DeviceDataTransfer() {
           </Button>
 
           {preview && (
-            <div className="mt-5 space-y-4">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <p className="font-semibold text-slate-900">{preview.source.name}</p>
-                    <p className="mt-1 text-sm text-slate-500">Exported {new Date(preview.exported_at).toLocaleString()}</p>
-                  </div>
-                  <Badge variant="green" dot>File structure verified</Badge>
+            <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="font-semibold text-slate-900">{preview.source.name}</p>
+                  <p className="mt-1 text-sm text-slate-600">
+                    {number(preview.counts.users)} users · {number(preview.counts.attendance)} punches
+                  </p>
                 </div>
-                <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
-                  {[
-                    ['Users', preview.counts.users],
-                    ['Attendance logs', preview.counts.attendance],
-                    ['New employees', Number(preview.users.create_from_hint || 0) + (createUnmappedEmployees ? unresolvedUsers : 0)],
-                    ['Existing employees', preview.users.link_existing],
-                    ['Need review', preview.users.needs_review + preview.users.conflicts],
-                  ].map(([label, value]) => (
-                    <div key={label}>
-                      <dt className="text-xs text-slate-500">{label}</dt>
-                      <dd className="mt-1 font-semibold text-slate-900">{number(value)}</dd>
-                    </div>
-                  ))}
-                </dl>
+                <Badge variant="green" dot>File verified</Badge>
               </div>
-
-              {unresolvedUsers > 0 && (
-                <label className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-                  <input
-                    type="checkbox"
-                    className="mt-1 h-4 w-4 rounded border-amber-300"
-                    checked={createUnmappedEmployees}
-                    onChange={(event) => setCreateUnmappedEmployees(event.target.checked)}
-                  />
-                  <span>
-                    <span className="block font-semibold">Create employees for {number(unresolvedUsers)} device-only user{unresolvedUsers === 1 ? '' : 's'}</span>
-                    <span className="mt-1 block opacity-80">Leave this off if those people already exist under different employee IDs; their punches will remain safely staged for review.</span>
-                  </span>
-                </label>
-              )}
-
-              <Button onClick={importData} loading={importing}>
-                {importing ? 'Importing data…' : 'Import into this AMS'}
-              </Button>
             </div>
-          )}
-
-          {importResult && (
-            <Alert variant="success" title="Import complete" className="mt-5">
-              {number(importResult.attendance.imported)} new attendance record{Number(importResult.attendance.imported) === 1 ? '' : 's'} saved, {number(importResult.attendance.duplicate)} already present, and {number(importResult.attendance.unmatched)} staged for employee mapping.
-            </Alert>
           )}
         </Card>
       </div>
+
+      {preview && (
+        <Card
+          title="3. Choose users to import"
+          subtitle="Selected users become AMS employees when needed. Only their attendance punches are imported."
+          className="mt-5"
+          bodyClassName="p-0"
+        >
+          <div className="border-b border-slate-200 p-5">
+            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              {[
+                ['Users in file', preview.counts.users],
+                ['Punches in file', preview.counts.attendance],
+                ['Already in AMS', Number(preview.users.already_linked || 0) + Number(preview.users.link_existing || 0)],
+                ['Employees to create', Number(preview.users.create_from_hint || 0) + Number(preview.users.needs_review || 0)],
+                ['Need attention', preview.users.conflicts],
+                ['Selected', selectedUserIds.size],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                  <dt className="text-xs text-slate-500">{label}</dt>
+                  <dd className="mt-1 text-lg font-semibold text-slate-900">{number(value)}</dd>
+                </div>
+              ))}
+            </dl>
+            {preview.date_range && (
+              <p className="mt-3 text-sm text-slate-600">
+                Attendance dates: <span className="font-medium text-slate-900">{preview.date_range.from}</span>
+                {preview.date_range.to !== preview.date_range.from && <> to <span className="font-medium text-slate-900">{preview.date_range.to}</span></>}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <input
+              className="input w-full sm:max-w-md"
+              value={userSearch}
+              onChange={(event) => setUserSearch(event.target.value)}
+              placeholder="Search name, device ID or employee ID..."
+              aria-label="Search users in transfer file"
+            />
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setSelectedUserIds(new Set(importableUsers.map((user) => String(user.device_user_id))))}
+                disabled={importableUsers.length === 0 || selectedUserIds.size === importableUsers.length}
+              >
+                Select all
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setSelectedUserIds(new Set())}
+                disabled={selectedUserIds.size === 0}
+              >
+                Clear
+              </Button>
+            </div>
+          </div>
+
+          <div className="max-h-[32rem] divide-y divide-slate-100 overflow-y-auto">
+            {filteredUsers.length === 0 ? (
+              <EmptyState title="No users match your search" message="Clear the search to see all users in this transfer file." />
+            ) : filteredUsers.map((user) => {
+              const status = USER_STATUS[user.import_status] || USER_STATUS.needs_review;
+              const checked = selectedUserIds.has(String(user.device_user_id));
+              return (
+                <label
+                  key={user.device_user_id}
+                  className={`flex gap-3 px-5 py-4 ${user.importable === false ? 'cursor-not-allowed bg-red-50/60' : 'cursor-pointer hover:bg-slate-50'}`}
+                >
+                  <input
+                    type="checkbox"
+                    className="mt-1 h-4 w-4 shrink-0 rounded border-slate-300"
+                    checked={checked}
+                    disabled={user.importable === false}
+                    onChange={() => toggleUser(user.device_user_id)}
+                    aria-label={`Select ${user.name}`}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-slate-900">{user.name}</span>
+                      <Badge variant={status.variant}>{status.label}</Badge>
+                    </span>
+                    <span className="mt-1 block text-sm text-slate-500">
+                      Device ID {user.device_user_id}
+                      {user.employee_code ? ` · AMS ID ${user.employee_code}` : ''}
+                      {` · ${number(user.attendance_count)} punch${Number(user.attendance_count) === 1 ? '' : 'es'}`}
+                    </span>
+                    {user.importable === false && (
+                      <span className="mt-1 block text-sm text-red-700">This user conflicts with an existing AMS mapping and was not selected.</span>
+                    )}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-col gap-3 border-t border-slate-200 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-slate-600">
+              {selectedUserIds.size === 0
+                ? 'Select at least one user to continue.'
+                : `${number(selectedUserIds.size)} user${selectedUserIds.size === 1 ? '' : 's'} selected. Their employees and attendance will be available on this PC.`}
+            </p>
+            <Button onClick={importData} loading={importing} disabled={selectedUserIds.size === 0}>
+              {importing ? 'Importing selected users…' : `Import ${number(selectedUserIds.size)} selected`}
+            </Button>
+          </div>
+        </Card>
+      )}
+
+      {importResult && (
+        <Alert
+          variant={Number(importResult.attendance.errors) > 0 || Number(importResult.attendance.unmatched) > 0 ? 'warning' : 'success'}
+          title={Number(importResult.attendance.imported) > 0 ? 'Import complete — records are ready' : 'Import complete'}
+          className="mt-5"
+          actions={importResult.date_range?.from ? (
+            <Button variant="secondary" size="sm" onClick={viewImportedRecords}>View imported records</Button>
+          ) : null}
+        >
+          {number(importResult.users.created)} employee{Number(importResult.users.created) === 1 ? '' : 's'} created, {number(importResult.attendance.imported)} new attendance record{Number(importResult.attendance.imported) === 1 ? '' : 's'} saved, and {number(importResult.attendance.duplicate)} already present.
+          {Number(importResult.attendance.unmatched) > 0 && ` ${number(importResult.attendance.unmatched)} punch${Number(importResult.attendance.unmatched) === 1 ? '' : 'es'} still need an employee mapping.`}
+          {importResult.date_range && ` Imported attendance covers ${importResult.date_range.from}${importResult.date_range.to === importResult.date_range.from ? '' : ` to ${importResult.date_range.to}`}.`}
+        </Alert>
+      )}
 
       <Card
         title="Recent imports"

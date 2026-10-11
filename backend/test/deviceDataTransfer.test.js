@@ -75,6 +75,7 @@ test('offline device-data import is idempotent and preserves unmapped punches fo
     const { runMigrations } = require('./src/services/migrations');
     const {
       buildDeviceDataPackage,
+      previewDeviceDataPackage,
       importDeviceDataPackage,
     } = require('./src/services/device/deviceDataTransferService');
 
@@ -129,6 +130,14 @@ test('offline device-data import is idempotent and preserves unmapped punches fo
         timezone: 'Asia/Kathmandu',
       });
 
+      const preview = previewDeviceDataPackage(packageData);
+      assert.deepEqual(preview.date_range, { from: '2026-10-10', to: '2026-10-10' });
+      assert.equal(preview.users.items.length, 2);
+      assert.equal(preview.users.items[0].attendance_count, 1);
+      assert.equal(preview.users.items[0].import_status, 'create_from_hint');
+      assert.equal(preview.users.items[1].attendance_count, 1);
+      assert.equal(preview.users.items[1].import_status, 'needs_review');
+
       const first = await importDeviceDataPackage(packageData, { createUnmappedEmployees: false });
       assert.equal(first.users.created, 1);
       assert.equal(first.users.needs_review, 1);
@@ -149,6 +158,90 @@ test('offline device-data import is idempotent and preserves unmapped punches fo
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM employees').get().n, 1);
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 1);
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM device_transfer_imports').get().n, 2);
+    })().catch((error) => {
+      console.error(error);
+      process.exit(1);
+    });
+  `, dbPath);
+
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 0, result.stderr);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('offline device-data import limits employees and attendance to selected users', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-device-transfer-selected-'));
+  const dbPath = path.join(dir, 'ams.db');
+  const result = runIsolated(`
+    const assert = require('node:assert/strict');
+    const { initDatabase, getDb } = require('./src/config/database');
+    const { runMigrations } = require('./src/services/migrations');
+    const {
+      buildDeviceDataPackage,
+      importDeviceDataPackage,
+    } = require('./src/services/device/deviceDataTransferService');
+
+    (async () => {
+      await initDatabase();
+      runMigrations();
+      const db = getDb();
+      const packageData = buildDeviceDataPackage({
+        source: {
+          transfer_key: '66b89f6d-f63c-4260-ae97-4ef12ecf9586',
+          name: 'Office K40',
+          ip_address: '192.168.1.201',
+          port: 4370,
+        },
+        users: [
+          { uid: 1, device_user_id: '17', name: 'Do Not Import', privilege: 0 },
+          { uid: 2, device_user_id: '18', name: 'Selected Person', privilege: 0 },
+        ],
+        attendance: [
+          { enrollId: '17', deviceRecordId: 101, inOutMode: 0, checkTime: '2026-10-08T03:15:00.000Z' },
+          { enrollId: '18', deviceRecordId: 102, inOutMode: 0, checkTime: '2026-10-09T03:15:00.000Z' },
+          { enrollId: '18', deviceRecordId: 103, inOutMode: 1, checkTime: '2026-10-09T11:15:00.000Z' },
+        ],
+      });
+
+      await assert.rejects(
+        () => importDeviceDataPackage(packageData, {
+          createUnmappedEmployees: true,
+          selectedDeviceUserIds: ['999'],
+        }),
+        /not present/i
+      );
+
+      let statusCode = 200;
+      let responseBody = null;
+      const response = {
+        status(code) { statusCode = code; return this; },
+        json(payload) { responseBody = payload; return this; },
+      };
+      await require('./src/controllers/deviceController').importDeviceData({
+        body: Buffer.from(JSON.stringify({
+          package: packageData,
+          options: {
+            create_unmapped_employees: true,
+            selected_device_user_ids: ['18'],
+          },
+        })),
+        query: {},
+      }, response);
+
+      assert.equal(statusCode, 200);
+      const imported = responseBody.result;
+
+      assert.equal(imported.users.total, 1);
+      assert.equal(imported.users.created, 1);
+      assert.equal(imported.attendance.fetched, 2);
+      assert.equal(imported.attendance.imported, 2);
+      assert.deepEqual(imported.date_range, { from: '2026-10-09', to: '2026-10-09' });
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM employees').get().n, 1);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 2);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM raw_device_events').get().n, 2);
+      assert.equal(db.prepare('SELECT users_total FROM device_transfer_imports ORDER BY id DESC LIMIT 1').get().users_total, 1);
+      assert.equal(db.prepare('SELECT attendance_total FROM device_transfer_imports ORDER BY id DESC LIMIT 1').get().attendance_total, 2);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM employees WHERE first_name = 'Do'").get().n, 0);
     })().catch((error) => {
       console.error(error);
       process.exit(1);

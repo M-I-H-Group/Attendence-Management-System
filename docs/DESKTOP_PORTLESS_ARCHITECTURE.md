@@ -304,11 +304,21 @@ It deliberately excludes fingerprint templates, terminal PINs/passwords, AMS
 login data, settings, and the AMS SQLite database. The current `zkteco-js`
 connector does not expose a supported portable fingerprint/database backup.
 
-On another AMS installation, the operator previews counts before importing.
-Known employee codes are linked or recreated, device-only users require an
-explicit opt-in before new employee records are generated, and unresolved
-punches remain in durable raw-event staging. Re-importing the same file uses the
-same device identity and ingest keys, so it does not duplicate attendance.
+On another AMS installation, the operator previews every device user, that
+user's punch count, and the expected AMS action. The operator can select users
+individually or select all non-conflicting users. Selected known employee codes
+are linked or recreated; selected device-only users become AMS employees with
+deterministic local employee codes. Only attendance belonging to the selected
+users is processed. Conflicting mappings remain unselected and visible for
+review instead of silently staging misleading partial results.
+
+The completion summary distinguishes new, duplicate, unmatched, and failed
+punches and includes the imported date range. **View imported records** opens
+the Records workspace on that exact range, avoiding the normal current-day
+filter hiding historical imports. Re-importing the same file uses the same
+device identity and ingest keys, so it does not duplicate attendance; it also
+allows punches staged by an older import to be processed after their user is
+selected and mapped.
 
 Imported sources are stored as inactive offline device identities. They never
 auto-connect to the copied office LAN address and do not appear in the normal

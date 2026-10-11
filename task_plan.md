@@ -4,7 +4,7 @@
 Deliver a verified Windows Desktop application with secure remote-K40 capability implemented, while deferring public relay hosting and real cross-network rollout.
 
 ## Next Step
-Build/install Desktop 0.3.4 on the two PCs, export a real K40 package on the office PC, then import it on the other PC and compare the user/log counts with the terminal.
+Build/install Desktop 0.3.5 on the receiving PC, choose the same real transfer file, import selected users, then use **View imported records** to verify the package date range.
 
 ## Current Phase
 Phase 4 - Real environment verification
@@ -63,6 +63,14 @@ Phase 4 - Real environment verification
 - [x] Add regression tests, UI states, and operator documentation
 - [x] Run the complete Desktop verification gate on supported Node 22
 - **Status:** complete (physical K40 transfer remains an environment smoke test)
+
+### Phase 8: Offline import diagnosis and user selection
+- [x] Trace package preview/import through employee mapping, raw-event staging, final attendance, and Records queries
+- [x] Reproduce why a successful real import can show no new Records
+- [x] Add selectable device-user import plus an Import all path using existing device-user UI conventions
+- [x] Make import outcomes and required follow-up actions explicit in the UI
+- [x] Add regression coverage and run relevant backend/frontend/Desktop checks
+- **Status:** complete (real package re-import remains an environment smoke test)
 
 ### Deferred: Public remote rollout
 - [ ] Deploy relay behind public WSS with persistent state

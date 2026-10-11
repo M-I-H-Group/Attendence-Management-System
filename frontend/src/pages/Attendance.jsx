@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api from '../services/api';
 import { useDateSystem } from '../context/DateSystemContext';
 import { todayLocal, toDateStrLocal } from '../utils/date';
@@ -23,16 +24,25 @@ const ICONS = {
   refresh: <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>,
 };
 
+function validDateParam(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(value) : '';
+}
+
 export default function Attendance() {
+  const [searchParams] = useSearchParams();
+  const requestedFrom = validDateParam(searchParams.get('from'));
+  const requestedTo = validDateParam(searchParams.get('to'));
+  const requestedRange = requestedFrom && requestedTo && requestedFrom <= requestedTo;
+  const requestedView = searchParams.get('view');
   const [records, setRecords] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [date, setDate] = useState(todayLocal());
-  const [period, setPeriod] = useState('day');
-  const [customFrom, setCustomFrom] = useState(todayLocal());
-  const [customTo, setCustomTo] = useState(todayLocal());
+  const [date, setDate] = useState(requestedRange ? requestedTo : todayLocal());
+  const [period, setPeriod] = useState(requestedRange ? 'custom' : 'day');
+  const [customFrom, setCustomFrom] = useState(requestedRange ? requestedFrom : todayLocal());
+  const [customTo, setCustomTo] = useState(requestedRange ? requestedTo : todayLocal());
   const [filterDept, setFilterDept] = useState('');
   const [filterEmp, setFilterEmp] = useState('');
   const [recordSort, setRecordSort] = useState({ field: 'check_time', direction: 'desc' });
@@ -49,7 +59,9 @@ export default function Attendance() {
   const [deleteReason, setDeleteReason] = useState('');
   const [exporting, setExporting] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const [recordView, setRecordView] = useState('formatted');
+  const [recordView, setRecordView] = useState(
+    ['formatted', 'records', 'day'].includes(requestedView) ? requestedView : 'formatted'
+  );
   const [formattedRefreshToken, setFormattedRefreshToken] = useState(0);
   const [recordsRefreshToken, setRecordsRefreshToken] = useState(0);
   const [metaRefreshToken, setMetaRefreshToken] = useState(0);
