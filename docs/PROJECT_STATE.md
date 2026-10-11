@@ -2532,6 +2532,6 @@ Expected: Node 22.12+ (under 23), 3 presentation tests passed, exit code 0 from 
 
 - Base: Phase 11 feature branch; new branch: `feature/records-phase12-immutable-history`.
 - Added immutable `attendance_change_events`, duplicate-safe legacy audit backfill, transactionally recorded operator changes and formatted-slot changes, authenticated bounded History endpoints, and a read-only History panel.
-- New regression test file covers immutable rows, actor attribution, idempotent migration, pre-upgrade fixture and rollback; **tests authored but not yet run against this branch**.
+- Focused Phase 12 history regression passed **6/6** and frontend Records presentation regression passed **3/3** on portable Node v22.23.3. First full `verify:all` reached backend **109/111**: the two blockers were an isolated legacy actor-audit fixture that created only the pre-Phase-12 audit table, and the auth integration health waiter exhausting its ~15s startup budget under full-suite contention. The fixture now includes/asserts the immutable history row, and the auth test keeps a bounded 30s health wait with a 45s test timeout. Full rerun pending.
 - Phase 11 `verify:all` had passed on Node v22.23.3 (backend 105, Desktop 25, Relay 9, frontend lint/build, Bridge build) before this branch was created.
 - Original E:\\AMS working tree and temporary operator database are not modified; no production DB, transfer engine, or installer changes. Draft review and user-side Node 22 verification required before integration.
