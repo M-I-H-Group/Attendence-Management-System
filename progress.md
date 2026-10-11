@@ -1,3 +1,12 @@
+## Session: 2026-10-11 — Phase 16 exact production audit triage and guarded fix script
+
+- Operator supplied the sanitized `ams-audit-2026-10-11T15-29-23-510Z.json` from all 12 npm audit modes. Backend production **critical: proxy-addr**, **high: brace-expansion and engine.io**, **moderate: body-parser, express, qs, exceljs, uuid**. Frontend production **high: axios**. Desktop production **moderate: exceljs, uuid**. All root/Relay/Bridge production counts zero. Dev-only audit findings tracked separately.
+- Inspected Phase16 lockfiles: backend proxy-addr 2.0.7, engine.io 6.6.9, brace-expansion 1.1.18 plus nested 2.x and 5.x, express 4.22.2, body-parser 1.20.6, qs 6.15.3, Socket.IO 4.8.3; frontend Axios 1.19.0, source-map-js 1.2.1; root shell-quote 1.10.0. Desktop already has Express 4.22.3, proxy-addr 2.0.8, Engine.IO 6.6.11.
+- Authored `scripts/prepare-phase16-security-fixes.ps1`: strict isolated branch, clean-tree, Node22 safety gates; npm patch/minor lockfile regeneration for backend Express/Socket.IO and transitive dependencies, frontend Axios/source-map-js, root shell-quote; `npm ci`, full `verify:all` with disposable database, fresh six-workspace audit, and critical/high production counts check. Changes remain local/uncommitted for review. **Script is unexecuted on operator Windows**.
+- ExcelJS/UUID's auto fixes explicitly flagged breaking; do not override UUID major or replace report dependency without separate report output/regression proof. The prior broad ExcelJS vulnerability speculation must not be mistaken for npm's reported ExcelJS->UUID advisory chain.
+- Draft PR #8 remains unmerged. Supported Node22 Phase16 tests were already operator-verified; security fixes and manual Web/Desktop signed-transfer acceptance remain pending. Neither original `E:\\AMS` checkout nor Desktop production DB modified.
+
+
 ## Session: 2026-10-11 — Phase 16 supported Node22 verification PASS
 
 - Operator used official Windows Node **v22.23.3**, npm **10.9.9**, in isolated `E:\\AMS-phase16`; the runtime zip checksum check passed before extraction.

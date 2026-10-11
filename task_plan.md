@@ -171,7 +171,10 @@ The detailed dependency order, vertical slices, target files, acceptance criteri
 - [x] Provide a branch-guarded disposable database launcher and Web/Desktop/manual acceptance runbook
 - [x] Run Phase16 frontend transfer-readiness tests and full verification on Node v22.23.3: backend 140/140, frontend Records 8/8, Desktop 25/25, Relay 9/9, frontend lint/build and Bridge build green, diff check clean
 - [x] Collect npm full + production audit findings across 6 workspaces (12 audits; collector completed)
-- [ ] Review exact package names/affected versions and production reachability, then remediate or document narrowly justified exceptions; backend critical/high remain release blockers
+- [x] Receive operator's sanitized npm audit JSON and identify exact production advisories: backend proxy-addr critical; brace-expansion/engine.io high; frontend axios high; backend + Desktop ExcelJS/UUID moderate and breaking-change flagged
+- [x] Commit guarded isolated Node22 lockfile remediation script for compatible critical/high fixes; no automatic commits or unsafe major upgrades
+- [ ] Run remediation script locally, obtain fresh sanitized audit and full regression, review resulting lockfile changes, then commit intentionally only if safe
+- [ ] Decide ExcelJS/UUID breaking-path remediation separately and validate report output
 - [ ] Verify signed synthetic Web source -> destination, bad fingerprints/passwords, replay, corrections and history
 - [ ] Test native development Desktop import with a third disposable database
 - [ ] Check four responsive widths, AD/BS switching, keyboard use and unchanged Device tab

@@ -106,6 +106,61 @@ ExcelJS forks as an automatic fix. Review the precise `fix_available`,
 audit report first. A write-only report path may reduce exposure to an
 upload/decompression issue, but is not evidence that all ExcelJS advisories are harmless.
 
+### Exact production advisories from operator's sanitized audit JSON
+
+Received sanitized audit generated `2026-10-11T15:27:51.904Z`, Node24.
+Its findings are lockfile/registry advisory data, not an exploit reproduction.
+
+| Workspace | Advisory | Severity | Automatic fix semver-major? |
+| --- | --- | --- | --- |
+| Backend | `proxy-addr` | **critical** | No |
+| Backend | `brace-expansion` | **high** | No |
+| Backend | `engine.io` | **high** | No |
+| Backend | `body-parser`, `express`, `qs` | moderate | No |
+| Backend | `exceljs`, `uuid` | moderate | **Yes** |
+| Frontend | `axios` | **high** | No |
+| Desktop | `exceljs`, `uuid` | moderate | **Yes** |
+
+Dev-only issues additionally include root `shell-quote` (critical),
+backend `nodemon/chokidar/braces` (high), frontend `source-map-js`
+(high), and Desktop/Bridge Electron builder dependencies (moderate).
+They are not part of production-only npm audit counts.
+
+**Safe operator remediation experiment (isolated branch only):**
+
+```powershell
+cd E:\AMS-phase16
+git pull --ff-only
+$nodeDir = 'E:\AMS-phase16\.local\node-toolchain\node-v22.23.3-win-x64'
+if (-not (Test-Path "$nodeDir\node.exe")) { throw 'Portable Node22 is missing' }
+$env:PATH = "$nodeDir;$env:PATH"
+node -v
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\prepare-phase16-security-fixes.ps1
+```
+
+The script insists on the isolated clean Phase16 branch and supported Node22.
+It updates **lockfiles and selected direct package declarations**, using npm's
+registry solver. It does not mutate the original E:\AMS checkout, restore
+attendance databases, commit, merge, install any EXE or ship anything. It uses
+a new `AMS_DB_PATH` under the Windows temporary directory for the full regression
+suite, then writes a **new** sanitized audit report. Local package changes
+remain uncommitted for inspection. If critical/high production findings persist,
+the script stops with a blocking error and retains all evidence.
+
+Expected upgrades include backend `express@4.22.3` /
+`socket.io@4.8.4`, resolved `proxy-addr@2.0.8` and
+`engine.io>=6.6.10`, patched `brace-expansion` across its
+multiple supported major series, and frontend `axios@1.20.0`.
+The actual resolver results and security status **must** be observed, not assumed.
+Root `shell-quote` and frontend dev `source-map-js` are updated within
+permitted ranges if npm can resolve them.
+
+**Leave ExcelJS/UUID untouched for now.** ExcelJS 4.4.0 declares
+`uuid:^8.3.0`; npm reports its fixes as breaking. Forcing a transitive
+`uuid>=11.1.1` override can break report output and isn't authorized by
+the current tests. Develop a separate tested solution and explicit decision,
+not a blanket `npm audit fix --force`.
+
 ### Supported runtime follow-up
 
 The initial Phase 16 run used unsupported Node v24.19.0. A follow-up run with the official portable **Node v22.23.3** completed successfully: 140/140 backend, 8/8 frontend Records, 25/25 Desktop, 9/9 Relay, lint/build and Bridge build, plus clean diff. The supported-runtime verification requirement is now satisfied; manual transfer walkthrough and critical/high advisory remediation are **not** satisfied.
