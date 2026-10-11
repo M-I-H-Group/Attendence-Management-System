@@ -1,0 +1,480 @@
+const crypto = require('node:crypto');
+const { getDb, saveDatabase } = require('../../config/database');
+const deviceRepository = require('../../repositories/deviceRepository');
+const { withTransaction } = require('../../repositories/db');
+const { getCachedSettings } = require('../settings');
+const { resyncPunchedEmployees } = require('../sandwichSync');
+const { pullLogsFromDevice, processDeviceLogs } = require('./syncService');
+const { getDeviceUsers } = require('./deviceUserService');
+
+const FORMAT = 'mih-ams-device-data';
+const VERSION = 1;
+const MAX_USERS = 10000;
+const MAX_ATTENDANCE = 100000;
+const MAX_PACKAGE_BYTES = 25 * 1024 * 1024;
+
+function db() {
+  return getDb();
+}
+
+function text(value, maxLength = 255) {
+  return String(value ?? '').trim().slice(0, maxLength);
+}
+
+function integer(value, fallback = 0) {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isInteger(parsed) ? parsed : fallback;
+}
+
+function checksumPackage(packageData) {
+  const material = {
+    format: packageData.format,
+    version: packageData.version,
+    package_id: packageData.package_id,
+    exported_at: packageData.exported_at,
+    counts: packageData.counts,
+    data: packageData.data,
+  };
+  return crypto.createHash('sha256').update(JSON.stringify(material)).digest('hex');
+}
+
+function sanitizeExportUser(raw = {}) {
+  const employeeCode = text(raw.mapping?.employee_code, 100);
+  const employeeName = text(raw.mapping?.employee_name, 200);
+  return {
+    device_user_id: text(raw.device_user_id ?? raw.userId, 32),
+    uid: integer(raw.uid, 0),
+    name: text(raw.name, 100),
+    privilege: integer(raw.privilege ?? raw.role, 0),
+    card_no: raw.card_no === null || raw.card_no === undefined || raw.card_no === ''
+      ? null
+      : text(raw.card_no, 32),
+    employee: employeeCode ? {
+      employee_code: employeeCode,
+      employee_name: employeeName || text(raw.name, 200),
+    } : null,
+  };
+}
+
+function sanitizeExportAttendance(raw = {}) {
+  const checkTimeValue = raw.checkTime ?? raw.record_time ?? raw.raw_check_time;
+  const checkTime = checkTimeValue instanceof Date
+    ? checkTimeValue.toISOString()
+    : text(checkTimeValue, 64);
+  return {
+    enroll_id: text(raw.enrollId ?? raw.user_id ?? raw.enroll_id, 32),
+    device_record_id: raw.deviceRecordId ?? raw.uid ?? raw.device_record_id ?? null,
+    verify_mode: raw.verifyMode ?? raw.type ?? raw.verify_mode ?? null,
+    in_out_mode: raw.inOutMode ?? raw.state ?? raw.in_out_mode ?? null,
+    check_time: checkTime,
+    check_type: raw.checkType ?? raw.check_type ?? null,
+    is_overtime: !!(raw.isOvertime ?? raw.is_overtime),
+  };
+}
+
+function buildDeviceDataPackage({ source, users = [], attendance = [], timezone = 'Asia/Kathmandu', exportedAt = null }) {
+  const transferKey = text(source?.transfer_key, 64);
+  if (!transferKey) throw new Error('The device does not have a transfer identity.');
+  if (!Array.isArray(users) || users.length > MAX_USERS) {
+    throw new Error(`A device-data package can contain at most ${MAX_USERS.toLocaleString()} users.`);
+  }
+  if (!Array.isArray(attendance) || attendance.length > MAX_ATTENDANCE) {
+    throw new Error(`A device-data package can contain at most ${MAX_ATTENDANCE.toLocaleString()} attendance logs.`);
+  }
+
+  const exported_at = exportedAt || new Date().toISOString();
+  const payload = {
+    source: {
+      transfer_key: transferKey,
+      name: text(source.name, 120) || 'Biometric device',
+      ip_address: text(source.ip_address, 64),
+      port: integer(source.port, 4370),
+      model: text(source.model, 120) || 'ZKTeco device',
+      location: text(source.location, 200) || null,
+    },
+    timezone: text(timezone, 80) || 'Asia/Kathmandu',
+    users: users.map(sanitizeExportUser),
+    attendance: attendance.map(sanitizeExportAttendance),
+  };
+
+  const packageData = {
+    format: FORMAT,
+    version: VERSION,
+    package_id: crypto.randomUUID(),
+    exported_at,
+    counts: {
+      users: payload.users.length,
+      attendance: payload.attendance.length,
+    },
+    data: payload,
+  };
+  packageData.checksum = {
+    algorithm: 'sha256',
+    value: checksumPackage(packageData),
+  };
+  return packageData;
+}
+
+function invalidPackage(message) {
+  const error = new Error(message);
+  error.statusCode = 400;
+  error.code = 'INVALID_DEVICE_DATA_PACKAGE';
+  return error;
+}
+
+function validateDeviceDataPackage(packageData) {
+  if (!packageData || typeof packageData !== 'object' || Array.isArray(packageData)) {
+    throw invalidPackage('Choose a valid AMS device-data file.');
+  }
+  const bytes = Buffer.byteLength(JSON.stringify(packageData));
+  if (bytes > MAX_PACKAGE_BYTES) {
+    throw invalidPackage('This device-data file is larger than the supported 25 MB limit.');
+  }
+  if (packageData.format !== FORMAT || Number(packageData.version) !== VERSION) {
+    throw invalidPackage('This file is not a supported AMS device-data package.');
+  }
+  if (!packageData.data || typeof packageData.data !== 'object') {
+    throw invalidPackage('The device-data package has no readable payload.');
+  }
+  if (!text(packageData.package_id, 64) || !Number.isFinite(new Date(packageData.exported_at).getTime())) {
+    throw invalidPackage('The device-data package has invalid export metadata.');
+  }
+  const users = packageData.data.users;
+  const attendance = packageData.data.attendance;
+  if (!Array.isArray(users) || users.length > MAX_USERS) {
+    throw invalidPackage(`The package must contain no more than ${MAX_USERS.toLocaleString()} users.`);
+  }
+  if (!Array.isArray(attendance) || attendance.length > MAX_ATTENDANCE) {
+    throw invalidPackage(`The package must contain no more than ${MAX_ATTENDANCE.toLocaleString()} attendance logs.`);
+  }
+  if (Number(packageData.counts?.users) !== users.length ||
+      Number(packageData.counts?.attendance) !== attendance.length) {
+    throw invalidPackage('The device-data package counts do not match its contents.');
+  }
+  const expected = checksumPackage(packageData);
+  if (packageData.checksum?.algorithm !== 'sha256' || packageData.checksum?.value !== expected) {
+    throw invalidPackage('The device-data checksum is invalid. The file may be incomplete or modified.');
+  }
+  if (!text(packageData.data.source?.transfer_key, 64)) {
+    throw invalidPackage('The package is missing its device identity.');
+  }
+
+  for (const user of users) {
+    const deviceUserId = integer(user?.device_user_id, 0);
+    if (!/^\d{1,10}$/.test(text(user?.device_user_id, 32)) || deviceUserId < 1 || deviceUserId > 3000) {
+      throw invalidPackage('The package contains an invalid device user ID.');
+    }
+  }
+  for (const record of attendance) {
+    if (!/^\d{1,10}$/.test(text(record?.enroll_id, 32))) {
+      throw invalidPackage('The package contains an invalid attendance user ID.');
+    }
+    if (!record?.check_time || !Number.isFinite(new Date(record.check_time).getTime())) {
+      throw invalidPackage('The package contains an invalid attendance time.');
+    }
+  }
+  return packageData;
+}
+
+function packageLogToDeviceLog(record) {
+  const state = integer(record.in_out_mode, -1);
+  const stateMap = {
+    0: { checkType: 'check_in', isOvertime: false },
+    1: { checkType: 'check_out', isOvertime: false },
+    2: { checkType: 'check_out', isOvertime: false },
+    3: { checkType: 'check_in', isOvertime: false },
+    4: { checkType: 'check_in', isOvertime: true },
+    5: { checkType: 'check_out', isOvertime: true },
+  };
+  const mapped = stateMap[state] || { checkType: null, isOvertime: false };
+  return {
+    enrollId: text(record.enroll_id, 32),
+    deviceRecordId: record.device_record_id ?? null,
+    verifyMode: record.verify_mode ?? null,
+    inOutMode: record.in_out_mode ?? null,
+    checkTime: record.check_time,
+    checkType: mapped.checkType,
+    isOvertime: mapped.isOvertime,
+  };
+}
+
+function ensureSourceDevice(source) {
+  const transferKey = text(source.transfer_key, 64);
+  let device = db().prepare('SELECT * FROM device_configs WHERE transfer_key = ?').get(transferKey);
+  if (device) return device;
+
+  const result = db().prepare(`
+    INSERT INTO device_configs (
+      name, ip_address, port, model, location, connection_mode, transfer_key,
+      is_active, auto_sync_enabled
+    ) VALUES (?, ?, ?, ?, ?, 'offline', ?, 0, 0)
+  `).run(
+    `${text(source.name, 100) || 'Biometric device'} (Imported)`,
+    text(source.ip_address, 64) || '0.0.0.0',
+    integer(source.port, 4370),
+    text(source.model, 120) || 'ZKTeco device',
+    text(source.location, 200) || null,
+    transferKey
+  );
+  return deviceRepository.findById(result.lastInsertRowid);
+}
+
+function splitEmployeeName(name) {
+  const parts = text(name, 200).split(/\s+/).filter(Boolean);
+  const firstName = parts.shift() || 'Device';
+  return { firstName, lastName: parts.join(' ') || 'User' };
+}
+
+function earliestAttendanceDate(packageData, deviceUserId) {
+  let earliest = null;
+  for (const record of packageData.data.attendance) {
+    if (String(record.enroll_id) !== String(deviceUserId)) continue;
+    const date = String(record.check_time).slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date) && (!earliest || date < earliest)) earliest = date;
+  }
+  return earliest;
+}
+
+function generatedEmployeeCode(transferKey, deviceUserId) {
+  return `K40-${transferKey.replace(/[^a-z0-9]/gi, '').slice(0, 8).toUpperCase()}-${deviceUserId}`;
+}
+
+function prepareUsers(packageData, device, { createUnmappedEmployees = false } = {}) {
+  const summary = {
+    total: packageData.data.users.length,
+    created: 0,
+    linked_existing: 0,
+    already_linked: 0,
+    needs_review: 0,
+    conflicts: 0,
+  };
+
+  withTransaction(() => {
+    for (const user of packageData.data.users) {
+      const deviceUserId = text(user.device_user_id, 32);
+      const hintedCode = text(user.employee?.employee_code, 100);
+      const employeeCode = hintedCode || (createUnmappedEmployees
+        ? generatedEmployeeCode(packageData.data.source.transfer_key, deviceUserId)
+        : '');
+      if (!employeeCode) {
+        summary.needs_review += 1;
+        continue;
+      }
+
+      const existingUserMapping = db().prepare(`
+        SELECT dum.*, e.employee_id AS employee_code
+          FROM device_user_mapping dum
+          JOIN employees e ON e.id = dum.employee_id
+         WHERE dum.device_id = ?
+           AND CAST(dum.device_user_id AS TEXT) = ?
+      `).get(device.id, deviceUserId);
+      if (existingUserMapping) {
+        if (String(existingUserMapping.employee_code) === employeeCode) {
+          summary.already_linked += 1;
+          summary.linked_existing += 1;
+        } else {
+          summary.conflicts += 1;
+        }
+        continue;
+      }
+
+      let employee = db().prepare('SELECT * FROM employees WHERE employee_id = ?').get(employeeCode);
+      let createdEmployee = false;
+      if (employee && (Number(employee.is_active) !== 1 || employee.archived_at)) {
+        summary.conflicts += 1;
+        continue;
+      }
+      if (!employee) {
+        const names = splitEmployeeName(user.employee?.employee_name || user.name);
+        const result = db().prepare(`
+          INSERT INTO employees (
+            employee_id, first_name, last_name, device_enroll_id,
+            device_display_name, hire_date, is_active
+          ) VALUES (?, ?, ?, ?, ?, ?, 1)
+        `).run(
+          employeeCode,
+          names.firstName,
+          names.lastName,
+          deviceUserId,
+          text(user.name, 24) || null,
+          earliestAttendanceDate(packageData, deviceUserId)
+        );
+        employee = db().prepare('SELECT * FROM employees WHERE id = ?').get(result.lastInsertRowid);
+        createdEmployee = true;
+        summary.created += 1;
+      }
+
+      const byEmployee = db().prepare(
+        'SELECT * FROM device_user_mapping WHERE device_id = ? AND employee_id = ?'
+      ).get(device.id, employee.id);
+      if (byEmployee && String(byEmployee.device_user_id) !== deviceUserId) {
+        summary.conflicts += 1;
+        continue;
+      }
+      if (byEmployee) {
+        summary.already_linked += 1;
+        summary.linked_existing += 1;
+        continue;
+      }
+
+      db().prepare(`
+        INSERT INTO device_user_mapping (
+          device_id, employee_id, device_user_id, device_user_name, direction, sync_status
+        ) VALUES (?, ?, ?, ?, 0, 'synced')
+      `).run(device.id, employee.id, deviceUserId, text(user.name, 100) || null);
+      if (!createdEmployee) summary.linked_existing += 1;
+    }
+  });
+  return summary;
+}
+
+function previewDeviceDataPackage(packageData) {
+  validateDeviceDataPackage(packageData);
+  const existingDevice = db().prepare('SELECT id FROM device_configs WHERE transfer_key = ?')
+    .get(packageData.data.source.transfer_key);
+  const preview = {
+    package_id: packageData.package_id,
+    exported_at: packageData.exported_at,
+    source: packageData.data.source,
+    counts: { ...packageData.counts },
+    existing_source: !!existingDevice,
+    users: { link_existing: 0, create_from_hint: 0, needs_review: 0, conflicts: 0 },
+  };
+  for (const user of packageData.data.users) {
+    const code = text(user.employee?.employee_code, 100);
+    if (!code) {
+      preview.users.needs_review += 1;
+      continue;
+    }
+    const employee = db().prepare('SELECT is_active, archived_at FROM employees WHERE employee_id = ?').get(code);
+    if (!employee) preview.users.create_from_hint += 1;
+    else if (Number(employee.is_active) === 1 && !employee.archived_at) preview.users.link_existing += 1;
+    else preview.users.conflicts += 1;
+  }
+  return preview;
+}
+
+async function importDeviceDataPackage(packageData, options = {}) {
+  validateDeviceDataPackage(packageData);
+  const device = ensureSourceDevice(packageData.data.source);
+  const users = prepareUsers(packageData, device, options);
+  const logs = packageData.data.attendance.map(packageLogToDeviceLog);
+  const settings = {
+    ...getCachedSettings(),
+    timezone: packageData.data.timezone || getCachedSettings().timezone || 'Asia/Kathmandu',
+  };
+  const processed = await processDeviceLogs(logs, device, settings);
+  if (processed.importedRecords.length > 0) {
+    try {
+      await resyncPunchedEmployees(processed.importedRecords);
+    } catch (error) {
+      console.warn(`[DeviceTransfer] Attendance summary refresh failed: ${error.message}`);
+    }
+  }
+
+  db().prepare(`
+    INSERT INTO device_transfer_imports (
+      package_id, checksum, source_transfer_key, source_name, device_id, exported_at,
+      users_total, attendance_total, employees_created, employees_linked,
+      employees_needing_review, attendance_imported, attendance_duplicate,
+      attendance_unmatched, attendance_unknown_state, attendance_errors
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    text(packageData.package_id, 64),
+    packageData.checksum.value,
+    packageData.data.source.transfer_key,
+    packageData.data.source.name,
+    device.id,
+    packageData.exported_at,
+    packageData.data.users.length,
+    logs.length,
+    users.created,
+    users.linked_existing,
+    users.needs_review + users.conflicts,
+    processed.sync.imported,
+    processed.sync.duplicate,
+    processed.sync.unmatched,
+    processed.sync.unknown_state,
+    processed.sync.errors
+  );
+  saveDatabase();
+
+  return {
+    source: { id: device.id, name: device.name },
+    users,
+    attendance: processed.sync,
+  };
+}
+
+function ensureDeviceTransferKey(deviceId) {
+  const device = deviceRepository.findById(deviceId);
+  if (!device) {
+    const error = new Error('Device not found.');
+    error.statusCode = 404;
+    throw error;
+  }
+  if (device.connection_mode === 'offline') {
+    const error = new Error('Imported offline sources cannot be exported as physical devices.');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (!device.transfer_key) {
+    db().prepare("UPDATE device_configs SET transfer_key = ?, updated_at = datetime('now') WHERE id = ?")
+      .run(crypto.randomUUID(), device.id);
+  }
+  return deviceRepository.findById(device.id);
+}
+
+async function exportDeviceDataPackage(deviceId) {
+  const device = ensureDeviceTransferKey(deviceId);
+  await pullLogsFromDevice(device.id);
+  const users = await getDeviceUsers(device.id);
+  const rawRows = db().prepare(`
+    SELECT raw_payload
+      FROM raw_device_events
+     WHERE device_id = ?
+     ORDER BY normalized_check_time ASC, id ASC
+  `).all(device.id);
+  if (rawRows.length > MAX_ATTENDANCE) {
+    const error = new Error(`This device has more than ${MAX_ATTENDANCE.toLocaleString()} stored logs. Export a smaller archive before continuing.`);
+    error.statusCode = 413;
+    throw error;
+  }
+  const attendance = rawRows.map((row) => {
+    try {
+      return JSON.parse(row.raw_payload);
+    } catch (_) {
+      const error = new Error('A stored device event is damaged and cannot be exported safely.');
+      error.statusCode = 500;
+      throw error;
+    }
+  });
+  const settings = getCachedSettings();
+  return buildDeviceDataPackage({
+    source: device,
+    users,
+    attendance,
+    timezone: settings.timezone || 'Asia/Kathmandu',
+  });
+}
+
+function listDeviceTransferImports(limit = 20) {
+  const safeLimit = Math.min(Math.max(integer(limit, 20), 1), 100);
+  return db().prepare(`
+    SELECT *
+      FROM device_transfer_imports
+     ORDER BY imported_at DESC, id DESC
+     LIMIT ?
+  `).all(safeLimit);
+}
+
+module.exports = {
+  FORMAT,
+  VERSION,
+  buildDeviceDataPackage,
+  validateDeviceDataPackage,
+  previewDeviceDataPackage,
+  importDeviceDataPackage,
+  exportDeviceDataPackage,
+  listDeviceTransferImports,
+};

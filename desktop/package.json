@@ -1,6 +1,6 @@
 {
   "name": "@mih/ams-desktop",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Portless Windows desktop edition of MIH Group AMS.",
   "private": true,
   "main": "src/main.js",

@@ -14,6 +14,7 @@ const {
 } = require('../services/device/syncService');
 const { parseId, isValidIp } = require('../utils/validate');
 const { testConnection, normalizePort, getDeviceInformation, managedConnectionTestResult } = require('../services/device/deviceDiagnostics');
+const deviceDataTransferService = require('../services/device/deviceDataTransferService');
 
 
 
@@ -335,6 +336,68 @@ async function toggleAutoSync(req, res) {
   }
 }
 
+function transferPackageFromRequest(req) {
+  if (Buffer.isBuffer(req.body)) {
+    try {
+      return JSON.parse(req.body.toString('utf8'));
+    } catch (_) {
+      const error = new Error('The selected device-data file is not valid JSON.');
+      error.statusCode = 400;
+      throw error;
+    }
+  }
+  return req.body?.package || req.body;
+}
+
+async function exportDeviceData(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
+    const packageData = await deviceDataTransferService.exportDeviceDataPackage(id);
+    const safeName = String(packageData.data.source.name || 'device')
+      .replace(/[^a-z0-9_-]+/gi, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 50) || 'device';
+    const date = packageData.exported_at.slice(0, 10);
+    res.setHeader('Content-Type', 'application/vnd.mih.ams-device-data+json');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}-${date}.ams-device-data.json"`);
+    return res.send(Buffer.from(JSON.stringify(packageData, null, 2), 'utf8'));
+  } catch (error) {
+    console.error('Export device data error:', error.message);
+    return res.status(error.statusCode || 502).json({ error: error.message || 'Unable to export device data.' });
+  }
+}
+
+async function previewDeviceData(req, res) {
+  try {
+    const preview = deviceDataTransferService.previewDeviceDataPackage(transferPackageFromRequest(req));
+    return res.json({ preview });
+  } catch (error) {
+    return res.status(error.statusCode || 400).json({ error: error.message || 'Unable to read this device-data file.' });
+  }
+}
+
+async function importDeviceData(req, res) {
+  try {
+    const result = await deviceDataTransferService.importDeviceDataPackage(
+      transferPackageFromRequest(req),
+      { createUnmappedEmployees: String(req.query?.create_unmapped || '').toLowerCase() === 'true' }
+    );
+    return res.json({ message: 'Device data imported.', result });
+  } catch (error) {
+    console.error('Import device data error:', error.message);
+    return res.status(error.statusCode || 400).json({ error: error.message || 'Unable to import device data.' });
+  }
+}
+
+function listDeviceDataImports(req, res) {
+  try {
+    return res.json({ imports: deviceDataTransferService.listDeviceTransferImports(req.query?.limit) });
+  } catch (error) {
+    return res.status(500).json({ error: 'Unable to load device-data import history.' });
+  }
+}
+
 module.exports = {
   bridgeStatus,
   listDevices, createDevice, updateDevice, deleteDevice,
@@ -342,4 +405,5 @@ module.exports = {
   connectDevice, disconnectDevice, deviceStatus, deviceInfo,
   pullLogsFromDevice, syncLogsToDatabase,
   getAutoSyncStatus: getAutoSyncStatusCtrl, toggleAutoSync,
+  exportDeviceData, previewDeviceData, importDeviceData, listDeviceDataImports,
 };

@@ -2,7 +2,7 @@ const { getDb } = require('../config/database');
 function db() { return getDb(); }
 
 function list() {
-  return db().prepare('SELECT * FROM device_configs ORDER BY created_at DESC').all();
+  return db().prepare("SELECT * FROM device_configs WHERE COALESCE(connection_mode, 'local') = 'local' ORDER BY created_at DESC").all();
 }
 
 function findById(id) {

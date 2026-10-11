@@ -7,6 +7,16 @@
 - **Started:** 2026-10-09
 
 ### Actions Taken
+- Visually smoke-tested the new workspace against an isolated temporary database at the narrow app viewport: the content stacked without horizontal overflow, the empty states were clear, and Data Transfer appeared correctly in the mobile navigation. The temporary server, browser tab, and database were removed afterward.
+- Bumped the Desktop version to 0.3.4 for the offline transfer build.
+- Restored a portable Node 22.23.3 runtime from the official archive, verified its ZIP SHA-256, and ran the complete software gate successfully.
+- Added red-first coverage for device-data package integrity, secret exclusion, idempotent attendance import, employee reconstruction from mapping hints, and preservation of unmapped punches.
+- Implemented a versioned, SHA-256-verified device-data package containing only sanitized terminal users and attendance events.
+- Added an offline source/import audit model, automatic employee linking/creation from exported mapping hints, optional creation for device-only users, and attendance import through the existing raw-event staging pipeline.
+- Added authenticated web and portless Desktop API routes plus a dedicated Data Transfer sidebar page for export, verified preview, import choices, result summaries, and recent-import history.
+- Confirmed focused backend/Desktop tests, frontend lint, and the production frontend build pass.
+- Started Phase 7 after the user requested a connection-independent way to move readable K40 data between PCs.
+- Confirmed the repository already separates full first-run AMS database replacement from device attendance staging; the new feature will use a versioned device-data package and the existing idempotent ingest path instead of replacing the receiving database.
 - Diagnosed the first real cross-network device attempt: Tailscale and the AMS relay were connected, but the remote user opened the normal local device detail route, which tried the private office address `192.168.1.201` directly.
 - Changed the Devices page to detect a Desktop configured as a remote client, redirect stale local-device detail URLs, and expose only the paired office device workflow.
 - Simplified the single-Gateway presentation to “Office PC” and “Office biometric devices” so an ordinary remote user does not need to interpret installation IDs or Gateway terminology.
@@ -94,6 +104,11 @@
 ### Test Results
 | Test | Expected | Actual | Status |
 |------|----------|--------|--------|
+| Device-data transfer red tests | Service is absent before implementation | Both new tests failed with `MODULE_NOT_FOUND` | RED observed |
+| Device-data transfer focused tests on Node 22.23.3 | Integrity, secret exclusion, idempotency, mapping, and staging contracts pass | 2/2 passed; combined Desktop adapter suite 5/5 passed | pass |
+| Complete `npm run verify:all` on Node 22.23.3 | All repository software gates pass | Backend 104/104, frontend lint/build, Desktop 25/25, relay 9/9, Bridge build passed | pass |
+| Final frontend lint/build after warning cleanup | No lint diagnostics and production bundle compiles | `oxlint` clean; Vite production build passed | pass |
+| Data Transfer visual smoke | Narrow layout and mobile navigation remain usable | No horizontal overflow; clear empty states; sidebar entry visible and selected | pass in isolated local browser |
 | Device error regression test before implementation | Missing library error becomes an actionable message | Failed because the normalizer module did not exist | RED observed |
 | Focused device error/lifecycle/remote command tests | Error normalization preserves useful errors and replaces missing messages | 11/11 passed | pass |
 | Desktop 0.3.3 `npm run verify:desktop` under Node 22.23.3 | Backend, frontend lint/build, and Desktop checks pass | Backend 102/102 and Desktop 25/25 passed; frontend lint/build passed | pass |
@@ -154,6 +169,9 @@
 ### Errors
 | Error | Resolution |
 |-------|------------|
+| The new device-data transfer regression suite could not load `deviceDataTransferService` | Expected red state before implementation; add the service and rerun the identical tests. |
+| The first full backend run passed 103/104 but the auth integration server health check timed out | This is the previously observed startup timing flake; rerun the auth integration alone, then repeat the full supported-runtime gate before completion. |
+| PowerShell `Expand-Archive` was interrupted before the portable Node 22 tree finished extracting, leaving `node.exe` but no npm metadata | Re-extracted the checksum-verified ZIP into a fresh temporary directory with `tar`; `node.exe`, `npm.cmd`, and npm's package metadata are all present. |
 | Node runtime mismatch | Locate Node 22 before the final verification gate. |
 | Initial isolated bulk-sync fixture omitted migrations and had no `device_configs` table | Run repository migrations after test database initialization. |
 | Backend auth integration health timeout during concurrent validation | Re-run the auth integration and full backend suite without competing builds before assigning cause. |

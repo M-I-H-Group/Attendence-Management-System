@@ -189,6 +189,8 @@ function runMigrations() {
       port INTEGER NOT NULL DEFAULT 4370,
       model TEXT DEFAULT 'ZKTeco K40 Pro',
       location TEXT,
+      connection_mode TEXT NOT NULL DEFAULT 'local',
+      transfer_key TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
       auto_sync_enabled INTEGER NOT NULL DEFAULT 1,
       last_sync_at TEXT,
@@ -230,6 +232,31 @@ function runMigrations() {
       FOREIGN KEY (device_id) REFERENCES device_configs(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS device_transfer_imports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      package_id TEXT NOT NULL,
+      checksum TEXT NOT NULL,
+      source_transfer_key TEXT NOT NULL,
+      source_name TEXT NOT NULL,
+      device_id INTEGER NOT NULL,
+      exported_at TEXT NOT NULL,
+      users_total INTEGER NOT NULL DEFAULT 0,
+      attendance_total INTEGER NOT NULL DEFAULT 0,
+      employees_created INTEGER NOT NULL DEFAULT 0,
+      employees_linked INTEGER NOT NULL DEFAULT 0,
+      employees_needing_review INTEGER NOT NULL DEFAULT 0,
+      attendance_imported INTEGER NOT NULL DEFAULT 0,
+      attendance_duplicate INTEGER NOT NULL DEFAULT 0,
+      attendance_unmatched INTEGER NOT NULL DEFAULT 0,
+      attendance_unknown_state INTEGER NOT NULL DEFAULT 0,
+      attendance_errors INTEGER NOT NULL DEFAULT 0,
+      imported_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (device_id) REFERENCES device_configs(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_device_transfer_imports_imported_at
+      ON device_transfer_imports(imported_at DESC);
+
     CREATE INDEX IF NOT EXISTS idx_device_created ON sync_logs(device_id, created_at);
 
     CREATE TABLE IF NOT EXISTS sync_queue (
@@ -260,6 +287,8 @@ function runMigrations() {
   // Backward-compatible upgrades for databases created before Phase A.
   ensureColumn('employees', 'archived_at', 'TEXT');
   ensureColumn('device_configs', 'auto_sync_enabled', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('device_configs', 'connection_mode', "TEXT NOT NULL DEFAULT 'local'");
+  ensureColumn('device_configs', 'transfer_key', 'TEXT');
   ensureColumn('attendance_records', 'device_id', 'INTEGER');
   ensureColumn('attendance_records', 'device_model', 'TEXT');
   ensureColumn('attendance_records', 'device_serial', 'TEXT');
@@ -268,6 +297,10 @@ function runMigrations() {
   ensureColumn('attendance_audit_log', 'actor_username', 'TEXT');
   ensureColumn('attendance_audit_log', 'actor_session_id', 'INTEGER');
   getDb().exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_device_configs_transfer_key
+      ON device_configs(transfer_key)
+      WHERE transfer_key IS NOT NULL;
+
     CREATE UNIQUE INDEX IF NOT EXISTS idx_attendance_ingest_key
       ON attendance_records(ingest_key)
       WHERE ingest_key IS NOT NULL;

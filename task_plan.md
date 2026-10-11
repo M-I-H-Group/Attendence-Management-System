@@ -4,7 +4,7 @@
 Deliver a verified Windows Desktop application with secure remote-K40 capability implemented, while deferring public relay hosting and real cross-network rollout.
 
 ## Next Step
-Build and install Desktop 0.3.3 on the remote PC, then verify that Test and Pull Logs run only through the paired office Gateway.
+Build/install Desktop 0.3.4 on the two PCs, export a real K40 package on the office PC, then import it on the other PC and compare the user/log counts with the terminal.
 
 ## Current Phase
 Phase 4 - Real environment verification
@@ -55,6 +55,15 @@ Phase 4 - Real environment verification
 - [x] Run focused checks, full verification, and rebuild the installer if all gates pass
 - **Status:** complete
 
+### Phase 7: Offline device-data transfer
+- [x] Confirm which K40 datasets the current connector can read safely
+- [x] Define a versioned, bounded export package and validation contract
+- [x] Add office-PC export and receiving-PC preview/import flows
+- [x] Reuse raw-event staging so repeated imports do not duplicate attendance
+- [x] Add regression tests, UI states, and operator documentation
+- [x] Run the complete Desktop verification gate on supported Node 22
+- **Status:** complete (physical K40 transfer remains an environment smoke test)
+
 ### Deferred: Public remote rollout
 - [ ] Deploy relay behind public WSS with persistent state
 - [ ] Test two installed Desktop applications on separate internet connections
@@ -70,6 +79,7 @@ Phase 4 - Real environment verification
 | Defer public hosting | The current priority is the Desktop application; localhost end-to-end coverage will validate the software path without choosing infrastructure. |
 | Make the Tailscale test path GUI-managed | The office user should not need Node.js, repository files, or PowerShell; the app may invoke an installed Tailscale client through a narrow fixed command surface. |
 | Hide local K40 controls in remote-PC mode | A remote PC cannot reach an office `192.168.x.x` address directly; exposing those controls caused misleading failures instead of using the paired Gateway. |
+| Add offline transfer without copying the whole AMS database | A portable device-data package can remove the live-connection dependency while preserving each installation's users, authentication, settings, and historical data. |
 
 ## Errors Encountered
 | Error | Resolution |

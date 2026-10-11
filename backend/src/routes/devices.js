@@ -1,6 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const ctrl = require('../controllers/deviceController');
+const deviceDataBody = express.raw({
+  type: 'application/vnd.mih.ams-device-data+json',
+  limit: '25mb',
+});
 
 router.get('/devices', ctrl.listDevices);
 router.get('/devices/bridge/status', ctrl.bridgeStatus);
@@ -14,8 +18,12 @@ router.post('/devices/:id/disconnect', ctrl.disconnectDevice);
 router.get('/devices/:id/status', ctrl.deviceStatus);
 router.get('/devices/:id/info', ctrl.deviceInfo);
 router.get('/devices/:id/pull-logs', ctrl.pullLogsFromDevice);
+router.post('/devices/:id/data-transfer/export', ctrl.exportDeviceData);
 router.post('/devices/:id/sync-to-db', ctrl.syncLogsToDatabase);
 router.get('/devices/:id/sync-status', ctrl.getAutoSyncStatus);
 router.post('/devices/:id/auto-sync', ctrl.toggleAutoSync);
+router.post('/device-data-transfer/preview', deviceDataBody, ctrl.previewDeviceData);
+router.post('/device-data-transfer/import', deviceDataBody, ctrl.importDeviceData);
+router.get('/device-data-transfer/imports', ctrl.listDeviceDataImports);
 
 module.exports = router;

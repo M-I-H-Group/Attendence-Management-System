@@ -288,6 +288,33 @@ Pull progress is transient. The office Gateway forwards only progress for the
 active request, the relay delivers it only to the authorized requesting Desktop,
 and the relay does not persist it.
 
+### Offline device-data transfer
+
+Status: implemented as a connection-independent fallback for Web and Desktop.
+
+The **Data Transfer** workspace lets an office operator export one versioned
+`.ams-device-data.json` file after a fresh device pull. The package contains:
+
+- sanitized terminal users (ID, display name, privilege, and card number)
+- non-sensitive AMS employee-code/name mapping hints when available
+- raw attendance events needed by the existing idempotent ingest pipeline
+- source-device metadata, export time, schema version, and SHA-256 integrity checksum
+
+It deliberately excludes fingerprint templates, terminal PINs/passwords, AMS
+login data, settings, and the AMS SQLite database. The current `zkteco-js`
+connector does not expose a supported portable fingerprint/database backup.
+
+On another AMS installation, the operator previews counts before importing.
+Known employee codes are linked or recreated, device-only users require an
+explicit opt-in before new employee records are generated, and unresolved
+punches remain in durable raw-event staging. Re-importing the same file uses the
+same device identity and ingest keys, so it does not duplicate attendance.
+
+Imported sources are stored as inactive offline device identities. They never
+auto-connect to the copied office LAN address and do not appear in the normal
+physical Devices workspace. A separate import-history table records counts and
+outcomes without retaining another copy of the transfer file.
+
 ### Desktop-only end-to-end validation
 
 The automated localhost integration uses two independent Ed25519 installation

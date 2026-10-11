@@ -485,6 +485,15 @@ class DesktopApi {
     if (verb === 'GET' && path === '/devices') {
       return invokeController(deviceController.listDevices, context);
     }
+    if (verb === 'POST' && path === '/device-data-transfer/preview') {
+      return invokeController(deviceController.previewDeviceData, context);
+    }
+    if (verb === 'POST' && path === '/device-data-transfer/import') {
+      return invokeController(deviceController.importDeviceData, context);
+    }
+    if (verb === 'GET' && path === '/device-data-transfer/imports') {
+      return invokeController(deviceController.listDeviceDataImports, context);
+    }
     if (verb === 'GET' && path === '/devices/bridge/status') {
       return invokeController(deviceController.bridgeStatus, context);
     }
@@ -510,6 +519,10 @@ class DesktopApi {
     routeParams = matchPath(path, '/devices/:id/pull-logs');
     if (routeParams && verb === 'GET') {
       return invokeController(deviceController.pullLogsFromDevice, { ...context, params: routeParams });
+    }
+    routeParams = matchPath(path, '/devices/:id/data-transfer/export');
+    if (routeParams && verb === 'POST') {
+      return invokeController(deviceController.exportDeviceData, { ...context, params: routeParams });
     }
     routeParams = matchPath(path, '/devices/:id/status');
     if (routeParams && verb === 'GET') {

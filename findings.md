@@ -5,8 +5,14 @@
 - A paired Desktop on another Wi-Fi/internet connection can securely execute approved device commands through a public relay.
 - Pull Logs executes on the office Gateway and updates the office AMS database; the remote computer receives a result, not a database copy.
 - Build the Windows EXE only in the final phase.
+- Provide a simple offline alternative for a remote PC: export the readable K40 data on the office PC, move the file, preview it, and import attendance safely without requiring a live relay connection.
 
 ## Research Findings
+- The installed ZKTeco connector exposes terminal users and attendance logs, but not a portable complete K40 database image or fingerprint-template backup. The offline feature must describe its scope as users plus attendance, not as a full terminal clone.
+- The transfer package can be shared by browser and Desktop without increasing the global JSON parser limit: web requests use a dedicated authenticated 25 MB vendor media type, while the Desktop adapter carries the parsed object over Electron IPC.
+- Historical punches imported into a new employee would remain absent from organized reports if the employee starts today. The transfer importer therefore sets a newly reconstructed employee's hire date to that user's earliest exported punch date.
+- The repository already has durable `raw_device_events` staging and idempotent attendance ingest. Offline attendance imports should enter through this path rather than inserting directly into final attendance records.
+- The existing full `.db` import is intentionally first-run-only and replaces the local AMS database. It is not suitable for moving K40 data between two established installations because it would also replace authentication, settings, mappings, and unrelated records.
 - The installed Desktop currently packages backend/frontend/shared runtime code but not `relay/src`; the GUI cannot start the relay until the release staging script includes that source.
 - The Remote Access renderer already has the correct office-Gateway and remote-client controls, so the new workflow belongs in the same component rather than a separate application.
 - The secure GUI test path can keep the relay bound to `127.0.0.1:8787` and use a fixed Tailscale Serve mount (`/ams-relay`) to obtain a private `wss://<device>.<tailnet>.ts.net/ams-relay` URL.
@@ -60,6 +66,9 @@
 ## Technical Decisions
 | Decision | Rationale |
 |----------|-----------|
+| Use a dedicated Data Transfer workspace | Offline transfer is a separate operator workflow and must stay usable even when Desktop is configured only as a remote client. |
+| Import into an inactive offline device identity | Preserves device-scoped mappings and stable deduplication without ever attempting the copied office LAN address. |
+| Reconstruct only mapped employees by default | Exported employee-code hints are deterministic; device-only users require explicit opt-in to avoid silent duplicate people. |
 | Phase 1 fixes deadline consistency before adding features | False failure/unknown outcome is a correctness risk for the user's primary remote Pull Logs workflow. |
 | Do not copy attendance data through the relay | Existing architecture intentionally keeps business data in the office AMS database. |
 | Forward transient progress through the existing signed command correlation | Reuses request authorization, keeps the relay stateless for attendance data, and prevents a second operation system. |
