@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-changes-'));
 process.env.AMS_DB_PATH = path.join(directory, 'history-test.db');
@@ -135,4 +136,35 @@ test('bulk insert callback errors roll back every newly inserted punch', () => {
     if (called === 2) throw new Error('simulated ledger append failure');
   }), /ledger append failure/);
   assert.equal(db.prepare("SELECT COUNT(*) AS total FROM attendance_records WHERE check_time IN ('2026-10-11 08:01:00', '2026-10-11 17:01:00')").get().total, 0);
+});
+
+
+test('pre-Phase-12 database fixture upgrades old audit schema without deleting history', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-old-history-'));
+  const fixturePath = path.join(dir, 'legacy.db');
+  const script = `
+    const assert = require('node:assert/strict');
+    const { initDatabase, getDb } = require('./src/config/database');
+    const { runMigrations } = require('./src/services/migrations');
+    const change = require('./src/repositories/attendanceChangeRepository');
+    (async () => {
+      const db = await initDatabase();
+      db.exec("CREATE TABLE attendance_audit_log (id INTEGER PRIMARY KEY, attendance_record_id INTEGER, employee_id INTEGER, action TEXT, reason TEXT, before_json TEXT, after_json TEXT, metadata_json TEXT, created_at TEXT)");
+      db.prepare("INSERT INTO attendance_audit_log (id, attendance_record_id, employee_id, action, reason, before_json, created_at) VALUES (5, 19, 3, 'delete', 'Old removal', ?, '2026-10-05 11:00:00')").run(JSON.stringify({ check_time: '2026-10-04 09:00:00' }));
+      runMigrations();
+      assert.equal(change.listByRecord(19).pagination.total, 1);
+      assert.equal(change.listByEmployeeDate(3, '2026-10-04').events[0].event_uid, 'legacy-audit:5');
+      runMigrations();
+      assert.equal(change.listByRecord(19).pagination.total, 1);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM attendance_audit_log').get().n, 1);
+      assert.throws(() => db.prepare('DELETE FROM attendance_audit_log').run(), /immutable/);
+    })().catch(e => { console.error(e); process.exitCode = 1; });
+  `;
+  const run = spawnSync(process.execPath, ['-e', script], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, AMS_DB_PATH: fixturePath, NODE_ENV: 'test' },
+    encoding: 'utf8',
+    timeout: 20000,
+  });
+  assert.equal(run.status, 0, [run.stdout, run.stderr].join('\n'));
 });
