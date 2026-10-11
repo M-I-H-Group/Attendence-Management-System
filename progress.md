@@ -1,3 +1,12 @@
+## Session: 2026-10-11 — Phase 13.4/13.5 insert-only backend and recovery gate (new tests unverified)
+
+- User's isolated `E:\\AMS-phase13` full Node v22.23.3 verification passed (127 backend, 25 Desktop, 9 Relay, frontend lint/build, Bridge build) at commit `7d9e7d5`. This was **before** the latest work.
+- Added tamper-resistant preview confirmation token, explicit trusted-key/fingerprint check, operator reason and new-employee approvals, atomic add-missing merge, UID-based slot remapping, transfer ledgers and immutable audit provenance.
+- Added durable unique pre-import snapshot, disk checksum verification and an offline independent SQLite integrity check. Snapshot failures stop imports before transaction; no live restore controls.
+- Added cross-installation, replay/changed-key, rollback and snapshot regression tests; tightened nested secret and timestamp validators.
+- Current development boundary: code is internal to backend modules, with no HTTP route or operator approval GUI. `preview.import_allowed` is deliberately always false. PR #5 stays draft.
+- **Outstanding:** run Node22 focused `backend/test/recordsTransferImport.test.js`, updated envelope tests and full `npm run verify:all`, fix any failures; review UX at 390/768/1024/1440, develop guarded controller/trust UI only after green results. No access to original database.
+
 ## Session: 2026-10-11 — Screenshot toolbar fix and Phase 13 draft foundation
 
 - Screenshot review found Records toolbar date controls wrapping into Department / Employee / Export labels in All Dates mode; fixed by separating presets/date inputs/filter-action rows, hiding blank date pickers for All Dates, and adding Custom Range to reveal date input. Phase 12 branch commit `ce95cb5`; browser visual test and new frontend build remain pending.

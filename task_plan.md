@@ -124,11 +124,14 @@ The detailed dependency order, vertical slices, target files, acceptance criteri
 - [ ] Define a versioned, bounded `.ams-records` package with source identity/signature, checksum, timezone/calculation metadata, employees/departments, current attendance entries, day statuses, slot references by portable ID, and correction provenance
 - [ ] Explicitly exclude passwords, sessions, fingerprints, device credentials, organization settings, and unnecessary contact data
 - [ ] Build preview-only conflict classification: employee-code mismatch, inactive employee, exact semantic duplicate, already imported, changed same-origin record, timezone/settings mismatch, and source deletions
-- [ ] Implement insert-only, idempotent merge in one transaction with an immutable package/item ledger; never overwrite or delete destination records automatically
-- [ ] Re-map employee/department and slot references safely, then resync only affected employees/date ranges
-- [ ] Create a required backend-side pre-import snapshot for web and Desktop; fail closed when the snapshot cannot be created
-- [ ] Add service/controller tests for tampering, replay, conflicts, rollback, partial selection, local-ID remapping, and bounds
-- **Status:** 13.1 identity and 13.2 signed export + 13.3 read-only preview implemented in draft PR; backend tests authored but not executed; 13.4–13.5 import/backup intentionally locked
+- [x] Implement draft service-only, insert-only, idempotent merge in one transaction with immutable package/item ledger; never overwrite/delete destination records
+- [x] Re-map employee/department and slot references in draft service; resync affected employees after commit
+- [x] Implement required durable SHA-256-verified pre-import SQLite snapshot; add isolated read-only integrity check
+- [x] Author cross-installation service tests for signing, tampering, replay, changed keys, rollback, employee approvals, local-ID remapping, and backup failures
+- [ ] Execute newly authored full Node 22 suite and fix failures before integration
+- [ ] Implement authenticated source-trust approval and controller routes; test that users cannot self-assert actor or trust
+- [ ] Extend selection/conflict/warnings test matrix; add operator-friendly UI in Phase 14
+- **Status:** 13.1–13.5 internal backend foundation drafted in PR #5; 127/127 prior tests passed before latest changes; new import tests pending; HTTP import and UI remain disabled
 
 ### Phase 14: Simple Records Transfer UI
 - [ ] Keep one sidebar `Data Transfer` destination with compact `Device data` and `AMS records` tabs

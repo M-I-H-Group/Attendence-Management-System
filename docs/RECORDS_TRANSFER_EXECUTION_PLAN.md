@@ -224,6 +224,19 @@ Phase 12 commit gates:
 - **Current verification:** JavaScript syntax review only. Node 22 backend/frontend suite and UI screenshot fix are pending after the latest changes. Do NOT apply migrations to the operator's primary `E:\\AMS\backend\data\ams.db`; use a separately copied validation database or fresh temporary test database.
 - **Issue from user screenshot:** Phase 12 toolbar now uses separate responsive rows for date presets, conditional date pickers, filters and actions. All Dates hides empty date pickers; Custom Range reveals them. Visual acceptance pending.
 
+## Phase 13.4–13.5 service implementation (draft, not yet verified; 2026-10-11)
+
+- **Prior verified checkpoint:** user completed `npm run verify:all` on isolated `E:\\AMS-phase13` using Node v22.23.3. All 127 backend tests, 25 Desktop tests, 9 Relay tests, frontend lint/build and Bridge build passed. This precedes the new importer modules.
+- New `recordsTransferBackup.js`: saves and verifies a unique durable SQLite image before import, with optional `AMS_RECORDS_BACKUP_DIR`. A separate offline integrity check reads the snapshot without replacing the live database. Never deletes older snapshots or restores automatically.
+- New internal `recordsTransferImportService.js`: validates signed package + trusted source + exact preview token + fingerprint + authenticated operator identity + reason + explicit new-employee approvals; rejects conflicts, altered origins and changed source keys. Creates one verified snapshot before a single SQLite transaction.
+- Transaction inserts only missing departments, approved new employees, new punches, missing day status and slot corrections. Uses portable origin UIDs for destination selection mapping; creates append-only destination audit/change events and per-origin/package ledgers. **Existing punches/statuses/selections and source deletions are never modified or removed**.
+- Source actors are preserved only as provenance metadata; the importing authenticated actor is the destination actor. A failed event/slot/item/ledger write rolls back all package mutations. Exact package replay is a no-op; repeat origins are skipped.
+- Derived sandwich/absence summaries are recalculated only after a successful commit; a refresh error becomes an explicit non-transactional warning.
+- Tightened package field/date/time/provenance validation to reject malformed or private nested fields even from trusted signing keys.
+- New cross-installation tests simulate different local numeric IDs, signed export/import, trusted-source approvals, duplicate and changed-origin handling, untrusted/mismatched signing key, snapshot proof, forced missing snapshot and mid-import rollback.
+- **Safety status:** backend-only service methods. No HTTP export, trust-approval, preview/import endpoints or Desktop/UI import controls. `preview.import_allowed` remains `false`. Source trust can only be injected within tests; no production operator authorization workflow is shipped.
+- **Next gate:** Node 22 focus tests and `verify:all` on **fresh temporary AMS_DB_PATH only**, then authenticated transport/UI design. Do not run any new import against `E:\\AMS\backend\data\ams.db` or installed Desktop DB.
+
 ## Phase 13 — Portable AMS Records transfer foundation
 
 ### Slice 13.1: Stable identities and schema

@@ -2542,3 +2542,7 @@ Expected: Node 22.12+ (under 23), 3 presentation tests passed, exit code 0 from 
 - Portable Node v22.23.3 in `E:\\AMS-phase12`, branch head `78f3c8a` at test run: backend **114/114**, frontend lint **0 issues**, Vite build **successful**, `verify:all` **passed** (Desktop 25/25; Relay 9/9; Bridge bundle successful).
 - New Records visibility tests **3/3 passing**. Source reviewed but no production/operator database evidence gathered.
 - Blockers before merge: browser AD/BS controls, Add Record/formatted actions, History UX, imported records read-only inspection, and original E:\\AMS worktree change reconciliation; keep PR #4 draft.
+
+## 2026-10-11 — Phase 13.4/13.5 internal backend draft
+
+Prior Phase 13 checkpoint green on Node 22 (127 backend tests, all frontend/Desktop/Relay/Bridge gates); additional internal insert-only Records transfer service, durable mandatory snapshot, independently readable rollback image, immutable provenance and failure-injection tests have since been committed. **These new tests are not yet run.** No exposed HTTP import route, trust-management route, or GUI. Exact source trust is not inferred from valid signatures. Source and destination local numeric IDs are never copied. Keep PR #5 draft, original AMS DB untouched, and complete cross-installation verification before any import rollout.
