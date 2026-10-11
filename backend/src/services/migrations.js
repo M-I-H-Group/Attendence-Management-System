@@ -123,6 +123,48 @@ function runMigrations() {
       SELECT RAISE(ABORT, 'attendance audit log is immutable');
     END;
 
+    -- Phase 12: append-only change history. Existing attendance_audit_log is retained.
+    CREATE TABLE IF NOT EXISTS attendance_change_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_uid TEXT NOT NULL UNIQUE,
+      entity_type TEXT NOT NULL CHECK(entity_type IN ('attendance_record', 'day_status', 'slot_selection')),
+      entity_key TEXT NOT NULL,
+      employee_id INTEGER,
+      attendance_record_id INTEGER,
+      action TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      before_json TEXT,
+      after_json TEXT,
+      metadata_json TEXT,
+      date_before TEXT,
+      date_after TEXT,
+      actor_user_id INTEGER,
+      actor_username TEXT,
+      actor_session_id INTEGER,
+      source_instance_id TEXT,
+      source_event_uid TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_att_change_record
+      ON attendance_change_events(attendance_record_id, created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_att_change_employee_day
+      ON attendance_change_events(employee_id, date_before, date_after, created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_att_change_employee_after
+      ON attendance_change_events(employee_id, date_after, created_at DESC, id DESC);
+
+    CREATE TRIGGER IF NOT EXISTS trg_att_change_no_update
+    BEFORE UPDATE ON attendance_change_events
+    BEGIN
+      SELECT RAISE(ABORT, 'attendance change events are immutable');
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_att_change_no_delete
+    BEFORE DELETE ON attendance_change_events
+    BEGIN
+      SELECT RAISE(ABORT, 'attendance change events are immutable');
+    END;
+
     CREATE TABLE IF NOT EXISTS holidays (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
@@ -305,6 +347,9 @@ function runMigrations() {
       ON attendance_records(ingest_key)
       WHERE ingest_key IS NOT NULL;
   `);
+
+  // Legacy update/delete evidence is copied, never altered. Repeated startups are safe.
+  require('../repositories/attendanceChangeRepository').backfillLegacyAudit();
 
   // Seed default settings if empty
   const count = getDb().prepare('SELECT COUNT(*) as cnt FROM system_settings').get();
