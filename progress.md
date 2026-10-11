@@ -2,6 +2,8 @@
 
 ## Session: 2026-10-11 — Phase 11 Records UI and trust implementation
 
+- User worktree verification on 2026-10-11: the isolated worktree was created successfully; `frontend test:records` passed 3/3 and backend tests passed 105/105 on Node 24.19.0 (unsupported runtime). Frontend lint and Vite build failed on an Export button `disabled` JSX expression from Phase 11; corrected in commit `8457c1c`. Re-run required; **not yet verified green**. `npm ci` emitted npm audit warnings (frontend: 2 high; backend: 5 moderate, 5 high, 1 critical), which require separate triage without blind `npm audit fix --force`.
+
 - Branch: `feature/records-phase11-trust-ux`; branched from `feature/desktop-portless-foundation`.
 - Inspected the pushed 513-line execution runbook, Records code, report exporter, project docs, Node scripts, and branch divergence from master.
 - Committed presentation terminology / source provenance / three-month date helpers and 3 focused tests.

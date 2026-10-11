@@ -2505,7 +2505,7 @@ Remaining release verification:
 
 **Files changed:** `frontend/src/pages/Attendance.jsx`, `frontend/src/utils/recordsPresentation.js`, `frontend/test/recordsPresentation.test.mjs`, `frontend/package.json`, `backend/src/controllers/reportController.js`, and planning/status docs.
 
-**Verification:** Not yet performed on this environment (GitHub source edits only). No Node, browser, SQLite, Electron, or device runtime verification has run for these changes. CI must not be assumed green. User to run:
+**Verification:** User worktree run on Node 24.19.0 passed frontend presentation tests 3/3 and backend tests 105/105, but frontend lint/build hit a JSX Export button syntax defect, corrected in commit `8457c1c`. Rerun pending under supported Node 22. Security audit warnings remain to triage separately. Earlier note: GitHub edits themselves were not runtime-verified. No Node, browser, SQLite, Electron, or device runtime verification has run for these changes. CI must not be assumed green. User to run:
 ```powershell
 cd E:\AMS
 git fetch origin
