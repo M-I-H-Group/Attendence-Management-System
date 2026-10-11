@@ -1,3 +1,12 @@
+## Session: 2026-10-11 — Phase 16 post-remediation audit JSON confirmed
+
+- Operator uploaded sanitized report `ams-audit-2026-10-11T17-01-42-974Z.json` on Node **v22.23.3** from an isolated local `E:\\AMS-phase16` worktree with five locally modified manifest/lockfiles.
+- Audits now report **zero critical/high production advisories for all six workspaces**. Residual Backend production: 2 moderate (`exceljs`, `uuid`), Desktop production: same 2 moderate. All other production: 0.
+- Backend all-deps: 3 high (`braces`, `chokidar`, `nodemon`) are a dev-only watcher cascade and marked breaking for automatic remediation; 2 moderate (`exceljs`, `uuid`). Desktop all: 10 moderate, 8 packaging/tooling; Bridge all: 8 moderate packaging/tooling. npm marks ExcelJS/UUID automatic fixes breaking.
+- Operator's **post-local-change** supported Node22 verification passed (Backend 140/140, frontend Records 8/8, lint/build, Desktop 25/25, Relay 9/9, Bridge build), with disposable AMS_DB_PATH, clean `git diff --check`. All five modified files remain **UNCOMMITTED**, so these test/audit results do not yet represent the remote PR branch head.
+- Next: narrow five-file commit/push without reset or blind auto-upgrades, CI, explicit ExcelJS/UUID moderate risk disposition, synthetic Web/Desktop transfer UI acceptance and original dirty checkout reconciliation. No merge, installer or live data changes.
+
+
 ## Session: 2026-10-11 — Phase 16 exact production audit triage and guarded fix script
 
 - Operator supplied the sanitized `ams-audit-2026-10-11T15-29-23-510Z.json` from all 12 npm audit modes. Backend production **critical: proxy-addr**, **high: brace-expansion and engine.io**, **moderate: body-parser, express, qs, exceljs, uuid**. Frontend production **high: axios**. Desktop production **moderate: exceljs, uuid**. All root/Relay/Bridge production counts zero. Dev-only audit findings tracked separately.

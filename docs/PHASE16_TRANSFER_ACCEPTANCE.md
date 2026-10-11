@@ -1,6 +1,6 @@
 # AMS Phase 16 — transfer acceptance and dependency audit
 
-**Status (2026-10-11):** Phase 16 automated verification **PASS on supported Node v22.23.3**: backend 140/140, frontend Records 8/8, frontend lint/build, Desktop 25/25, Relay 9/9, Bridge build and diff check. Twelve earlier full/production npm audits completed. **Package-specific vulnerability remediation and manual Web/Desktop acceptance still pending.**
+**Status (2026-10-11):** Phase 16 automated verification **PASS on supported Node v22.23.3**: backend 140/140, frontend Records 8/8, frontend lint/build, Desktop 25/25, Relay 9/9, Bridge build and diff check. Twelve earlier full/production npm audits completed. **Verified local remediation clears critical/high production advisories, but its five-file commit/push, moderate disposition and manual Web/Desktop acceptance still pending.**
 **Branch:** `feature/records-phase16-acceptance-gates`, based on Phase 15's user-verified
 140/140 backend, 25/25 Desktop, 9/9 Relay, clean frontend/Bridge gates.
 **Not a merge, installer or deployment authorization.**
@@ -161,6 +161,48 @@ permitted ranges if npm can resolve them.
 the current tests. Develop a separate tested solution and explicit decision,
 not a blanket `npm audit fix --force`.
 
+### Verified post-remediation audit: LOCAL uncommitted lockfiles (2026-10-11)
+
+The operator supplied `ams-audit-2026-10-11T17-01-42-974Z.json`,
+generated on supported **Node v22.23.3** from five modified local dependency
+files. This report is **not** from the current GitHub PR head: the five modified
+manifests/lockfiles have **not been committed or pushed** as of this checkpoint.
+
+| Workspace | All-dependencies results | Production-only results |
+| --- | --- | --- |
+| Root | 0 findings | 0 |
+| Backend | **3 high** (`nodemon`, `chokidar`, `braces`), **2 moderate** (`exceljs`, `uuid`) | 2 moderate (`exceljs`, `uuid`), **0 critical/high** |
+| Frontend | 0 | 0 |
+| Desktop | 10 moderate (8 packaging/tooling-chain + `exceljs`/`uuid`) | 2 moderate (`exceljs`, `uuid`), **0 critical/high** |
+| Relay | 0 | 0 |
+| Bridge | 8 moderate (packaging/tooling-chain) | 0 |
+
+The backend high advisory cascade originates in the *development-only*
+`nodemon → chokidar → braces` chain. npm marks its automatic remediation
+as semver-major, and it is absent from the production-only tree. The remaining
+production advisory cascade originates in `exceljs@4.4.0 → uuid@8.3.2`;
+npm marks both as semver-major fixes and there is no automatically safe
+replacement. Desktop `electron-builder`/packaging advisories are likewise
+development-only according to the reported production audit.
+
+The operator also verified the **local** five-file remediation candidate on
+Node 22 with `npm ci` (root/backend/frontend), then `verify:all`: backend
+140/140, Records frontend 8/8, Desktop 25/25, Relay 9/9, lint and frontend
+build, Bridge build all passed; `git diff --check` passed. **No test suite
+covers every Electron installer and manual UI route.**
+
+Next security change is a **restricted commit of exactly five already-tested
+local files** (`package-lock.json`, `backend/package.json`,
+`backend/package-lock.json`, `frontend/package.json`,
+`frontend/package-lock.json`) after status review and supported Node 22
+recheck, followed by post-push CI and manual acceptance.
+
+Before deployment, explicitly document an owner-reviewed decision to
+(a) retain ExcelJS/UUID moderate advisories with concrete exposure controls
+and scheduled replacement, or (b) implement and test a supported report
+writer/replacement separately. Do **not** force a UUID major override or
+upgrade Electron packaging tools as part of this already-green patch.
+
 ### Supported runtime follow-up
 
 The initial Phase 16 run used unsupported Node v24.19.0. A follow-up run with the official portable **Node v22.23.3** completed successfully: 140/140 backend, 8/8 frontend Records, 25/25 Desktop, 9/9 Relay, lint/build and Bridge build, plus clean diff. The supported-runtime verification requirement is now satisfied; manual transfer walkthrough and critical/high advisory remediation are **not** satisfied.
@@ -271,8 +313,8 @@ Never use the production Desktop DB to test imported packages.
 ## 6. Exit criteria
 
 - [x] Phase 16 tests and full Node22 `verify:all` pass (operator's Node v22.23.3 log).
-- [ ] Root + five application npm audits obtained; high/critical risks reviewed
-      and either remediated or explicitly accepted with a documented basis.
+- [x] Root + five application full/production audits obtained; local five-file remediation candidate clears all production critical/high advisories (commit/push/CI still pending).
+- [ ] Residual moderate ExcelJS/UUID and development-only advisories disposition documented and approved.
 - [ ] Synthetic source -> destination Web transfer passes all controls.
 - [ ] Native development Desktop import/history passes on isolated DB.
 - [ ] AD/BS, four viewport widths, keyboard interaction and both transfer tabs

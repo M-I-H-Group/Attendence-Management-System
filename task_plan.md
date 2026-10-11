@@ -4,7 +4,7 @@
 Deliver a verified Windows Desktop AMS with reliable local/remote K40 workflows, trustworthy and usable Records, and a safe offline way to merge AMS attendance between established installations while deferring public relay hosting.
 
 ## Next Step
-Phase 16: run the newly committed transfer-readiness tests, full Node22 `verify:all`, six-workspace non-destructive npm security audits, and synthetic Web/Desktop transfer acceptance. Follow `docs/PHASE16_TRANSFER_ACCEPTANCE.md`. Preserve original E:\\AMS state and do not merge or deploy.
+Phase 16: safely commit the five locally verified lockfile/manifest changes; run CI and inspect residual moderate audit risks; complete synthetic Web/Desktop transfer acceptance. `verify:all` and production critical/high advisory removal have passed locally on supported Node22. Follow `docs/PHASE16_TRANSFER_ACCEPTANCE.md`. Preserve original E:\\AMS data; no release or merge.
 
 ## Current Phase
 Phase 11 - implementation committed on feature/records-phase11-trust-ux; **verification pending**
@@ -173,7 +173,9 @@ The detailed dependency order, vertical slices, target files, acceptance criteri
 - [x] Collect npm full + production audit findings across 6 workspaces (12 audits; collector completed)
 - [x] Receive operator's sanitized npm audit JSON and identify exact production advisories: backend proxy-addr critical; brace-expansion/engine.io high; frontend axios high; backend + Desktop ExcelJS/UUID moderate and breaking-change flagged
 - [x] Commit guarded isolated Node22 lockfile remediation script for compatible critical/high fixes; no automatic commits or unsafe major upgrades
-- [ ] Run remediation script locally, obtain fresh sanitized audit and full regression, review resulting lockfile changes, then commit intentionally only if safe
+- [x] Run local targeted remediation and full Node22 regression: 140/140 backend, 8/8 frontend Records, 25/25 Desktop, 9/9 Relay, lint/build/Bridge; new audit clears **all production critical/high**
+- [ ] Commit/push ONLY five reviewed local manifest/lockfile changes, then verify PR CI and post-commit audit
+- [ ] Complete residual moderate ExcelJS/UUID exposure review and explicit owner disposition
 - [ ] Decide ExcelJS/UUID breaking-path remediation separately and validate report output
 - [ ] Verify signed synthetic Web source -> destination, bad fingerprints/passwords, replay, corrections and history
 - [ ] Test native development Desktop import with a third disposable database
