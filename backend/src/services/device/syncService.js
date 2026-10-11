@@ -455,6 +455,7 @@ async function processDeviceLogs(logs, deviceConfig, settings, {
         db().exec('COMMIT');
       } catch (error) {
         try { db().exec('ROLLBACK'); } catch (_) {}
+        error.committedDeviceImportBatches = Math.floor(start / atomicChunkSize);
         throw error;
       }
       // Do not emit attendance events or advance counters for rolled-back
