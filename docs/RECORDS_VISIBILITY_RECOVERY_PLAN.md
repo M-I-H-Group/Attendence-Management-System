@@ -16,7 +16,7 @@
 - [x] Add an **optional read-only** local DB inspector; do not open a real database unless the operator explicitly supplies its path.
 
 ## Verification and remaining gates
-- [ ] Supported Node 22: `npm --prefix frontend run lint`, `npm --prefix frontend run build`, `npm --prefix backend test`, `npm run verify:all`.
+- [x] Supported Node v22.23.3 verified in the isolated `E:\\AMS-phase12` worktree: backend 114/114 passed, frontend lint 0 warnings/0 errors, frontend Vite production build passed, full `npm run verify:all` passed (Desktop 25/25, Relay 9/9, Bridge build passed).
 - [ ] In a fresh, disposable `AMS_DB_PATH`: import/create an employee **with zero punches**; verify no fabricated attendance; add a backdated punch and confirm default Records/Punch Details shows it.
 - [ ] Verify filters Today and All Dates, employee/department selection, pagination; use the `View imported records` deep link from Data Transfer and ensure its explicit date range is respected.
 - [ ] Check Formatted empty state distinguishes no punches from a filter; test 93-day max range; ensure contextual Add Time and Change Time work with audit reason; test AD/BS switch via Settings.

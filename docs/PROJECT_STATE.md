@@ -2535,3 +2535,10 @@ Expected: Node 22.12+ (under 23), 3 presentation tests passed, exit code 0 from 
 - Focused Phase 12 history regression passed **6/6** and frontend Records presentation regression passed **3/3** on portable Node v22.23.3. First full `verify:all` reached backend **109/111**: the two blockers were an isolated legacy actor-audit fixture that created only the pre-Phase-12 audit table, and the auth integration health waiter exhausting its ~15s startup budget under full-suite contention. The fixture now includes/asserts the immutable history row, and the auth test keeps a bounded 30s health wait with a 45s test timeout. Full rerun pending.
 - Phase 11 `verify:all` had passed on Node v22.23.3 (backend 105, Desktop 25, Relay 9, frontend lint/build, Bridge build) before this branch was created.
 - Original E:\\AMS working tree and temporary operator database are not modified; no production DB, transfer engine, or installer changes. Draft review and user-side Node 22 verification required before integration.
+
+
+## Phase 12 operator verification, 2026-10-11
+
+- Portable Node v22.23.3 in `E:\\AMS-phase12`, branch head `78f3c8a` at test run: backend **114/114**, frontend lint **0 issues**, Vite build **successful**, `verify:all` **passed** (Desktop 25/25; Relay 9/9; Bridge bundle successful).
+- New Records visibility tests **3/3 passing**. Source reviewed but no production/operator database evidence gathered.
+- Blockers before merge: browser AD/BS controls, Add Record/formatted actions, History UX, imported records read-only inspection, and original E:\\AMS worktree change reconciliation; keep PR #4 draft.

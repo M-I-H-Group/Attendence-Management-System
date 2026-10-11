@@ -115,7 +115,8 @@ The detailed dependency order, vertical slices, target files, acceptance criteri
 - [ ] Verify full Node 22 `npm run verify:all`, frontend lint/build, and browser/Desktop History workflows
 - [ ] Reconcile original working tree changes and Phase 11 PR merge gate before integrating Phase 12
 - [x] Address Records visibility, duplicate manual actions and AD/BS controls in the Phase 12 draft branch, with separate recovery runbook
-- [ ] Verify all-records discovery, the new read-only diagnostic tests, and the Formatted date/user interactions before considering merge
+- [x] Backend all-records discovery and read-only diagnostic tests passed (114/114 suite), frontend lint/build passed, and `verify:all` passed in Node 22
+- [ ] Manually verify imported punch visibility, Formatted date/user interactions, History UI and original worktree before merging
 - **Status:** implementation committed on isolated branch; tests and visual checks pending; do not merge
 
 ### Phase 13: Portable AMS Records transfer foundation

@@ -7,6 +7,16 @@
 - Full supported-runtime `verify:all` rerun remains required. No merge/deploy or Phase 13 work yet.
 # Progress Log
 
+## Operator verification 2026-10-11 — supported Node 22
+
+- User ran `git pull --ff-only` (at commit `78f3c8a`), `node -v` (v22.23.3), backend tests **114/114 passing**, frontend lint **0 warnings/0 errors**, frontend production Vite build successful, and the complete `npm run verify:all` pipeline successful.
+- `verify:all` includes backend 114/114, Desktop 25/25, Relay 9/9, frontend lint/build and Bridge bundle build, all successful; no failures or skipped tests in this run.
+- The three Records visibility regression tests passed (historical punches, pagination and read-only inspector).
+- **Not proven by automation:** imported punches in the actual user's selected local DB, AD/BS switch behavior in browser, and History modal end-to-end; visual/manual gate remains open.
+- **Avoid misleading DB comparisons:** a temporary `AMS_DB_PATH` generated afresh at each startup points to a different database. Read the exact `SQLite connected to ...` path in the **active app's** server log and diagnose only that explicitly selected existing file.
+- The app imports employee profiles independently of attendance logs, so an employee being listed does not guarantee punches were saved. Check `attendance_imported`, `attendance_unmatched`, `attendance_unknown_state`, and `attendance_errors` in the latest transfer summary before concluding records are missing.
+
+
 ## Session: 2026-10-11 — Records visibility and date UX recovery (unverified)
 
 - **Source findings:** Records previously opened on Formatted Attendance with today's date; its query only groups saved punches, so imported employees with no punches or historical punches outside the range appear missing. Device-data transfer creates/links employees separately from attendance log processing, and unmatched/unknown-state logs do not become saved punches.
