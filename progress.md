@@ -1,3 +1,13 @@
+## Session: 2026-10-11 — Screenshot toolbar fix and Phase 13 draft foundation
+
+- Screenshot review found Records toolbar date controls wrapping into Department / Employee / Export labels in All Dates mode; fixed by separating presets/date inputs/filter-action rows, hiding blank date pickers for All Dates, and adding Custom Range to reveal date input. Phase 12 branch commit `ce95cb5`; browser visual test and new frontend build remain pending.
+- Branch `feature/records-phase13-portable-foundation`, draft PR #5, based on Phase 12 screenshot fix. No merge or actual operator DB migration.
+- Added portable attendance UIDs, stable installation identity, source trust/package/item ledgers, replay guards; authored migration tests.
+- Added bounded signed Records envelope, protected signing-key file (not DB), privacy-minimized export projector, read-only preview/conflict classification; authored tamper/export/preview tests.
+- **Deliberately no live importing:** `import_allowed` is always false; no exposed HTTP export/import route. Phase 13.4 backup/atomic insert-only import and Phase 14 UI remain future work pending focused Node 22 tests.
+- Previous full `verify:all` passed at Phase 12 pre-toolbar-fix commit (114 backend, 25 Desktop, 9 Relay, frontend lint/build and Bridge), but does not validate these new commits.
+
+
 ## Session: 2026-10-11 — Phase 12 first verification follow-up
 
 - Portable Node v22.23.3 focused history tests passed 6/6; frontend Records presentation tests passed 3/3.

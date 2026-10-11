@@ -214,6 +214,16 @@ Phase 12 commit gates:
 2. Mutation coverage/API commit after transaction tests pass.
 3. History UI commit after frontend and visual checks pass.
 
+## Phase 13 implementation update (draft, not integrated; 2026-10-11)
+
+- Branch: `feature/records-phase13-portable-foundation`, based on `feature/records-phase12-immutable-history`. Phase 12 screenshot fix is inherited; neither branch has been merged.
+- **13.1 implemented, tests written:** stable immutable `attendance_records.record_uid`, idempotent existing-record backfill, stable installation ID, unique source-record and package ledgers, stored source trust state. No attendance timestamp/employee/value is modified by UID backfill.
+- **13.2 implemented as backend services, tests written:** versioned canonical `.ams-records` envelope, SHA-256 checksum and Ed25519 signature, max 93 days/16 MiB/50,000 punches/60,000 events, strict field allowlists; export projection maps slot IDs to portable UIDs, carries minimal employee identity, day status, and redacted change-history provenance, omitting auth/terminal secrets, IP and employee contacts. Private signing key file stays outside the database and never regenerates after a key loss/mismatch.
+- **13.3 implemented as read-only engine, tests written:** signature checks clearly separate **file integrity** from **source trust**; same-origin replay, altered payload UID, changed source keys, employee conflicts, semantic duplicates, timezone differences and informational tombstones are classified.
+- **13.4/13.5 are NOT implemented:** `previewRecordsImport(...).import_allowed === false` always; there are no live export/import HTTP routes or operator import GUI. Next step is authenticated authorization, durable pre-import snapshot, atomic transactional insert-only merge, source UID to destination UID remapping, and comprehensive rollback/repeat-import tests.
+- **Current verification:** JavaScript syntax review only. Node 22 backend/frontend suite and UI screenshot fix are pending after the latest changes. Do NOT apply migrations to the operator's primary `E:\\AMS\backend\data\ams.db`; use a separately copied validation database or fresh temporary test database.
+- **Issue from user screenshot:** Phase 12 toolbar now uses separate responsive rows for date presets, conditional date pickers, filters and actions. All Dates hides empty date pickers; Custom Range reveals them. Visual acceptance pending.
+
 ## Phase 13 — Portable AMS Records transfer foundation
 
 ### Slice 13.1: Stable identities and schema

@@ -128,7 +128,7 @@ The detailed dependency order, vertical slices, target files, acceptance criteri
 - [ ] Re-map employee/department and slot references safely, then resync only affected employees/date ranges
 - [ ] Create a required backend-side pre-import snapshot for web and Desktop; fail closed when the snapshot cannot be created
 - [ ] Add service/controller tests for tampering, replay, conflicts, rollback, partial selection, local-ID remapping, and bounds
-- **Status:** planned
+- **Status:** 13.1 identity and 13.2 signed export + 13.3 read-only preview implemented in draft PR; backend tests authored but not executed; 13.4–13.5 import/backup intentionally locked
 
 ### Phase 14: Simple Records Transfer UI
 - [ ] Keep one sidebar `Data Transfer` destination with compact `Device data` and `AMS records` tabs
