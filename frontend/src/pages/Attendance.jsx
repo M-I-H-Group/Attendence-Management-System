@@ -15,6 +15,7 @@ import Alert from '../components/ui/Alert';
 import { LoadingScreen } from '../components/ui/Spinner';
 import { useToast } from '../context/ToastContext';
 import FormattedAttendanceTable from '../features/attendance/FormattedAttendanceTable';
+import AttendanceHistoryPanel from '../features/attendance/AttendanceHistoryPanel';
 import { getSocket } from '../services/socket';
 import { attendanceSourceLabel, getLastThreeMonthsRange, isLastThreeMonthsPreset } from '../utils/recordsPresentation';
 
@@ -54,6 +55,7 @@ export default function Attendance() {
   const [editForm, setEditForm] = useState({ check_time: '', check_type: '', notes: '', override_reason: '' });
   const [showAdd, setShowAdd] = useState(false);
   const [showBulkMark, setShowBulkMark] = useState(false);
+  const [historyTarget, setHistoryTarget] = useState(null);
   const [error, setError] = useState('');
   const [deleteDialog, setDeleteDialog] = useState({ open: false, id: null });
   const [bulkDeleteDialog, setBulkDeleteDialog] = useState({ open: false });
@@ -1435,6 +1437,11 @@ export default function Attendance() {
                             {meta.label}
                           </span>
                         </div>
+                        <button
+                          type="button"
+                          onClick={(ev) => { ev.stopPropagation(); setHistoryTarget({ mode: 'employee', employeeId: emp.employee_id, employeeName: emp.emp_name, date }); }}
+                          className="shrink-0 rounded-md border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                        >History</button>
                         {canCorrect && emp.status !== 'not_joined' && (
                           <button
                             type="button"
@@ -1793,6 +1800,7 @@ export default function Attendance() {
                             </td>
                             <td className="td text-gray-400 text-xs">{rec.notes || '—'}</td>
                             <td className="td text-right whitespace-nowrap">
+                              <button type="button" onClick={() => setHistoryTarget({ mode: 'record', recordId: rec.id })} className="text-indigo-600 hover:underline text-sm font-medium mr-3">History</button>
                               <button onClick={() => startEdit(rec)} disabled={recordsUnsafeToEdit} className="text-blue-600 hover:underline text-sm font-medium mr-3">Edit</button>
                               <button onClick={() => handleDelete(rec.id)} disabled={recordsUnsafeToEdit} className="text-red-500 hover:underline text-sm font-medium">Delete</button>
                             </td>
@@ -1837,6 +1845,14 @@ export default function Attendance() {
         <Alert variant="warning" title="Interactive summary capped">
           This browser summary is limited to the first 5,000 punches in the selected range. Use Monthly Summary or an export for the complete dataset.
         </Alert>
+      )}
+
+      {historyTarget && (
+        <AttendanceHistoryPanel
+          key={historyTarget.mode === 'record' ? `r-${historyTarget.recordId}` : `d-${historyTarget.employeeId}-${historyTarget.date}`}
+          target={historyTarget}
+          onClose={() => setHistoryTarget(null)}
+        />
       )}
 
       <ConfirmDialog open={deleteDialog.open} title="Delete Attendance Record" message="This action will be logged in the audit trail." confirmLabel="Delete" confirmColor="red"
