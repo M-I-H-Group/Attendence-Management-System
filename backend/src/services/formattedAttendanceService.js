@@ -748,27 +748,52 @@ function saveFormattedSelection({ employeeId, date, values, actor = null }) {
     normalized[slot] = value;
   }
 
-  if (SLOT_DEFS.every(([slot]) => normalized[slot] === -1)) {
-    db().prepare('DELETE FROM attendance_slot_selections WHERE employee_id = ? AND date = ?').run(employeeId, date);
-  } else {
-    db().prepare(`
-      INSERT INTO attendance_slot_selections (
-        employee_id, date, check_in_record_id, out1_record_id, in2_record_id, out2_record_id, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
-      ON CONFLICT(employee_id, date) DO UPDATE SET
-        check_in_record_id = excluded.check_in_record_id,
-        out1_record_id = excluded.out1_record_id,
-        in2_record_id = excluded.in2_record_id,
-        out2_record_id = excluded.out2_record_id,
-        updated_at = datetime('now')
-    `).run(
-      employeeId,
-      date,
-      normalized.check_in,
-      normalized.out1,
-      normalized.in2,
-      normalized.out2
-    );
+  const before = db().prepare('SELECT * FROM attendance_slot_selections WHERE employee_id = ? AND date = ?').get(employeeId, date) || null;
+  const beforeValues = before ? {
+    check_in: Number(before.check_in_record_id),
+    out1: Number(before.out1_record_id),
+    in2: Number(before.in2_record_id),
+    out2: Number(before.out2_record_id),
+  } : { check_in: -1, out1: -1, in2: -1, out2: -1 };
+  const changed = SLOT_DEFS.some(([slot]) => beforeValues[slot] !== normalized[slot]);
+  if (changed) {
+    db().exec('BEGIN');
+    try {
+      if (SLOT_DEFS.every(([slot]) => normalized[slot] === -1)) {
+        db().prepare('DELETE FROM attendance_slot_selections WHERE employee_id = ? AND date = ?').run(employeeId, date);
+      } else {
+        db().prepare(`
+          INSERT INTO attendance_slot_selections (
+            employee_id, date, check_in_record_id, out1_record_id, in2_record_id, out2_record_id, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+          ON CONFLICT(employee_id, date) DO UPDATE SET
+            check_in_record_id = excluded.check_in_record_id,
+            out1_record_id = excluded.out1_record_id,
+            in2_record_id = excluded.in2_record_id,
+            out2_record_id = excluded.out2_record_id,
+            updated_at = datetime('now')
+        `).run(
+          employeeId,
+          date,
+          normalized.check_in,
+          normalized.out1,
+          normalized.in2,
+          normalized.out2
+        );
+      }
+    
+      const after = db().prepare('SELECT * FROM attendance_slot_selections WHERE employee_id = ? AND date = ?').get(employeeId, date) || null;
+      changeRepository.appendEvent({
+        entityType: 'slot_selection', entityKey: `slot:${employeeId}:${date}`,
+        employeeId, action: !before ? 'set' : (after ? 'update' : 'clear'),
+        reason: 'Operator changed formatted attendance slot mapping.',
+        before, after, metadata: { source: 'formatted-attendance' }, actor,
+      });
+      db().exec('COMMIT');
+    } catch (error) {
+      try { db().exec('ROLLBACK'); } catch (_) {}
+      throw error;
+    }
   }
 
   const payload = getFormattedAttendance({ from: date, to: date, employeeId });
