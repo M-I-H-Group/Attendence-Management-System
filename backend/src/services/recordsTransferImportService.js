@@ -79,6 +79,15 @@ function importVerifiedRecords(pkg, {
   }
 
   const preview = previewRecordsImport(pkg); // verifies checksum/signature; writes nothing
+  // Exact package replay is a no-op. A package ID reused with different signed
+  // bytes stays blocked by package_id_conflict.
+  if (preview.source_status === 'trusted' &&
+      preview.package_status === 'already_imported' &&
+      confirmedFingerprint === pkg.source.fingerprint) {
+    return { committed: false, already_imported: true, inserted: 0,
+      semantic_duplicates: 0, employees_created: 0, backup_verified: null,
+      affected_punches: [] };
+  }
   validateConfirmation(preview, pkg, { previewToken, confirmedFingerprint, approvedNewEmployeeCodes, acceptWarnings });
 
   // A selected source cannot impersonate a different installation or replace a
