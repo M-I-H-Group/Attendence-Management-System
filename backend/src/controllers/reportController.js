@@ -1013,7 +1013,7 @@ async function exportMonthlySummary(req, res) {
     }
 
     if (exportData !== 'organized') {
-      const rawSheet = workbook.addWorksheet('Raw Punch Log', {
+      const rawSheet = workbook.addWorksheet('Punch Details', {
         pageSetup: { orientation: 'landscape', fitToPage: true },
       });
       const rawWidths = [15, 13, 26, 20, 20, 13, 42, 10, 10, 14, 16, 18, 20];

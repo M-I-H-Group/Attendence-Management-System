@@ -16,6 +16,7 @@ import { LoadingScreen } from '../components/ui/Spinner';
 import { useToast } from '../context/ToastContext';
 import FormattedAttendanceTable from '../features/attendance/FormattedAttendanceTable';
 import { getSocket } from '../services/socket';
+import { attendanceSourceLabel, getLastThreeMonthsRange, isLastThreeMonthsPreset } from '../utils/recordsPresentation';
 
 const ICONS = {
   add: <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>,
@@ -326,17 +327,6 @@ export default function Attendance() {
     const offset = d.getTimezoneOffset();
     const local = new Date(d.getTime() - offset * 60000);
     return local.toISOString().slice(0, 16);
-  }
-
-  function getRecordStatus(rec) {
-    if (rec.check_type !== 'check_in') return null;
-    const shiftStart = settings?.shift_start || '09:00';
-    const lateThreshold = parseInt(settings?.late_threshold_minutes || '15', 10);
-    const checkTime = new Date(rec.check_time);
-    const [h, m] = shiftStart.split(':').map(Number);
-    const threshold = new Date(checkTime);
-    threshold.setHours(h, m + lateThreshold, 0, 0);
-    return checkTime > threshold ? 'late' : 'on_time';
   }
 
   function toggleSelectAll() {
@@ -684,10 +674,9 @@ export default function Attendance() {
       return;
     }
     if (preset === 'last3') {
-      const start = new Date(`${today}T00:00:00`);
-      start.setMonth(start.getMonth() - 3);
-      setCustomFrom(toDateStrLocal(start));
-      setCustomTo(today);
+      const range = getLastThreeMonthsRange(today);
+      setCustomFrom(range.from);
+      setCustomTo(range.to);
       setPeriod('custom');
       setRecordView('records');
     }
@@ -759,7 +748,8 @@ export default function Attendance() {
             const active =
               (key === 'today' && period === 'day' && date === todayLocal()) ||
               (key === 'week' && period === 'week') ||
-              (key === 'month' && period === 'month');
+              (key === 'month' && period === 'month') ||
+              (key === 'last3' && isLastThreeMonthsPreset(period, customFrom, customTo, todayLocal()));
             return (
               <button
                 key={key}
@@ -842,9 +832,9 @@ export default function Attendance() {
             onChange={(event) => setExportData(event.target.value)}
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none"
           >
-            <option value="both">Organized + Raw</option>
-            <option value="organized">Organized Only</option>
-            <option value="raw">Raw Only</option>
+            <option value="both">Daily Summary + Punch Details</option>
+            <option value="organized">Daily Summary Only</option>
+            <option value="raw">Punch Details Only</option>
           </select>
 
           <div className="relative">
@@ -890,7 +880,7 @@ export default function Attendance() {
                       <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700">Recommended</span>
                     </span>
                     <span className="mt-0.5 block text-xs leading-4 text-slate-500">
-                      Best for reviewing, filtering, sharing, and multiple organized/raw sheets.
+                      Best for reviewing, filtering, sharing, and separate daily summary and punch detail sheets.
                     </span>
                   </span>
                 </button>
@@ -912,7 +902,7 @@ export default function Attendance() {
                   <span className="min-w-0">
                     <span className="text-sm font-semibold text-slate-900">CSV (.csv)</span>
                     <span className="mt-0.5 block text-xs leading-4 text-slate-500">
-                      Plain data for imports, integrations, scripts, or other systems.
+                      External analysis or integrations only; not an AMS import file. CSV exports one view (Daily Summary unless Punch Details Only is selected).
                     </span>
                   </span>
                 </button>
@@ -989,7 +979,7 @@ export default function Attendance() {
                 onClick={() => setRecordView('records')}
                 className={tabBtn(recordView === 'records')}
               >
-                Raw Records
+                Punch Details
               </button>
               <button
                 type="button"
@@ -1009,10 +999,10 @@ export default function Attendance() {
 
             <p className="max-w-xl text-xs leading-5 text-slate-400">
               {recordView === 'formatted'
-                ? 'Editable four-slot attendance table — Auto keeps device-derived mapping, 0 explicitly leaves a slot unused, and manual slot choices never rewrite raw device punches.'
+                ? 'Editable four-slot attendance table. Auto chooses punch mappings, the crossed-circle excludes a slot, and restore returns to automatic mapping.'
                 : recordView === 'day'
                   ? 'Organized view — device mistakes like a second check-in where a check-out was intended are auto-fixed, and overtime counts only after office hours.'
-                  : 'Raw view — every punch exactly as recorded by the device, with auto-fixed and excluded entries flagged.'}
+                  : 'Punch Details include device, manual, imported and corrected entries. They are not immutable original device evidence.'}
             </p>
           </div>
 
@@ -1222,7 +1212,7 @@ export default function Attendance() {
         <div className="card !p-3 flex items-center gap-3 border-amber-200 bg-amber-50">
           <svg className="w-5 h-5 text-amber-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
           <p className="text-amber-700 text-sm flex-1">
-            {totalRepairs} mis-typed device punch{totalRepairs === 1 ? '' : 'es'} auto-fixed in this summary. View <button onClick={() => setRecordView('records')} className="underline font-semibold">Punch Records</button> to see each original entry and why it was fixed.
+            {totalRepairs} mis-typed device punch{totalRepairs === 1 ? '' : 'es'} auto-fixed in this summary. View <button onClick={() => setRecordView('records')} className="underline font-semibold">Punch Details</button> to see each original entry and why it was fixed.
           </p>
         </div>
       )}
@@ -1568,7 +1558,6 @@ export default function Attendance() {
                   <th className="th">Department</th>
                   <th className="th">Mode</th>
                   <th className="th">Type</th>
-                  <th className="th">Status</th>
                   <th className="th">
                     <button type="button" onClick={() => toggleSort(recordSort, setRecordSort, 'check_time')} aria-label={`Sort records by date and time ${sortIndicator(recordSort, 'check_time')}`} className="font-semibold hover:text-blue-700">
                       {period === 'day' ? 'Time' : 'Date & Time'} {sortIndicator(recordSort, 'check_time')}
@@ -1581,9 +1570,9 @@ export default function Attendance() {
               </thead>
               <tbody>
                 {loading ? (
-                  <tr><td colSpan="10"><LoadingScreen message="Loading records..." /></td></tr>
+                  <tr><td colSpan="9"><LoadingScreen message="Loading punch details..." /></td></tr>
                 ) : records.length === 0 ? (
-                  <tr><td colSpan="10">
+                  <tr><td colSpan="9">
                     <EmptyState
                       icon={<svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>}
                       title="No attendance records"
@@ -1591,7 +1580,6 @@ export default function Attendance() {
                   </td></tr>
                 ) : (
                   sortedRecords.map(rec => {
-                    const status = getRecordStatus(rec);
                     return (
                       <tr key={rec.id} className={`tr-hover ${selected.has(rec.id) ? '!bg-blue-50' : ''}`}>
                         {editingId === rec.id ? (
@@ -1616,7 +1604,6 @@ export default function Attendance() {
                                 <option value="ot_out">Overtime Out</option>
                               </select>
                             </td>
-                            <td className="td"><span className="text-xs text-gray-400">—</span></td>
                             <td className="td">
                               {isBs ? (
                                 <div className="flex items-center gap-1">
@@ -1627,7 +1614,7 @@ export default function Attendance() {
                                 <input type="datetime-local" value={editForm.check_time} onChange={(e) => setEditForm({ ...editForm, check_time: e.target.value })} className="input !w-44 !py-1.5 !text-xs" />
                               )}
                             </td>
-                            <td className="td text-xs text-gray-500">{rec.source || 'manual'}</td>
+                            <td className="td text-xs text-gray-500">{attendanceSourceLabel(rec.source)}</td>
                             <td className="td">
                               <div className="flex min-w-44 flex-col gap-1">
                                 <input value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} className="input !py-1.5 !text-xs" placeholder="Notes" />
@@ -1672,9 +1659,6 @@ export default function Attendance() {
                                 )}
                               </div>
                             </td>
-                            <td className="td">
-                              {status === 'late' ? <span className="badge-yellow !text-[10px]">Late</span> : status === 'on_time' ? <span className="badge-green !text-[10px]">On Time</span> : <span className="text-gray-400 text-xs">—</span>}
-                            </td>
                             <td className="td text-xs">
                               {period === 'day' ? (
                                 <>
@@ -1689,7 +1673,7 @@ export default function Attendance() {
                               )}
                             </td>
                             <td className="td">
-                              <span className={`text-xs font-medium ${rec.source === 'device' ? 'text-purple-600' : rec.source === 'override' ? 'text-orange-600' : 'text-gray-500'}`}>{rec.source}</span>
+                              <span className={`text-xs font-medium ${rec.source === 'device' ? 'text-purple-600' : rec.source === 'override' ? 'text-orange-600' : 'text-gray-500'}`}>{attendanceSourceLabel(rec.source)}</span>
                             </td>
                             <td className="td text-gray-400 text-xs">{rec.notes || '—'}</td>
                             <td className="td text-right whitespace-nowrap">
