@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import api from '../services/api';
 import { useDateSystem } from '../context/DateSystemContext';
@@ -69,6 +69,14 @@ export default function Attendance() {
   const [refreshing, setRefreshing] = useState(false);
   const [dailySummary, setDailySummary] = useState([]);
   const [loadingSummary, setLoadingSummary] = useState(false);
+  const [recordsLoadError, setRecordsLoadError] = useState('');
+  const [summaryLoadError, setSummaryLoadError] = useState('');
+  const [recordsLoadedScope, setRecordsLoadedScope] = useState('');
+  const [summaryLoadedScope, setSummaryLoadedScope] = useState('');
+  const [lastRecordsLoadedAt, setLastRecordsLoadedAt] = useState(null);
+  const [lastSummaryLoadedAt, setLastSummaryLoadedAt] = useState(null);
+  const recordsRequestRef = useRef(0);
+  const summaryRequestRef = useRef(0);
   const [expandedEmp, setExpandedEmp] = useState(null);
   const [exportData, setExportData] = useState('both');
   const [recordPage, setRecordPage] = useState(1);
@@ -191,16 +199,18 @@ export default function Attendance() {
   }
 
   async function loadRecords() {
+    const requestId = ++recordsRequestRef.current;
     if (recordView === 'formatted') {
       setLoading(false);
       return true;
     }
     const range = getSelectedRange();
     if (period !== 'all' && (!range.from || !range.to || range.from > range.to)) {
-      setRecords([]);
+      setRecordsLoadError('Choose a valid date range, then retry.');
       setLoading(false);
       return true;
     }
+    const requestScope = JSON.stringify([recordView, period, range.from, range.to, filterDept, filterEmp, recordPage]);
     try {
       setLoading(true);
       const isRawRecordView = recordView === 'records';
@@ -216,6 +226,7 @@ export default function Attendance() {
       if (filterEmp) params.employee_id = filterEmp;
       if (filterDept) params.department_id = filterDept;
       const res = await api.get('/attendance', { params });
+      if (requestId !== recordsRequestRef.current) return false;
       setRecords(res.data.records || []);
       setRecordPagination(res.data.pagination || {
         page: params.page,
@@ -231,29 +242,41 @@ export default function Attendance() {
         check_ins: (res.data.records || []).filter((record) => record.check_type === 'check_in').length,
         check_outs: (res.data.records || []).filter((record) => record.check_type === 'check_out').length,
       });
+      setRecordsLoadedScope(requestScope);
+      setLastRecordsLoadedAt(Date.now());
+      setRecordsLoadError('');
       return true;
     } catch (err) {
+      if (requestId !== recordsRequestRef.current) return false;
       console.error(err);
+      setRecordsLoadError(err.response?.data?.error || 'Could not load Punch Details.');
       return false;
     } finally {
-      setLoading(false);
+      if (requestId === recordsRequestRef.current) setLoading(false);
     }
   }
 
   async function loadDailySummary() {
+    const requestId = ++summaryRequestRef.current;
+    const requestScope = JSON.stringify([date, filterDept]);
     try {
       setLoadingSummary(true);
       const params = { date };
       if (filterDept) params.department_id = filterDept;
       const res = await api.get('/attendance/summary', { params });
+      if (requestId !== summaryRequestRef.current) return false;
       setDailySummary(res.data.summary || []);
+      setSummaryLoadedScope(requestScope);
+      setLastSummaryLoadedAt(Date.now());
+      setSummaryLoadError('');
       return true;
     } catch (err) {
+      if (requestId !== summaryRequestRef.current) return false;
       console.error(err);
-      setDailySummary([]);
+      setSummaryLoadError(err.response?.data?.error || 'Could not load Daily Summary.');
       return false;
     } finally {
-      setLoadingSummary(false);
+      if (requestId === summaryRequestRef.current) setLoadingSummary(false);
     }
   }
 
@@ -511,6 +534,8 @@ export default function Attendance() {
   }
 
   const selectedRange = getSelectedRange();
+  const recordsScopeStale = Boolean(recordsLoadedScope && recordsLoadedScope !== JSON.stringify([recordView, period, selectedRange.from, selectedRange.to, filterDept, filterEmp, recordPage]));
+  const summaryScopeStale = Boolean(summaryLoadedScope && summaryLoadedScope !== JSON.stringify([date, filterDept]));
   const rangeLabel = period === 'all'
     ? 'All dates'
     : !selectedRange.from || !selectedRange.to
@@ -735,6 +760,22 @@ export default function Attendance() {
           {rangeValidationError}
         </Alert>
       )}
+      {recordView === 'records' && (recordsLoadError || recordsScopeStale) && (
+        <Alert variant="warning" title={recordsLoadError ? 'Punch Details could not refresh' : 'Punch Details updating'}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>{recordsLoadError || 'Loading the selected filters.'} {lastRecordsLoadedAt && 'Last successful load: ' + new Date(lastRecordsLoadedAt).toLocaleTimeString() + '.'} {recordsScopeStale && 'Showing data from previous filters.'}</span>
+            <Button variant="secondary" size="sm" loading={refreshing} onClick={handleManualRefresh}>Retry</Button>
+          </div>
+        </Alert>
+      )}
+      {recordView === 'day' && (summaryLoadError || summaryScopeStale) && (
+        <Alert variant="warning" title={summaryLoadError ? 'Daily Summary could not refresh' : 'Daily Summary updating'}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>{summaryLoadError || 'Loading the selected date.'} {lastSummaryLoadedAt && 'Last successful load: ' + new Date(lastSummaryLoadedAt).toLocaleTimeString() + '.'} {summaryScopeStale && 'Showing data from the previous date or department.'}</span>
+            <Button variant="secondary" size="sm" loading={refreshing} onClick={handleManualRefresh}>Retry</Button>
+          </div>
+        </Alert>
+      )
 
       {recordView !== 'formatted' && (
       <div className="card !rounded-xl !shadow-none">
@@ -913,30 +954,30 @@ export default function Attendance() {
       </div>
       )}
 
-      {recordView !== 'formatted' && (
+      {recordView === 'records' && (
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {[
           {
             label: 'Total Records',
-            value: recordCounts.total,
+            value: !recordsScopeStale && recordsLoadedScope ? recordCounts.total : '—',
             tone: 'blue',
             icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5h6m-6 4h6m-6 4h4M7 3h10a2 2 0 012 2v14a2 2 0 01-2 2H7a2 2 0 01-2-2V5a2 2 0 012-2z" /></svg>,
           },
           {
             label: 'Employees',
-            value: recordCounts.employees,
+            value: !recordsScopeStale && recordsLoadedScope ? recordCounts.employees : '—',
             tone: 'indigo',
             icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2m7-10a4 4 0 100-8 4 4 0 000 8zm13 10v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" /></svg>,
           },
           {
             label: 'Check Ins',
-            value: recordCounts.check_ins,
+            value: !recordsScopeStale && recordsLoadedScope ? recordCounts.check_ins : '—',
             tone: 'emerald',
             icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>,
           },
           {
             label: 'Check Outs',
-            value: recordCounts.check_outs,
+            value: !recordsScopeStale && recordsLoadedScope ? recordCounts.check_outs : '—',
             tone: 'blue',
             icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12H9m0 0 3-3m-3 3 3 3m9-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>,
           },
@@ -1066,7 +1107,7 @@ export default function Attendance() {
         </div>
       </div>
 
-      {recordView === 'records' && selected.size > 0 && (
+      {recordView === 'records' && selected.size > 0 && !recordsScopeStale && (
         <div className="sticky top-20 z-10 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 shadow-sm">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -1234,8 +1275,10 @@ export default function Attendance() {
         />
       ) : recordView === 'day' ? (
         <div className="card overflow-hidden">
-          {loadingSummary ? (
+          {loadingSummary && !summaryLoadedScope ? (
             <LoadingScreen message="Loading summary..." />
+          ) : summaryLoadError && !summaryLoadedScope ? (
+            <p className="p-6 text-center text-sm text-slate-600">Daily Summary unavailable. Use Retry above.</p>
           ) : filteredDailySummary.length === 0 ? (
             <EmptyState
               icon={<svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>}
@@ -1549,7 +1592,7 @@ export default function Attendance() {
             <table className="attendance-records-table">
               <thead>
                 <tr>
-                  <th className="th w-10"><input type="checkbox" aria-label="Select all attendance records" checked={selected.size === records.length && records.length > 0} onChange={toggleSelectAll} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" /></th>
+                  <th className="th w-10"><input type="checkbox" aria-label="Select all attendance records" checked={selected.size === records.length && records.length > 0} onChange={toggleSelectAll} disabled={recordsScopeStale || loading} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" /></th>
                   <th className="th">
                     <button type="button" onClick={() => toggleSort(recordSort, setRecordSort, 'employee')} aria-label={`Sort records by employee ${sortIndicator(recordSort, 'employee')}`} className="font-semibold hover:text-blue-700">
                       Employee {sortIndicator(recordSort, 'employee')}
@@ -1569,8 +1612,10 @@ export default function Attendance() {
                 </tr>
               </thead>
               <tbody>
-                {loading ? (
+                {loading && !recordsLoadedScope ? (
                   <tr><td colSpan="9"><LoadingScreen message="Loading punch details..." /></td></tr>
+                ) : recordsLoadError && !recordsLoadedScope ? (
+                  <tr><td colSpan="9" className="px-6 py-8 text-center text-sm text-slate-600">Punch Details unavailable. Use Retry above.</td></tr>
                 ) : records.length === 0 ? (
                   <tr><td colSpan="9">
                     <EmptyState
@@ -1629,7 +1674,7 @@ export default function Attendance() {
                         ) : (
                           <>
                             <td className="td">
-                              <input type="checkbox" aria-label={`Select attendance record for ${rec.emp_name} at ${rec.check_time}`} checked={selected.has(rec.id)} onChange={() => toggleSelect(rec.id)} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
+                              <input type="checkbox" aria-label={`Select attendance record for ${rec.emp_name} at ${rec.check_time}`} checked={selected.has(rec.id)} onChange={() => toggleSelect(rec.id)} disabled={recordsScopeStale || loading} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
                             </td>
                             <td className="td">
                               <div className="flex items-center gap-2">
@@ -1677,8 +1722,8 @@ export default function Attendance() {
                             </td>
                             <td className="td text-gray-400 text-xs">{rec.notes || '—'}</td>
                             <td className="td text-right whitespace-nowrap">
-                              <button onClick={() => startEdit(rec)} className="text-blue-600 hover:underline text-sm font-medium mr-3">Edit</button>
-                              <button onClick={() => handleDelete(rec.id)} className="text-red-500 hover:underline text-sm font-medium">Delete</button>
+                              <button onClick={() => startEdit(rec)} disabled={recordsScopeStale || loading} className="text-blue-600 hover:underline text-sm font-medium mr-3">Edit</button>
+                              <button onClick={() => handleDelete(rec.id)} disabled={recordsScopeStale || loading} className="text-red-500 hover:underline text-sm font-medium">Delete</button>
                             </td>
                           </>
                         )}
