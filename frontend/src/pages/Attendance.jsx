@@ -1031,7 +1031,7 @@ export default function Attendance() {
               type="button"
               ref={exportTriggerRef}
               onClick={() => setExportMenuOpen((open) => !open)}
-              disabled={exporting} || period === 'all' || !!rangeValidationError}
+              disabled={exporting || period === 'all' || !!rangeValidationError}
               aria-haspopup="menu"
               aria-expanded={exportMenuOpen}
               className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:opacity-40"
