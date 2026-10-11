@@ -73,6 +73,49 @@ const ALLOWED_STATUS = ['employee_code', 'date', 'status', 'note'];
 const ALLOWED_SLOT = ['employee_code', 'date', 'check_in', 'out1', 'in2', 'out2'];
 const ALLOWED_EVENT = ['uid', 'employee_code', 'action', 'reason', 'before', 'after', 'actor', 'created_at', 'entity_type', 'source'];
 const ALLOWED_TOMBSTONE = ['event_uid', 'employee_code', 'date', 'source_record_uid', 'created_at'];
+function text(value, limit, label, { nullable = false } = {}) {
+  if (nullable && value == null) return;
+  if (typeof value !== 'string' || value.length > limit) reject(`Invalid ${label}.`);
+}
+function requiredText(value, limit, label) {
+  text(value, limit, label);
+  if (!value.trim()) reject(`Missing ${label}.`);
+}
+function validTime(value) {
+  if (value == null) return true;
+  return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value);
+}
+function validCheckTime(value, scope) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2} ([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(value)) {
+    reject('Invalid attendance timestamp.');
+  }
+  assertDate(value.slice(0, 10), 'attendance timestamp');
+  if (value.slice(0, 10) < scope.from || value.slice(0, 10) > scope.to) {
+    reject('Attendance time falls outside the selected range.');
+  }
+}
+function boundedDate(value, scope, label) {
+  assertDate(value, label);
+  if (value < scope.from || value > scope.to) reject(`${label} falls outside the selected range.`);
+}
+const SNAPSHOT_FIELDS = ['record_uid', 'check_time', 'check_type', 'is_overtime',
+  'source', 'notes', 'date', 'status', 'note'];
+function validSnapshot(value) {
+  if (value == null) return;
+  assertKeys(value, SNAPSHOT_FIELDS, 'Source change snapshot');
+  if (JSON.stringify(value).length > 8000) reject('Source change snapshot is too large.');
+  for (const [key, item] of Object.entries(value)) {
+    if (item == null) continue;
+    if (key === 'is_overtime') {
+      if (![0, 1].includes(item)) reject('Invalid source change overtime value.');
+    } else if (key === 'check_time') {
+      if (typeof item !== 'string' || item.length > 30 ||
+        !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(item)) reject('Invalid source change check time.');
+    } else {
+      text(item, key === 'notes' || key === 'note' ? 2000 : 160, `source change ${key}`);
+    }
+  }
+}
 function validateData(data, scope) {
   assertKeys(data, DATA_FIELDS, 'Records data');
   for (const key of DATA_FIELDS) {
@@ -85,32 +128,92 @@ function validateData(data, scope) {
   }
   const uidSet = new Set();
   const employeeSet = new Set();
+  const deptCodes = new Set();
+  const dayKeys = new Set();
+  const slotKeys = new Set();
+  const sourceEventIds = new Set();
+
   for (const e of data.employees) {
     assertKeys(e, ALLOWED_EMPLOYEE, 'Employee entry');
-    if (typeof e.code !== 'string' || !e.code || e.code.length > 100 || employeeSet.has(e.code)) reject('Invalid or repeated employee code.');
+    requiredText(e.code, 100, 'employee code');
+    requiredText(e.first_name, 200, 'employee first name');
+    requiredText(e.last_name, 200, 'employee last name');
+    text(e.department_code, 100, 'department code', { nullable: true });
+    if (e.hire_date != null) assertDate(e.hire_date, 'employee hire date');
+    if (!validTime(e.shift_start) || !validTime(e.shift_end)) reject('Invalid employee shift time.');
+    if (![0, 1].includes(e.is_active)) reject('Invalid employee active status.');
+    if (employeeSet.has(e.code)) reject('Invalid or repeated employee code.');
+    if (scope.employee_codes.length && !scope.employee_codes.includes(e.code)) reject('Unselected employee in package.');
     employeeSet.add(e.code);
   }
-  for (const dept of data.departments) assertKeys(dept, ALLOWED_DEPT, 'Department entry');
+  for (const dept of data.departments) {
+    assertKeys(dept, ALLOWED_DEPT, 'Department entry');
+    requiredText(dept.code, 100, 'department code');
+    requiredText(dept.name, 200, 'department name');
+    if (deptCodes.has(dept.code)) reject('Repeated department code.');
+    deptCodes.add(dept.code);
+  }
+  for (const e of data.employees) {
+    if (e.department_code && !deptCodes.has(e.department_code)) reject('Employee department missing from manifest.');
+  }
   for (const r of data.records) {
     assertKeys(r, ALLOWED_RECORD, 'Attendance entry');
     if (typeof r.uid !== 'string' || !/^[A-Za-z0-9_-]{16,160}$/.test(r.uid) || uidSet.has(r.uid)) reject('Invalid or duplicate attendance UID.');
     if (!employeeSet.has(r.employee_code)) reject('Attendance employee missing from manifest.');
-    if (typeof r.check_time !== 'string' || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(r.check_time)
-      || r.check_time.slice(0, 10) < scope.from || r.check_time.slice(0, 10) > scope.to) reject('Attendance time falls outside the selected range.');
+    validCheckTime(r.check_time, scope);
     if (!['check_in', 'check_out'].includes(r.check_type) || ![0, 1].includes(r.is_overtime)
       || !['device', 'manual', 'import', 'override'].includes(r.source)) reject('Unsupported attendance entry.');
+    text(r.notes, 2000, 'attendance notes', { nullable: true });
+    text(r.created_at, 50, 'attendance created_at', { nullable: true });
     uidSet.add(r.uid);
   }
-  for (const event of data.events) assertKeys(event, ALLOWED_EVENT, 'Change event');
-  for (const status of data.day_status) assertKeys(status, ALLOWED_STATUS, 'Day status');
+  for (const status of data.day_status) {
+    assertKeys(status, ALLOWED_STATUS, 'Day status');
+    if (!employeeSet.has(status.employee_code)) reject('Day status employee missing from manifest.');
+    boundedDate(status.date, scope, 'day status date');
+    if (!['present','absent','half_day','official_duty','work_from_home','training','business_trip','leave'].includes(status.status)) {
+      reject('Unsupported day status correction.');
+    }
+    text(status.note, 2000, 'day status note', { nullable: true });
+    const key = `${status.employee_code}|${status.date}`;
+    if (dayKeys.has(key)) reject('Repeated day status correction.');
+    dayKeys.add(key);
+  }
   for (const selection of data.slot_selections) {
     assertKeys(selection, ALLOWED_SLOT, 'Slot selection');
     if (!employeeSet.has(selection.employee_code)) reject('Slot selection employee missing.');
-    for (const key of ['check_in', 'out1', 'in2', 'out2']) {
-      if (selection[key] != null && selection[key] !== 0 && !uidSet.has(selection[key])) reject('Slot selection references an unavailable origin UID.');
+    boundedDate(selection.date, scope, 'slot selection date');
+    const key = `${selection.employee_code}|${selection.date}`;
+    if (slotKeys.has(key)) reject('Repeated slot selection.');
+    slotKeys.add(key);
+    for (const field of ['check_in', 'out1', 'in2', 'out2']) {
+      if (selection[field] != null && selection[field] !== 0 &&
+        !uidSet.has(selection[field])) reject('Slot selection references an unavailable origin UID.');
     }
   }
-  for (const tombstone of data.tombstones) assertKeys(tombstone, ALLOWED_TOMBSTONE, 'Tombstone');
+  for (const event of data.events) {
+    assertKeys(event, ALLOWED_EVENT, 'Change event');
+    requiredText(event.uid, 160, 'change event UID');
+    if (sourceEventIds.has(event.uid)) reject('Duplicate source event UID.');
+    sourceEventIds.add(event.uid);
+    if (!employeeSet.has(event.employee_code)) reject('Change event employee missing from manifest.');
+    if (!['attendance_record', 'day_status', 'slot_selection'].includes(event.entity_type)) reject('Unsupported change event entity.');
+    if (typeof event.action !== 'string' || !/^[a-z][a-z_]{0,49}$/.test(event.action)) reject('Invalid change event action.');
+    requiredText(event.reason, 500, 'change event reason');
+    text(event.actor, 100, 'source actor', { nullable: true });
+    text(event.source, 160, 'source provenance', { nullable: true });
+    requiredText(event.created_at, 50, 'source event timestamp');
+    validSnapshot(event.before);
+    validSnapshot(event.after);
+  }
+  for (const tombstone of data.tombstones) {
+    assertKeys(tombstone, ALLOWED_TOMBSTONE, 'Tombstone');
+    requiredText(tombstone.event_uid, 160, 'tombstone UID');
+    if (!employeeSet.has(tombstone.employee_code)) reject('Tombstone employee missing from manifest.');
+    if (tombstone.date != null) boundedDate(tombstone.date, scope, 'tombstone date');
+    text(tombstone.source_record_uid, 160, 'deleted origin UID', { nullable: true });
+    requiredText(tombstone.created_at, 50, 'tombstone timestamp');
+  }
 }
 
 function unsignedPart(packageData) {
