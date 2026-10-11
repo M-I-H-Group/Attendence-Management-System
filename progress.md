@@ -1,5 +1,18 @@
 # Progress Log
 
+## Session: 2026-10-11 — Phase 12 immutable change-history implementation (unverified)
+
+- **Branch:** `feature/records-phase12-immutable-history`, based on unmerged Phase 11 `feature/records-phase11-trust-ux`; original `E:\\AMS` files, production database and deployment contents remain untouched.
+- **Phase 11 final automated gate:** user ran `npm run verify:all` with Node v22.23.3; backend 105/105, Desktop 25/25, Relay 9/9, lint/build and Bridge build passed. Browser visual checks and existing uncommitted changes reconciliation remain open.
+- Implemented insert-only `attendance_change_events` with immutable UPDATE/DELETE triggers and indexed actor, before/after, reason and source provenance.
+- Idempotent legacy `attendance_audit_log` backfill via deterministic event UIDs; original evidence unchanged.
+- Atomic history coverage for manual creation, bulk creation, correction and deletion, day-status changes, formatted slot mapping and automatic resets.
+- Added read-only record and employee/day history API and the accessible History modal from Punch Details and Daily Summary.
+- Authored migration, immutable-ledger, pagination, actor and rollback tests, including a pre-upgrade SQLite fixture.
+- **Not verified yet:** Node 22 backend tests, UI lint/build, migration against disposable test databases, browser/Desktop history interactions, and integration of local uncommitted changes.
+- **Safety gate:** no merge and no Phase 13 until these checks pass. Npm audit warnings require separate risk review.
+
+
 ## Session: 2026-10-11 — Phase 11 Records UI and trust implementation
 
 - **Supported-runtime gate verified on portable Node v22.23.3:** frontend `test:records` 3/3 passed, oxlint 0 warnings/0 errors, production Vite build succeeded (1127 transformed modules), backend 105/105 passed, and `git diff --check feature/desktop-portless-foundation...HEAD` reported no errors.

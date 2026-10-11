@@ -2526,3 +2526,12 @@ Expected: Node 22.12+ (under 23), 3 presentation tests passed, exit code 0 from 
 **Risks:** Static source-level review is not equivalent to a React production build or visual check. Third-party XLSX consumers relying on the former workbook sheet name `Raw Punch Log` need to adapt to `Punch Details` (no file columns changed). Existing `docs/PROJECT_STATE.md` historical audit entries may no longer describe the current authentication and desktop implementation.
 
 **Next:** Complete Phase 11 UI/manual behavior verification and integrate overlapping original-worktree changes safely, then and only then begin Phase 12 immutable attendance change history. Phase 13 signed and insert-only transfer, Phase 14 GUI, and Phase 15 cross-installation/release hardening remain unstarted. Do not merge/deploy or build an installer before the agreed gates.
+
+
+## 2026-10-11 — Phase 12 change history (isolated draft implementation)
+
+- Base: Phase 11 feature branch; new branch: `feature/records-phase12-immutable-history`.
+- Added immutable `attendance_change_events`, duplicate-safe legacy audit backfill, transactionally recorded operator changes and formatted-slot changes, authenticated bounded History endpoints, and a read-only History panel.
+- New regression test file covers immutable rows, actor attribution, idempotent migration, pre-upgrade fixture and rollback; **tests authored but not yet run against this branch**.
+- Phase 11 `verify:all` had passed on Node v22.23.3 (backend 105, Desktop 25, Relay 9, frontend lint/build, Bridge build) before this branch was created.
+- Original E:\\AMS working tree and temporary operator database are not modified; no production DB, transfer engine, or installer changes. Draft review and user-side Node 22 verification required before integration.

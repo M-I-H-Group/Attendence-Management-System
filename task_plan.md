@@ -106,12 +106,15 @@ The detailed dependency order, vertical slices, target files, acceptance criteri
 - **Status:** supported-runtime gate passed in user worktree; visual and overlapping-change integration checks pending. PR #3 stays draft.
 
 ### Phase 12: Complete attendance change history
-- [ ] Add a generalized append-only attendance event ledger without weakening the existing immutable audit table
-- [ ] Record authenticated actor, reason, before/after state, and source for manual create/bulk create, edit/delete, day-status, slot-selection, and import actions
-- [ ] Add bounded authenticated history endpoints by record and employee/date
-- [ ] Add a simple History drawer/timeline from Records showing original device value, corrections, actor, time, and reason
-- [ ] Add regression coverage for immutability, actor attribution, required reasons, and history visibility
-- **Status:** planned
+- [x] Implement a generalized append-only attendance event ledger; retain the original immutable audit table and its triggers
+- [x] Implement actor, reason, before/after state and provenance for single/bulk manual create, edit/delete, day status and formatted slot changes; future package import remains Phase 13
+- [x] Implement authenticated bounded history endpoints by record and employee/date
+- [x] Add a read-only, keyboard-accessible History timeline from Punch Details and Daily Summary
+- [x] Author focused regression tests for immutability, legacy backfill, pagination, actor attribution and transactional rollback
+- [ ] **Verify the migration tests on Node 22 against disposable pre-Phase-12 and new SQLite databases**
+- [ ] Verify full Node 22 `npm run verify:all`, frontend lint/build, and browser/Desktop History workflows
+- [ ] Reconcile original working tree changes and Phase 11 PR merge gate before integrating Phase 12
+- **Status:** implementation committed on isolated branch; tests and visual checks pending; do not merge
 
 ### Phase 13: Portable AMS Records transfer foundation
 - [ ] Add a persistent AMS instance identity and stable portable record IDs; never transfer local numeric IDs
