@@ -398,6 +398,14 @@ export default function FormattedAttendanceTable({
   async function saveDirectSlotTime(record, slot, time, activeRecordId) {
     const rowKey = `${record.employee_id}|${record.date}`;
     const checkType = SLOT_META[slot]?.type === 'OUT' ? 'check_out' : 'check_in';
+    if (!(activeRecordId > 0)) {
+      // Creating a new punch requires an operator-supplied reason in Phase 12.
+      // Keep editing an existing time inline, but route missing punches through
+      // the single contextual form rather than sending a silent unaudited POST.
+      openAddPunch(record, slot);
+      setAddForm((current) => ({ ...current, time, check_type: checkType }));
+      return;
+    }
     setSavingRow(rowKey);
 
     try {
@@ -408,29 +416,6 @@ export default function FormattedAttendanceTable({
           is_overtime: false,
           override_reason: 'Manual time edit from formatted Attendance Table',
         });
-      } else {
-        const response = await api.post('/attendance', {
-          employee_id: record.employee_id,
-          check_time: `${record.date} ${time}:00`,
-          check_type: checkType,
-          is_overtime: false,
-          notes: 'Manual attendance time from formatted Records table',
-        });
-
-        if (response.data?.record?.id) {
-          const values = {
-            ...record.selection_values,
-            [slot]: Number(response.data.record.id),
-          };
-          await api.put('/attendance/formatted/selection', {
-            employee_id: record.employee_id,
-            date: record.date,
-            check_in: values.check_in ?? -1,
-            out1: values.out1 ?? -1,
-            in2: values.in2 ?? -1,
-            out2: values.out2 ?? -1,
-          });
-        }
       }
 
       toast.success('Attendance time saved.');
@@ -466,6 +451,10 @@ export default function FormattedAttendanceTable({
 
   async function addPunch(event) {
     event.preventDefault();
+    if (!addForm.override_reason.trim()) {
+      toast.error('An audit reason is required for a new punch.');
+      return;
+    }
     if (!addForm.employee_id || !addForm.date || !addForm.time) {
       toast.error('Employee, date and time are required.');
       return;
@@ -768,7 +757,7 @@ export default function FormattedAttendanceTable({
             <div className="card">
               <EmptyState
                 title="No formatted attendance rows"
-                message="No regular attendance punches were found in this range. Use Add Missing Punch to create a manual entry."
+                message="This table is built from saved attendance punches, not the employee directory. Imported employees without punches, or punches outside this selected date range, will not appear. Choose the correct dates, or open Punch Details to view all saved punches."
               />
             </div>
           ) : (
