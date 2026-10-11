@@ -405,6 +405,7 @@ export default function Attendance() {
   }
 
   async function saveEdit(id) {
+    if (recordsUnsafeToEdit) { setError('Refresh Punch Details before changing records.'); return; }
     if (!editForm.override_reason.trim()) { setError('Override reason is required for audit trail'); return; }
     setError('');
     try {
@@ -421,6 +422,7 @@ export default function Attendance() {
   }
 
   async function confirmDelete() {
+    if (recordsUnsafeToEdit) { setError('Refresh Punch Details before deleting records.'); return; }
     if (!deleteReason.trim()) { setError('Reason is required'); return; }
     try {
       await api.delete(`/attendance/${deleteDialog.id}`, { data: { override_reason: deleteReason } });
@@ -432,12 +434,13 @@ export default function Attendance() {
   }
 
   function handleBulkDelete() {
-    if (selected.size === 0) return;
+    if (recordsUnsafeToEdit || selected.size === 0) return;
     setBulkDeleteDialog({ open: true });
     setDeleteReason('');
   }
 
   async function confirmBulkDelete() {
+    if (recordsUnsafeToEdit) { setError('Refresh Punch Details before deleting records.'); return; }
     if (!deleteReason.trim()) { setError('Reason is required'); return; }
     try {
       await api.post('/attendance/bulk-delete', { ids: [...selected], override_reason: deleteReason });
@@ -494,12 +497,14 @@ export default function Attendance() {
   }
 
   function openCorrection(emp) {
+    if (summaryUnsafeToEdit) return;
     setCorrectionTarget(emp);
     setCorrectionForm({ status: emp.day_status_correction || '', note: emp.day_status_note || '' });
   }
 
   async function saveCorrection(e) {
     e.preventDefault();
+    if (summaryUnsafeToEdit) { setError('Refresh Daily Summary before saving a correction.'); return; }
     setError('');
     setSavingCorrection(true);
     try {
@@ -543,6 +548,8 @@ export default function Attendance() {
   const selectedRange = getSelectedRange();
   const recordsScopeStale = Boolean(recordsLoadedScope && recordsLoadedScope !== JSON.stringify([recordView, period, selectedRange.from, selectedRange.to, filterDept, filterEmp, recordPage]));
   const summaryScopeStale = Boolean(summaryLoadedScope && summaryLoadedScope !== JSON.stringify([date, filterDept]));
+  const recordsUnsafeToEdit = Boolean(recordsLoadError || recordsScopeStale || loading);
+  const summaryUnsafeToEdit = Boolean(summaryLoadError || summaryScopeStale || loadingSummary);
   const rangeLabel = period === 'all'
     ? 'All dates'
     : !selectedRange.from || !selectedRange.to
@@ -845,6 +852,7 @@ export default function Attendance() {
                   ) : (
                     <input
                       type="date"
+                      aria-label="Daily summary date"
                       value={date}
                       onChange={(event) => setDate(event.target.value)}
                       className="min-w-36 border-x border-slate-200 px-3 py-2 text-sm outline-none"
@@ -1144,7 +1152,7 @@ export default function Attendance() {
       </div>
       )}
 
-      {recordView === 'records' && selected.size > 0 && !recordsScopeStale && (
+      {recordView === 'records' && selected.size > 0 && !recordsUnsafeToEdit && (
         <div className="sticky top-20 z-10 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 shadow-sm">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -1269,7 +1277,7 @@ export default function Attendance() {
         footer={
           <>
             <Button variant="secondary" onClick={() => setCorrectionTarget(null)}>Cancel</Button>
-            <Button type="submit" form="correctionForm" loading={savingCorrection}>Save Correction</Button>
+            <Button type="submit" form="correctionForm" loading={savingCorrection} disabled={summaryUnsafeToEdit}>Save Correction</Button>
           </>
         }>
         <form id="correctionForm" onSubmit={saveCorrection} className="space-y-4">
@@ -1406,7 +1414,8 @@ export default function Attendance() {
                           <button
                             type="button"
                             onClick={(ev) => { ev.stopPropagation(); openCorrection(emp); }}
-                            className="shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors"
+                            disabled={summaryUnsafeToEdit}
+                            className="shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             {emp.day_status_correction ? 'Edit' : 'Correct'}
                           </button>
@@ -1629,7 +1638,7 @@ export default function Attendance() {
             <table className="attendance-records-table">
               <thead>
                 <tr>
-                  <th className="th w-10"><input type="checkbox" aria-label="Select all attendance records" checked={selected.size === records.length && records.length > 0} onChange={toggleSelectAll} disabled={recordsScopeStale || loading} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" /></th>
+                  <th className="th w-10"><input type="checkbox" aria-label="Select all attendance records" checked={selected.size === records.length && records.length > 0} onChange={toggleSelectAll} disabled={recordsUnsafeToEdit} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" /></th>
                   <th className="th">
                     <button type="button" onClick={() => toggleSort(recordSort, setRecordSort, 'employee')} aria-label={`Sort records by employee ${sortIndicator(recordSort, 'employee')}`} className="font-semibold hover:text-blue-700">
                       Employee {sortIndicator(recordSort, 'employee')}
@@ -1711,7 +1720,7 @@ export default function Attendance() {
                         ) : (
                           <>
                             <td className="td">
-                              <input type="checkbox" aria-label={`Select attendance record for ${rec.emp_name} at ${rec.check_time}`} checked={selected.has(rec.id)} onChange={() => toggleSelect(rec.id)} disabled={recordsScopeStale || loading} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
+                              <input type="checkbox" aria-label={`Select attendance record for ${rec.emp_name} at ${rec.check_time}`} checked={selected.has(rec.id)} onChange={() => toggleSelect(rec.id)} disabled={recordsUnsafeToEdit} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
                             </td>
                             <td className="td">
                               <div className="flex items-center gap-2">
@@ -1759,8 +1768,8 @@ export default function Attendance() {
                             </td>
                             <td className="td text-gray-400 text-xs">{rec.notes || '—'}</td>
                             <td className="td text-right whitespace-nowrap">
-                              <button onClick={() => startEdit(rec)} disabled={recordsScopeStale || loading} className="text-blue-600 hover:underline text-sm font-medium mr-3">Edit</button>
-                              <button onClick={() => handleDelete(rec.id)} disabled={recordsScopeStale || loading} className="text-red-500 hover:underline text-sm font-medium">Delete</button>
+                              <button onClick={() => startEdit(rec)} disabled={recordsUnsafeToEdit} className="text-blue-600 hover:underline text-sm font-medium mr-3">Edit</button>
+                              <button onClick={() => handleDelete(rec.id)} disabled={recordsUnsafeToEdit} className="text-red-500 hover:underline text-sm font-medium">Delete</button>
                             </td>
                           </>
                         )}
