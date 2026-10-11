@@ -221,7 +221,7 @@ function buildLogSummary(records) {
   };
 }
 
-async function syncSingleRecord(record, deviceConfig, timezone, settings = getCachedSettings()) {
+function syncSingleRecord(record, deviceConfig, timezone, settings = getCachedSettings()) {
   const offsetMinutes = getTimezoneOffset(timezone || 'Asia/Kathmandu', record.checkTime);
   const pad = n => String(n).padStart(2, '0');
   const toSqliteDate = (dt) => {
@@ -385,6 +385,9 @@ async function syncSingleRecord(record, deviceConfig, timezone, settings = getCa
 async function processDeviceLogs(logs, deviceConfig, settings, {
   emitAttendance = true,
   onProgress = null,
+  atomicChunkSize = 0,
+  // Only for isolated transaction-failure tests; never configurable by HTTP.
+  testFailAtIndex = null,
 } = {}) {
   const timezone = settings.timezone || 'Asia/Kathmandu';
   const sync = {
@@ -399,8 +402,7 @@ async function processDeviceLogs(logs, deviceConfig, settings, {
   const importedRecords = [];
   const records = [];
 
-  for (const log of logs) {
-    const outcome = await syncSingleRecord(log, deviceConfig, timezone, settings);
+  function consume(log, outcome) {
     if (outcome.status === 'imported') {
       sync.imported += 1;
       importedRecords.push(outcome.record);
@@ -420,30 +422,59 @@ async function processDeviceLogs(logs, deviceConfig, settings, {
     } else if (outcome.status === 'error') {
       sync.errors += 1;
     }
-
     records.push(buildDeviceLogRecord(log, outcome.normalizedCheckTime, outcome));
-
     const processedCount = records.length;
     if (typeof onProgress === 'function' && (
-      processedCount === logs.length ||
-      processedCount === 1 ||
-      processedCount % 50 === 0
+      processedCount === logs.length || processedCount === 1 || processedCount % 50 === 0
     )) {
-      onProgress({
-        processed: processedCount,
-        total: logs.length,
-        sync: { ...sync },
-      });
+      onProgress({ processed: processedCount, total: logs.length, sync: { ...sync } });
     }
-    if (processedCount % 50 === 0) await yieldToEventLoop();
+  }
+
+  if (atomicChunkSize !== 0) {
+    if (!Number.isSafeInteger(atomicChunkSize) || atomicChunkSize < 1 || atomicChunkSize > 100) {
+      throw new Error('Offline device-data transaction chunk size must be 1–100.');
+    }
+    // The synchronous work in each small SQLite transaction has no await:
+    // other requests cannot interleave writes into this transaction. Only
+    // successfully committed results are published to listeners.
+    for (let start = 0; start < logs.length; start += atomicChunkSize) {
+      const staged = [];
+      db().exec('BEGIN');
+      try {
+        for (let i = start; i < Math.min(logs.length, start + atomicChunkSize); i += 1) {
+          const outcome = syncSingleRecord(logs[i], deviceConfig, timezone, settings);
+          if (outcome.status === 'error') {
+            throw new Error('Device-data import batch failed; no events from this batch were committed.');
+          }
+          staged.push([logs[i], outcome]);
+          if (process.env.NODE_ENV === 'test' && testFailAtIndex === i) {
+            throw new Error('Injected device-data batch failure');
+          }
+        }
+        db().exec('COMMIT');
+      } catch (error) {
+        try { db().exec('ROLLBACK'); } catch (_) {}
+        throw error;
+      }
+      // Do not emit attendance events or advance counters for rolled-back
+      // batches. Progress is emitted after commit only.
+      for (const [log, outcome] of staged) consume(log, outcome);
+      await yieldToEventLoop();
+    }
+  } else {
+    // Existing live/realtime device processing retains its event loop and
+    // per-record diagnostics. Offline import opts into chunk transactions.
+    for (const log of logs) {
+      const outcome = syncSingleRecord(log, deviceConfig, timezone, settings);
+      consume(log, outcome);
+      if (records.length % 50 === 0) await yieldToEventLoop();
+    }
   }
 
   return {
-    records,
-    importedRecords,
-    summary: buildLogSummary(records),
-    employeeSummary: buildEmployeeSummary(records),
-    sync,
+    records, importedRecords, summary: buildLogSummary(records),
+    employeeSummary: buildEmployeeSummary(records), sync,
   };
 }
 
