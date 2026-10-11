@@ -20,7 +20,7 @@ const { runMigrations } = require('../src/services/migrations');
 const { previewRecordsImport } = require('../src/services/recordsTransferPreviewService');
 const { importVerifiedRecords } = require('../src/services/recordsTransferImportService');
 const { buildEnvelope } = require('../src/services/recordsTransferEnvelope');
-const { backupRoot } = require('../src/services/recordsTransferBackup');
+const { backupRoot, inspectSnapshotReadable } = require('../src/services/recordsTransferBackup');
 
 const actor = { userId: 42, username: 'destination-operator', sessionId: 7 };
 let original;
@@ -122,7 +122,7 @@ test('two installations use different local IDs, source export is signed, and pr
   options = confirmation(original);
 });
 
-test('explicitly approved import creates only missing data, remaps slots, retains corrections, and keeps a verified pre-import backup', () => {
+test('explicitly approved import creates only missing data, remaps slots, retains corrections, and keeps a verified pre-import backup', async () => {
   const db = getDb();
   const sourceByteImage = fs.readFileSync(sourcePath);
   const previous = counts();
@@ -165,6 +165,13 @@ test('explicitly approved import creates only missing data, remaps slots, retain
   assert.equal(snapshots.length, 1);
   const backupBytes = fs.readFileSync(path.join(backupRoot(), snapshots[0]));
   assert.deepEqual(backupBytes, beforeImage);
+  const { createHash } = require('node:crypto');
+  const snapshot = {
+    path: path.join(backupRoot(), snapshots[0]),
+    bytes: backupBytes.length,
+    sha256: createHash('sha256').update(backupBytes).digest('hex'),
+  };
+  assert.equal((await inspectSnapshotReadable(snapshot)).valid, true);
 });
 
 test('repeat package and repeat-record origins are idempotent', () => {
