@@ -2,6 +2,7 @@ const { getDb } = require('../config/database');
 function db() { return getDb(); }
 const attendanceRepository = require('../repositories/attendanceRepository');
 const attendanceAuditRepository = require('../repositories/attendanceAuditRepository');
+const changeRepository = require('../repositories/attendanceChangeRepository');
 const employeeRepository = require('../repositories/employeeRepository');
 const deviceRepository = require('../repositories/deviceRepository');
 const { getCachedSettings, todayInTimezone } = require('../services/settings');
@@ -261,10 +262,29 @@ async function addAttendance(req, res) {
       return res.status(409).json({ error: 'Duplicate attendance record.' });
     }
 
-    const result = attendanceRepository.create(value);
-    if (result.changes === 0) return res.status(409).json({ error: 'Duplicate attendance record.' });
+    const reason = normalizeOverrideReason(req.body?.override_reason);
+    if (!reason.valid) return res.status(400).json({ error: reason.error });
 
-    const rec = attendanceRepository.findById(result.lastInsertRowid);
+    let rec;
+    db().exec('BEGIN');
+    try {
+      const result = attendanceRepository.create(value);
+      if (result.changes === 0) {
+        db().exec('ROLLBACK');
+        return res.status(409).json({ error: 'Duplicate attendance record.' });
+      }
+      rec = attendanceRepository.findById(result.lastInsertRowid);
+      changeRepository.appendEvent({
+        entityType: 'attendance_record', entityKey: `record:${rec.id}`,
+        employeeId: value.employee_id, recordId: rec.id, action: 'create',
+        reason: reason.value, after: attendanceAuditRepository.snapshot(rec),
+        metadata: { source: 'manual', bulk: false }, actor: auditActor(req),
+      });
+      db().exec('COMMIT');
+    } catch (error) {
+      try { db().exec('ROLLBACK'); } catch (_) {}
+      throw error;
+    }
     emitEvent('attendance:new', buildAttendanceSocketPayload(rec));
     const day = value.check_time.slice(0, 10);
     await resyncEmployee(value.employee_id, day, day);
@@ -387,7 +407,17 @@ async function bulkMarkAttendance(req, res) {
       }
     }
 
-    const inserted = attendanceRepository.bulkInsertManual(rows, notes);
+    const reason = normalizeOverrideReason(req.body?.override_reason);
+    if (!reason.valid) return res.status(400).json({ error: reason.error });
+    const inserted = attendanceRepository.bulkInsertManual(rows, notes, (recordId) => {
+      const record = attendanceRepository.findById(recordId);
+      changeRepository.appendEvent({
+        entityType: 'attendance_record', entityKey: `record:${recordId}`,
+        employeeId: record.employee_id, recordId, action: 'create',
+        reason: reason.value, after: attendanceAuditRepository.snapshot(record),
+        metadata: { source: 'manual', bulk: true }, actor: auditActor(req),
+      });
+    });
     await Promise.all(employee_ids.map((employeeId) => resyncEmployee(employeeId, date, date)));
     res.json({
       message: `${inserted} records created`,
