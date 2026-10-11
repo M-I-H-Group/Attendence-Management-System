@@ -1,4 +1,5 @@
 const attendanceController = require('../controllers/attendanceController');
+const recordsTransferController = require('../controllers/recordsTransferController');
 const departmentController = require('../controllers/departmentController');
 const employeeController = require('../controllers/employeeController');
 const holidayController = require('../controllers/holidayController');
@@ -289,6 +290,24 @@ class DesktopApi {
         expiresAt: session.expiresAt,
       },
     };
+
+    // Secure AMS Records transfer. The same controller, session actor and
+    // password re-confirmation are used in both Web and Desktop.
+    if (path === '/records-transfer/export' && verb === 'POST') {
+      return invokeController(recordsTransferController.exportRecords, context);
+    }
+    if (path === '/records-transfer/preview' && verb === 'POST') {
+      return invokeController(recordsTransferController.preview, context);
+    }
+    if (path === '/records-transfer/trust' && verb === 'POST') {
+      return invokeController(recordsTransferController.trustSource, context);
+    }
+    if (path === '/records-transfer/import' && verb === 'POST') {
+      return invokeController(recordsTransferController.importRecords, context);
+    }
+    if (path === '/records-transfer/imports' && verb === 'GET') {
+      return invokeController(recordsTransferController.listImports, context);
+    }
 
     // Departments
     if (verb === 'GET' && path === '/departments') {

@@ -18,6 +18,7 @@ const reportRoutes = require('./routes/reports');
 const settingsRoutes = require('./routes/settings');
 const deviceMappingRoutes = require('./routes/deviceMappings');
 const authRoutes = require('./routes/auth');
+const recordsTransferRoutes = require('./routes/recordsTransfer');
 const { initDatabase, getDb, testConnection } = require('./config/database');
 const { warmUpSettings } = require('./services/settings');
 const { setSocketIO, startAutoSync } = require('./services/device/syncService');
@@ -97,6 +98,7 @@ app.use('/api', authenticate, enforceTrustedOrigin, (req, res, next) => {
 app.use('/api', departmentRoutes);
 app.use('/api', employeeRoutes);
 app.use('/api', attendanceRoutes);
+app.use('/api', recordsTransferRoutes);
 app.use('/api', holidayRoutes);
 app.use('/api', leaveRoutes);
 app.use('/api', deviceRoutes);
