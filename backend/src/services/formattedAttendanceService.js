@@ -781,7 +781,7 @@ function saveFormattedSelection({ employeeId, date, values, actor = null }) {
           normalized.out2
         );
       }
-    
+
       const after = db().prepare('SELECT * FROM attendance_slot_selections WHERE employee_id = ? AND date = ?').get(employeeId, date) || null;
       changeRepository.appendEvent({
         entityType: 'slot_selection', entityKey: `slot:${employeeId}:${date}`,
