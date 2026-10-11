@@ -1,6 +1,6 @@
 # AMS Phase 16 — transfer acceptance and dependency audit
 
-**Status:** acceptance tooling authored; Node 22 gate, human browser/Desktop review and dependency audits **pending**.
+**Status (2026-10-11):** Phase 16 backend 140/140, frontend Records 8/8, frontend lint/build, Desktop 25/25, Relay 9/9 and Bridge build passed on **unsupported Node v24.19.0**. Twelve full/production npm audits completed. **Supported Node22 verification, vulnerability remediation and manual Web/Desktop acceptance pending.**
 **Branch:** `feature/records-phase16-acceptance-gates`, based on Phase 15's user-verified
 140/140 backend, 25/25 Desktop, 9/9 Relay, clean frontend/Bridge gates.
 **Not a merge, installer or deployment authorization.**
@@ -66,6 +66,29 @@ Record a mitigation or a bounded upgrade plan. Do not run `npm audit fix --force
 The prior `npm ci` output reported root critical (1); backend 5 moderate/5 high/1 critical;
 frontend 2 high; Desktop 10 moderate; Relay 0; Bridge 8 moderate. Those counts are
 observations, **not** yet confirmed reachable vulnerabilities or release clearance.
+
+### Actual production-only audit findings (2026-10-11)
+
+| Workspace | Critical | High | Moderate |
+| --- | ---: | ---: | ---: |
+| Root | 0 | 0 | 0 |
+| Backend | **1** | **2** | 5 |
+| Frontend | 0 | **1** | 0 |
+| Desktop | 0 | 0 | 2 |
+| Relay | 0 | 0 | 0 |
+| Bridge Desktop | 0 | 0 | 0 |
+
+Full dependency tree audits: root **1 critical**, backend **1 critical / 5 high / 5 moderate**, frontend **2 high**, Desktop **10 moderate**, Relay **0**, Bridge **8 moderate**. These counts come from the user's actual audit collector output; they do not identify which code paths are exploitable.
+
+- Sanitized complete report is local-only under `.local/security-audit/ams-audit-2026-10-11T15-29-23-510Z.json`. **Package names/ranges are not available in the shared log**; use the sanitized report for specific upgrades and do not guess.
+- Prior audit collector emitted Windows Node DEP0190 due to `spawnSync` with `shell: true` and separate argv. A subsequent branch commit uses a fixed `cmd.exe` invocation instead; **the Windows fix is not yet tested**.
+- **Do not proceed to production release while critical/high production findings lack explicit, evidence-based disposition**. Audit and classify first; do not blindly run `npm audit fix --force`.
+
+### Supported runtime follow-up
+
+The first complete Phase 16 local run used Node v24.19.0 although each package declares `>=22.12.0 <23`. Switch to installed Node v22.23.3 (or another supported v22), verify `node -v`, then run `npm.cmd run verify:all` and `git diff --check feature/records-phase15-hardening...HEAD`. Do not repeat `npm ci` unnecessarily after a completed install unless dependencies are missing.
+
+The operator started a second `npm ci` run on Node24 and cancelled it (SIGINT), so that attempt supplies **no new test result**.
 
 ## 4. Web manual acceptance — two isolated installations, serially
 

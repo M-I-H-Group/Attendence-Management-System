@@ -1,3 +1,12 @@
+## Session: 2026-10-11 — Phase16 operator verification on unsupported Node24; audit collected
+
+- Operator log: isolated `E:\\AMS-phase16` at `9c40d86`, initial npm installations succeeded on **Node v24.19.0, npm v11.17.0** despite EBADENGINE (repo explicitly supports v22). Full `npm run verify:all` passed: backend **140/140**, frontend Records tests **8/8**, lint **0 warnings / 0 errors**, Vite build, Desktop **25/25**, Relay **9/9**, Bridge build. Diff check did not stop the command.
+- All 12 npm audits completed. Production-only: backend **1 critical / 2 high / 5 moderate**, frontend **1 high**, Desktop **2 moderate**; root/Relay/Bridge production **0**. Full dependency audits: root **1 critical**, backend **1 critical / 5 high / 5 moderate**, frontend **2 high**, Desktop **10 moderate**, Relay **0**, Bridge **8 moderate**. Actual affected package names/ranges require the sanitized JSON report; no claims of exploits/remediation yet.
+- Collector wrote `.local/security-audit/ams-audit-2026-10-11T15-29-23-510Z.json` (only on operator Windows machine). Windows audit collector emitted Node DEP0190; subsequent Phase16 commit replaced shell:true + argv with a fixed `cmd.exe` call to avoid the warning. This fix is **not yet tested on Windows**.
+- User attempted a second `npm ci` but interrupted it with **SIGINT** before tests; this is not a regression result and does not invalidate first run.
+- Supported Node22 Phase16 `verify:all` remains pending, as do exact advisory triage, browser/native Desktop synthetic transfers, responsive/AD-BS verification and original dirty `E:\\AMS` worktree reconciliation. Parent PR chain and PR #8 stay draft; no merge, installer or production data touched.
+
+
 ## Session: 2026-10-11 — Phase 16 transfer acceptance gates authored (verification pending)
 
 - Created isolated dependent `feature/records-phase16-acceptance-gates` based on Phase 15's verified Node22 green checkpoint; no changes to original `E:\\AMS` checkout, installed Desktop or live attendance databases.

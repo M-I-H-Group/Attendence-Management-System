@@ -170,12 +170,13 @@ The detailed dependency order, vertical slices, target files, acceptance criteri
 - [x] Add read-only full + production npm security audit collector for six project lockfiles
 - [x] Provide a branch-guarded disposable database launcher and Web/Desktop/manual acceptance runbook
 - [ ] Run new Node22 transfer-readiness tests and full verification
-- [ ] Collect actual audit findings, classify runtime reachability and remediate/record justified exceptions
+- [x] Collect npm full + production audit findings across 6 workspaces (12 audits; collector completed)
+- [ ] Review exact package names/affected versions and production reachability, then remediate or document narrowly justified exceptions; backend critical/high remain release blockers
 - [ ] Verify signed synthetic Web source -> destination, bad fingerprints/passwords, replay, corrections and history
 - [ ] Test native development Desktop import with a third disposable database
 - [ ] Check four responsive widths, AD/BS switching, keyboard use and unchanged Device tab
 - [ ] Reconcile uncommitted original E:\\AMS worktree before any sequential PR-chain merge
-- **Status:** acceptance tooling and docs authored on separate Phase 16 draft branch; latest tests, audits, UI and Desktop smoke pending
+- **Status:** first `verify:all` green on **unsupported Node v24.19.0**: backend 140/140, frontend Records 8/8, lint/build, Desktop 25/25, Relay 9/9, Bridge build. All npm audits collected; supported Node22 rerun, security remediation, and manual Web/Desktop acceptance pending. Later `npm ci` rerun was cancelled with SIGINT, not a test failure.
 
 ### Deferred: Public remote rollout
 - [ ] Deploy relay behind public WSS with persistent state
