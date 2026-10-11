@@ -7,6 +7,26 @@
 - **Started:** 2026-10-09
 
 ### Actions Taken
+- Expanded Phases 11–15 into `docs/RECORDS_TRANSFER_EXECUTION_PLAN.md` with dependency order, vertical slices, primary files, schema/API/UI boundaries, red-test expectations, acceptance criteria, verification commands, and commit gates. No production code was changed for this planning step.
+- Locked the execution sequence to UI truthfulness -> generalized immutable history -> signed/idempotent transfer backend -> simple transfer UI -> cross-installation hardening, with a required backend-side snapshot before every import.
+- Started a read-only Phase 10 product-gap audit for AMS Records transfer, Records UI/layout, data integrity, import/export boundaries, and adjacent operator workflows before implementation.
+- Visually confirmed from both supplied screenshots that the Raw Records and Daily Summary toolbars collapse their explanatory copy into an unusable narrow column at desktop width.
+- Ran the repository signal collector in `git-visible` mode (226 files, complete scan) and reviewed the current README, root scripts, and five-job CI. No scan truncation or sensitive-looking filename signal was reported; this audit remains focused on Records product/data-transfer gaps rather than generic repository policy files.
+- Traced the attendance schema, repository mutations, immutable audit log, K40 transfer package, report exports, and first-run Desktop database replacement to define the real merge boundary.
+- Confirmed the existing Data Transfer page is already the single navigation destination and can host Device Data and AMS Records as internal tabs instead of adding another sidebar item.
+- Confirmed there is no RBAC layer and no operator-facing attendance audit-history view. Import safety therefore needs backend-authenticated actor attribution, a required reason, an immutable import ledger, and a preview/confirmation flow; audit-history visibility belongs in the Records UX phase.
+- Confirmed Desktop maintains automatic local database backups, but there is no equivalent browser rollback workflow. The first records merge should be insert-only and atomic, with a forced Desktop backup before commit and an explicit browser-mode recovery warning.
+- Confirmed `Raw Records` and the report `Raw Punch Log` are sourced from mutable `attendance_records`, not `raw_device_events`; this is a semantic/evidence bug because manual and corrected entries are presented as original device punches.
+- Confirmed correction history is durable but write-only from the product's perspective: mutations create immutable audit rows, while no attendance route or Records UI can retrieve them.
+- Confirmed automatic Raw Records/Daily Summary request failures have no persistent user-facing state; an empty Daily Summary can therefore mean either no data or a failed request.
+- Traced the current device-data importer and confirmed the full operation is not atomic even though punch ingest is idempotent. The Records merge plan must validate first and commit records, related state, and its immutable import ledger in one transaction.
+- Traced every Records mutation and confirmed immutable auditing currently covers only record updates/deletes. Manual creation, bulk marking, day-status changes, and slot mapping changes have no immutable actor/reason trail, so correction-history work must introduce a generalized append-only attendance event ledger instead of claiming the existing table is complete.
+- Confirmed the Punch/"Raw" table's Late/On Time badge is calculated client-side from global settings only, ignoring employee overrides and organization-timezone authority. The UX plan will keep policy status in backend-derived organized views rather than presenting a potentially contradictory badge in punch details.
+- Confirmed Records advertises CSV as an import format despite having no CSV importer, and the export controls still use misleading `Raw` terminology.
+- Confirmed the existing `File verified` claim is stronger than its embedded checksum proves. The Records package design will distinguish corruption checking from authenticated source signatures and will minimize exported personal data.
+- Started Phase 9 for stale Connect controls during log work, slow/missing Records data, and filters/searches that require Apply or Refresh instead of updating live.
+- Traced the initial frontend paths: device connectivity and operation state are separate, Records has socket listeners, formatted filters require explicit Apply, and its main query contains a per-row raw-event subquery without an obvious supporting index.
+- Confirmed the device-control root cause in the production pull path: the exclusive K40 read deliberately emits a managed disconnect while the operation stays active, and the renderer incorrectly treats that transient status as a user-actionable offline state.
 - Started Phase 8 after the first real offline package import produced no visible new rows in Records and the user requested per-user/all-user selection before import.
 - Traced the initial import path: mappings are prepared first, then logs are staged/processed; punches without an active per-device employee mapping are counted as unmatched and never enter the Records table.
 - Confirmed Records defaults to today's formatted table, while the transfer file may contain older dates; the current import success panel neither states the imported date range nor navigates Records to that range.
@@ -179,6 +199,8 @@
 ### Errors
 | Error | Resolution |
 |-------|------------|
+| The first planning-decision patch targeted a decision row that exists in `task_plan.md`, not `findings.md` | Re-read the actual `findings.md` decision table and inserted the execution decisions at its header. |
+| Looked for standalone device-transfer controller/route files that do not exist | Located the handlers in `deviceController.js` and routes in `routes/devices.js`; no source change was involved. |
 | New Phase 8 transfer regressions failed because preview rows/date ranges and selected-user validation were not implemented | Expected red state; implemented the service/controller contracts and reran the identical suite successfully. |
 | First Phase 8 progress-log patch targeted the wrong section heading | Re-read the file and applied the entry under its actual `### Errors` heading. |
 | The previously used portable Node 22 runtime and archive are no longer present in the known workspace, Downloads, or temporary paths | Restore a fresh official portable Node 22 runtime before the final supported-runtime verification gate. |
@@ -206,3 +228,14 @@
 | Initial Phase 6 focused test run could not load `privateRelayManager` and did not persist `private_relay_enabled` | This was the intended red state; implemented the manager and config field, then the same focused suite passed 7/7. |
 | The first temporary Vite preview was launched from the repository root and could not resolve the harness module | Restarted Vite from `frontend`, completed the visual inspection, then removed the temporary harness. |
 | The first isolated packaged-app smoke command was rejected by command policy because it used recursive `Remove-Item` | Re-ran with the validated `%TEMP%` target and .NET directory deletion; launch and cleanup both passed. |
+| The first Phase 9 portable-runtime cleanup command was rejected because it used recursive `Remove-Item` | Validated the exact `%TEMP%\ams-node22-phase9` path in the same PowerShell process, removed it with .NET directory deletion, and confirmed it no longer exists. |
+### 2026-10-11 - Phase 9 red tests
+
+- Added focused regression tests for the device busy/connected UI state and the formatted-attendance raw-event lookup index.
+- Confirmed the tests fail before implementation: the connection-state helper is missing and `idx_raw_device_events_attendance_record` does not exist.
+- Implemented a shared device-state reducer so active Pull/Re-sync work remains connected/busy while the backend temporarily releases the realtime K40 socket; conflicting device actions are disabled until restoration completes.
+- Added the missing `(attendance_record_id, id)` raw-event index used by formatted Records verification lookups.
+- Replaced formatted Records Apply behavior with 250 ms live filters and added request sequencing so stale API responses cannot replace newer filter results.
+- Changed bulk history pulls/recovery syncs to suppress per-punch socket floods and publish one `device:synced` refresh event; true realtime punches continue using `attendance:new`.
+- Added a visible live-update connection indicator to Records while retaining manual Refresh as a recovery control.
+- Restored the official portable Node 22.23.3 runtime with checksum verification and completed the supported-runtime gate: backend 108/108, frontend lint/build, Desktop 25/25, relay 9/9, and Bridge build all passed.

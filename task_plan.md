@@ -1,13 +1,16 @@
 # Task Plan: AMS Remote Gateway Phased Delivery
 
 ## Goal
-Deliver a verified Windows Desktop application with secure remote-K40 capability implemented, while deferring public relay hosting and real cross-network rollout.
+Deliver a verified Windows Desktop AMS with reliable local/remote K40 workflows, trustworthy and usable Records, and a safe offline way to merge AMS attendance between established installations while deferring public relay hosting.
 
 ## Next Step
-Build/install Desktop 0.3.5 on the receiving PC, choose the same real transfer file, import selected users, then use **View imported records** to verify the package date range.
+Start Phase 11 with the responsive Records toolbar, truthful view/export labels, authoritative status behavior, and persistent per-view error states. Do not begin schema/import work until this UI/trust baseline is verified.
 
 ## Current Phase
-Phase 4 - Real environment verification
+Phase 11 - Records UI and terminology cleanup (planned, not started)
+
+## Execution Runbook
+The detailed dependency order, vertical slices, target files, acceptance criteria, test commands, commit gates, and deferred scope are in `docs/RECORDS_TRANSFER_EXECUTION_PLAN.md`.
 
 ## Phases
 
@@ -72,6 +75,71 @@ Phase 4 - Real environment verification
 - [x] Add regression coverage and run relevant backend/frontend/Desktop checks
 - **Status:** complete (real package re-import remains an environment smoke test)
 
+### Phase 9: Live device and Records UX
+- [x] Reproduce the connected-device action mismatch during Pull Logs and Resync Logs
+- [x] Trace Records query cost, refresh events, filter/apply behavior, and socket lifecycle
+- [x] Add regression coverage for confirmed root causes
+- [x] Keep connected actions stable during device work and make Records update live
+- [x] Make filters/search reactive without request storms or unbounded queries
+- [x] Run focused performance checks and the full supported-runtime gate
+- **Status:** complete (physical K40 timing remains an environment smoke test)
+
+### Phase 10: Records integrity, transfer, and UX planning
+- [x] Reproduce the Raw Records/Daily Summary responsive toolbar failure
+- [x] Audit report exports, device-data transfer, database replacement, attendance corrections, audit state, and import safety boundaries
+- [x] Inventory remaining Records usability and data-integrity gaps with evidence and priorities
+- [x] Define a versioned, idempotent, non-destructive AMS Records transfer contract
+- [x] Produce phased implementation and verification gates for approval before coding
+- **Status:** complete (read-only audit and planning)
+
+### Phase 11: Records UI and trust cleanup
+- [ ] Split view tabs/live status from view-specific filters so text cannot collapse at desktop or narrow widths
+- [ ] Replace stale `0` instructions with the existing crossed-circle/restore terminology
+- [ ] Rename `Raw Records` to `Punch Details` or `Attendance Entries` and rename export `Raw` labels without changing file compatibility
+- [ ] Remove the browser-derived Late/On Time badge from punch details, or make it backend-authoritative with employee shift/timezone rules
+- [ ] Add persistent load-error/retry states that preserve the last successful Raw/Daily data
+- [ ] Correct CSV copy, Last 3 Months active state, focus/overflow behavior, and responsive layouts
+- [ ] Verify frontend lint/build and visually inspect desktop, tablet, and narrow Desktop-window widths
+- **Status:** planned
+
+### Phase 12: Complete attendance change history
+- [ ] Add a generalized append-only attendance event ledger without weakening the existing immutable audit table
+- [ ] Record authenticated actor, reason, before/after state, and source for manual create/bulk create, edit/delete, day-status, slot-selection, and import actions
+- [ ] Add bounded authenticated history endpoints by record and employee/date
+- [ ] Add a simple History drawer/timeline from Records showing original device value, corrections, actor, time, and reason
+- [ ] Add regression coverage for immutability, actor attribution, required reasons, and history visibility
+- **Status:** planned
+
+### Phase 13: Portable AMS Records transfer foundation
+- [ ] Add a persistent AMS instance identity and stable portable record IDs; never transfer local numeric IDs
+- [ ] Define a versioned, bounded `.ams-records` package with source identity/signature, checksum, timezone/calculation metadata, employees/departments, current attendance entries, day statuses, slot references by portable ID, and correction provenance
+- [ ] Explicitly exclude passwords, sessions, fingerprints, device credentials, organization settings, and unnecessary contact data
+- [ ] Build preview-only conflict classification: employee-code mismatch, inactive employee, exact semantic duplicate, already imported, changed same-origin record, timezone/settings mismatch, and source deletions
+- [ ] Implement insert-only, idempotent merge in one transaction with an immutable package/item ledger; never overwrite or delete destination records automatically
+- [ ] Re-map employee/department and slot references safely, then resync only affected employees/date ranges
+- [ ] Create a required backend-side pre-import snapshot for web and Desktop; fail closed when the snapshot cannot be created
+- [ ] Add service/controller tests for tampering, replay, conflicts, rollback, partial selection, local-ID remapping, and bounds
+- **Status:** planned
+
+### Phase 14: Simple Records Transfer UI
+- [ ] Keep one sidebar `Data Transfer` destination with compact `Device data` and `AMS records` tabs
+- [ ] Export by date range and selected/all employees with an exact row count and clear privacy summary
+- [ ] Import through Choose file -> File/source check -> employee/conflict preview -> explicit reason/confirmation -> result
+- [ ] Default to safe `Add missing only`; require review for every ambiguous match and never expose an automatic overwrite option in v1
+- [ ] Show imported/skipped/conflict counts, date range, backup result, and a direct `View imported records` action
+- [ ] Add records-transfer history and clear `file intact` versus `trusted source` messaging
+- [ ] Verify the same responsive workflow in web and Desktop without requiring an EXE rebuild during development
+- **Status:** planned
+
+### Phase 15: Transfer hardening and release gate
+- [ ] Make existing Device Data import atomic where practical and prevent duplicate package-history rows
+- [ ] Run focused backend transfer/audit suites and frontend lint/build after each vertical slice
+- [ ] Run `npm run verify:all` on supported Node 22 after all phases
+- [ ] Smoke-test export/import between two isolated AMS databases, including repeat import and conflict cases
+- [ ] Inspect package contents and logs for secrets; confirm no destination data is overwritten or deleted
+- [ ] Perform installed Desktop smoke only after source/runtime validation; build a new EXE only when the user asks for the final release
+- **Status:** planned
+
 ### Deferred: Public remote rollout
 - [ ] Deploy relay behind public WSS with persistent state
 - [ ] Test two installed Desktop applications on separate internet connections
@@ -88,6 +156,12 @@ Phase 4 - Real environment verification
 | Make the Tailscale test path GUI-managed | The office user should not need Node.js, repository files, or PowerShell; the app may invoke an installed Tailscale client through a narrow fixed command surface. |
 | Hide local K40 controls in remote-PC mode | A remote PC cannot reach an office `192.168.x.x` address directly; exposing those controls caused misleading failures instead of using the paired Gateway. |
 | Add offline transfer without copying the whole AMS database | A portable device-data package can remove the live-connection dependency while preserving each installation's users, authentication, settings, and historical data. |
+| Reuse one Data Transfer workspace with internal tabs | Device and AMS-record transfer are one operator goal; another sidebar page would expose unnecessary product complexity. |
+| Keep Records transfer insert-only in v1 | Non-destructive merging is reversible and avoids silently replacing valid local corrections or replaying source deletions. |
+| Use portable record IDs plus an import ledger | Local numeric database IDs cannot safely cross installations; stable origin identity provides repeat-import idempotency and conflict detection. |
+| Preserve destination policy/settings | Attendance rules, holidays, leave, and organization settings may legitimately differ; packages declare source metadata and warn rather than overwriting them. |
+| Treat existing XLSX/CSV as reports only | Presentation exports are not lossless or safe merge formats; only the versioned records package may be imported into AMS. |
+| Generalize audit events instead of rewriting old audit rows | Existing update/delete evidence stays immutable while new event types gain actor/reason coverage without schema hacks or impersonation. |
 
 ## Errors Encountered
 | Error | Resolution |
