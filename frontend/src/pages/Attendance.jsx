@@ -775,7 +775,7 @@ export default function Attendance() {
             <Button variant="secondary" size="sm" loading={refreshing} onClick={handleManualRefresh}>Retry</Button>
           </div>
         </Alert>
-      )
+      )}
 
       {recordView !== 'formatted' && (
       <div className="card !rounded-xl !shadow-none">
