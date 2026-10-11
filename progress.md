@@ -1,3 +1,10 @@
+## Session: 2026-10-11 — Phase 12 first verification follow-up
+
+- Portable Node v22.23.3 focused history tests passed 6/6; frontend Records presentation tests passed 3/3.
+- First full `verify:all` backend run passed 109/111. `attendanceDomainConsistency` failed because its isolated legacy audit fixture omitted the new `attendance_change_events` table; production migrations were not at fault.
+- Updated that fixture to model the Phase 12 dual-write contract and assert authenticated actor fields in both the legacy audit row and immutable history event.
+- Auth integration timed out waiting for health after roughly 15 seconds during the concurrent full backend suite, with no captured server crash. Increased only the bounded test startup allowance to 30 seconds (45-second total test timeout); production server startup behavior is unchanged.
+- Full supported-runtime `verify:all` rerun remains required. No merge/deploy or Phase 13 work yet.
 # Progress Log
 
 ## Session: 2026-10-11 — Records visibility and date UX recovery (unverified)
