@@ -69,3 +69,70 @@ test('Phase 12 rows accept only bounded history queries and preserve imported pr
   assert.throws(() => change.listByRecord(record, { page: -1 }), /limit/);
   assert.throws(() => change.listByEmployeeDate(employee, '2026-02-30'), /calendar/);
 });
+
+
+test('new-style audit rows and ledger events commit together with a single stable legacy UID', () => {
+  const db = getDb();
+  const audit = require('../src/repositories/attendanceAuditRepository');
+  const employeeId = db.prepare("SELECT id FROM employees WHERE employee_id = 'HT-001'").get().id;
+  const record = db.prepare('SELECT * FROM attendance_records WHERE employee_id = ?').get(employeeId);
+  db.exec('BEGIN');
+  let id;
+  try {
+    id = audit.recordMutation({
+      attendance_record_id: record.id, employee_id: employeeId, action: 'update',
+      reason: 'Validated time correction',
+      before: record, after: { ...record, check_time: '2026-10-09 09:05:00' },
+      metadata: { source: 'attendance-api' },
+      actor: { userId: 7, username: 'operator', sessionId: 12 },
+    }).lastInsertRowid;
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  const history = change.listByRecord(record.id);
+  assert.equal(history.events.some(event => event.event_uid === `legacy-audit:${id}`), true);
+  assert.equal(history.events.find(event => event.event_uid === `legacy-audit:${id}`).actor.username, 'operator');
+  assert.equal(change.backfillLegacyAudit(), 0);
+});
+
+test('a failed history append rolls back a punch creation, including after a valid insert', () => {
+  const db = getDb();
+  const repo = require('../src/repositories/attendanceRepository');
+  const employeeId = db.prepare("SELECT id FROM employees WHERE employee_id = 'HT-001'").get().id;
+  const target = '2026-10-11 11:11:11';
+
+  assert.throws(() => {
+    db.exec('BEGIN');
+    try {
+      repo.create({ employee_id: employeeId, check_time: target, check_type: 'check_in' });
+      change.appendEvent({
+        entityType: 'attendance_record', entityKey: 'record:missing',
+        employeeId, action: 'create', reason: '', after: { check_time: target },
+      });
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }, /reason is required/i);
+
+  assert.equal(db.prepare('SELECT COUNT(*) AS total FROM attendance_records WHERE check_time = ?').get(target).total, 0);
+});
+
+test('bulk insert callback errors roll back every newly inserted punch', () => {
+  const db = getDb();
+  const repo = require('../src/repositories/attendanceRepository');
+  const employeeId = db.prepare("SELECT id FROM employees WHERE employee_id = 'HT-001'").get().id;
+  const rows = [
+    [employeeId, '2026-10-11 08:01:00', 'check_in', 0],
+    [employeeId, '2026-10-11 17:01:00', 'check_out', 0],
+  ];
+  let called = 0;
+  assert.throws(() => repo.bulkInsertManual(rows, null, () => {
+    called++;
+    if (called === 2) throw new Error('simulated ledger append failure');
+  }), /ledger append failure/);
+  assert.equal(db.prepare("SELECT COUNT(*) AS total FROM attendance_records WHERE check_time IN ('2026-10-11 08:01:00', '2026-10-11 17:01:00')").get().total, 0);
+});
