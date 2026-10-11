@@ -1,3 +1,13 @@
+## Session: 2026-10-11 — Phase 15 batch B offline chunk-transaction hardening (unverified)
+
+- On isolated `feature/records-phase15-hardening`, changed only offline file imports to process 50 device punch logs per synchronous SQLite transaction under existing per-device lock. Live/realtime K40 ingestion stays on its original path.
+- `syncSingleRecord` contains no awaits and is now synchronous, while other callers can still `await` its value. Offline `processDeviceLogs(..., { atomicChunkSize:50 })` commits each chunk before exposing counters, progress or `attendance:new` events to listeners. A failed chunk rolls back new punches AND raw staged events; previous chunks remain durable.
+- A failure after earlier chunks reports that some records might already have been imported and advises inspection/retry rather than claiming the whole package rolled back. This is intentionally **chunk-atomic**, not globally package-atomic.
+- Device file import continues to SHA-256-verify a unique pre-import backup and now independently opens it with SQL.js `PRAGMA integrity_check` before any device/employee/mapping/punch writes. No automatic restore overwrites other AMS activity.
+- Authored two new fail-injection tests (first chunk rollback/no event; later chunk failure leaves prior chunks, safe retry; invalid size), and an old-schema migration test preserving legacy history/digest constraints. Existing repeat-import and bad-backup tests retained.
+- Phase 14 operator-run baseline was fully green: Node v22.23.3, 7 focused tests, backend 136/136, frontend lint/build, Desktop 25/25, Relay 9/9, Bridge build. **New Phase 15 commits remain untested on Node22**.
+- Release blockers: Phase15 focused/full Node22 verification, Web/Desktop manual import checks at four widths, npm advisory triage and original uncommitted worktree reconciliation. No direct changes to E:\\AMS or Desktop primary data, no merge, no installer.
+
 ## Session: 2026-10-11 — Phase 14 Node 22 green and Phase 15 device-transfer safety slice
 
 - Phase 14 `E:\\AMS-phase14` Node v22.23.3 full verification **passed**. Focused controller+import tests 7/7; backend 136/136; frontend lint 0 warnings/errors and Vite production build; Desktop 25/25; Relay 9/9; Bridge build; `git diff --check` clean.

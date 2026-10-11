@@ -2563,3 +2563,12 @@ Prior Phase 13 checkpoint green on Node 22 (127 backend tests, all frontend/Desk
 - Phase 15 branch `feature/records-phase15-hardening` adds required pre-import SQLite snapshot for Device Data transfers plus outcome/selection-aware import-history deduplication. Historical import rows remain untouched. New tests cover snapshot failure and repeated identical retries; these are **unverified** until next Node22 run.
 - Async biometric device-log processing is not claimed to be fully transactional. Incident recovery must retain verified snapshots; no direct restore button has been enabled.
 - Security advisories from npm installs require separate audit. No production DB change or branch merge.
+
+
+## 2026-10-11 — Phase 15 device-transfer recovery hardening (draft, tests pending)
+
+- Based on already verified Phase 14 draft, isolated branch `feature/records-phase15-hardening`.
+- Device file import now requires a checksum-verified, independently readable SQLite snapshot before changes; repeated identical import-history outcomes deduplicate while legacy nullable rows remain unchanged.
+- Offline device punches are processed in 50-event synchronous SQLite transactions with per-device locking and post-commit notifications; live K40 ingestion remains unchanged. Failures roll back the active chunk only. Earlier chunks persist and can be safely retried or manually recovered from the backup. Never describe the entire device package as atomic.
+- Regression tests authored for legacy history schema upgrade, exact duplicate history, failed snapshot, chunk rollback, listener notification correctness, and retry. New tests **not yet run on Node22**. Phase 14 verified backend baseline 136/136; Phase 15 counts may increase.
+- Do not merge into primary checkout or run imported files against original AMS DB until verification and explicit approval.
