@@ -1,3 +1,14 @@
+## Session: 2026-10-11 — Phase 13 green and Phase 14 draft Web + Desktop Records transfer (unverified)
+
+- User's Node v22.23.3 verification on `E:\\AMS-phase13` completed: 12/12 focused transfer tests, **135/135 backend tests**, frontend lint/build, Desktop 25/25, Relay 9/9, Bridge build and full `verify:all`; `git diff --check` produced no errors. Source branch at verified commit `3181b40`.
+- New isolated branch `feature/records-phase14-transfer-ui` based on Phase 13, preserving original `E:\\AMS` and both imported AMS databases.
+- Added new authenticated `records-transfer` browser routes and portless Desktop dispatcher paths; trust/import require signed-in user's current password, exact fingerprint, typed confirmation, per-new-employee consent and explicit import reason. Auth actor never comes from the uploaded package/request body.
+- Existing `Data Transfer` sidebar destination now renders `Device data` and `AMS records` tabs; the Device UI remains functionally unchanged.
+- Records UI includes bounded date range, shared AD/BS display, employee selection, download, package file check, integrity-versus-trust status, conflicts/warnings, safe add-missing-only import, completion/counts and local history.
+- Wrote authenticated controller coverage and included Phase 12 Attendance History routes in portless Desktop dispatcher.
+- **Fresh Phase 14 tests and browser/desktop visual checks still pending; no merge, release package or live original DB mutation.** Run with fresh temporary `AMS_DB_PATH` only.
+- Dependency audit warnings from earlier `npm ci` remain open; avoid unreviewed forced upgrades.
+
 ## Session: 2026-10-11 — Phase 13.4/13.5 insert-only backend and recovery gate (new tests unverified)
 
 - User's isolated `E:\\AMS-phase13` full Node v22.23.3 verification passed (127 backend, 25 Desktop, 9 Relay, frontend lint/build, Bridge build) at commit `7d9e7d5`. This was **before** the latest work.

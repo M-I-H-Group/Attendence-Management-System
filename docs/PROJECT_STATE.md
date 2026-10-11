@@ -2546,3 +2546,12 @@ Expected: Node 22.12+ (under 23), 3 presentation tests passed, exit code 0 from 
 ## 2026-10-11 — Phase 13.4/13.5 internal backend draft
 
 Prior Phase 13 checkpoint green on Node 22 (127 backend tests, all frontend/Desktop/Relay/Bridge gates); additional internal insert-only Records transfer service, durable mandatory snapshot, independently readable rollback image, immutable provenance and failure-injection tests have since been committed. **These new tests are not yet run.** No exposed HTTP import route, trust-management route, or GUI. Exact source trust is not inferred from valid signatures. Source and destination local numeric IDs are never copied. Keep PR #5 draft, original AMS DB untouched, and complete cross-installation verification before any import rollout.
+
+
+## 2026-10-11 — Phase 14 Records transfer UI and guarded routes (isolated draft)
+
+- Previous Phase 13 backend suite **135/135** and `verify:all` passed on Node 22 (12 focused transfer tests, Desktop 25, Relay 9, frontend/Bridge builds); later Phase 14 changes are not yet verified.
+- Branch: `feature/records-phase14-transfer-ui`, based on Phase 13; protected browser/Desktop backend controller endpoints for signed export, preview, explicit source trust and password-confirmed add-missing-only import.
+- Existing Data Transfer destination now has Device data / AMS records tabs; export, AD/BS dates, employee filtering, separate file integrity and source-trust indicators, approval, import result and history.
+- Added controller tests for authorization and source trust/actor attribution and explicit re-authentication; run before merge.
+- No original AMS or Desktop data touched; no merge/deploy/installer produced. Visual acceptance and Node22 verification required.

@@ -134,14 +134,18 @@ The detailed dependency order, vertical slices, target files, acceptance criteri
 - **Status:** 13.1–13.5 internal backend foundation drafted in PR #5; 127/127 prior tests passed before latest changes; new import tests pending; HTTP import and UI remain disabled
 
 ### Phase 14: Simple Records Transfer UI
-- [ ] Keep one sidebar `Data Transfer` destination with compact `Device data` and `AMS records` tabs
-- [ ] Export by date range and selected/all employees with an exact row count and clear privacy summary
-- [ ] Import through Choose file -> File/source check -> employee/conflict preview -> explicit reason/confirmation -> result
-- [ ] Default to safe `Add missing only`; require review for every ambiguous match and never expose an automatic overwrite option in v1
-- [ ] Show imported/skipped/conflict counts, date range, backup result, and a direct `View imported records` action
-- [ ] Add records-transfer history and clear `file intact` versus `trusted source` messaging
-- [ ] Verify the same responsive workflow in web and Desktop without requiring an EXE rebuild during development
-- **Status:** planned
+- [x] Keep one `Data Transfer` sidebar destination with `Device data` and `AMS records` tabs, retaining the original Device UI
+- [x] Implement backend signed Records export by bounded date range and selected/all employee IDs; frontend AD/BS picker and employee list
+- [x] Implement signed file preview, separate source-trust check, full fingerprint verification, password re-confirmation and explicit source approval
+- [x] Implement reason/confirmed fingerprint/typed `IMPORT RECORDS`/per-new-employee approval before insert-only import
+- [x] Show imported/skipped counts, protected backup confirmation, date range and direct `View imported records` action
+- [x] Show local import history and distinguish verified file signature from explicitly trusted source
+- [x] Wire same authenticated transfer controller to Express Web and portless Desktop routes, including Attendance History routes
+- [x] Author backend integration test for missing session, wrong password, fingerprint mismatch, trust approval, session actor attribution and replay
+- [ ] Run Node22 focused new controller integration tests and full `verify:all` with fresh disposable DB
+- [ ] Visual/manual acceptance at 390/768/1024/1440 widths in browser and portless Desktop, including AD/BS switching and employee selection
+- [ ] Verify signed export/import between two disposable AMS instances through the actual UI, then reconcile existing dirty checkout before merging
+- **Status:** complete draft implementation in isolated Phase 14 branch; newly authored controller/UI work unverified; do not deploy/merge
 
 ### Phase 15: Transfer hardening and release gate
 - [ ] Make existing Device Data import atomic where practical and prevent duplicate package-history rows
