@@ -98,11 +98,11 @@ export default function Attendance() {
   });
 
   const [addForm, setAddForm] = useState({
-    employee_id: '', check_time: '', check_type: 'check_in', notes: '', is_overtime: false,
+    employee_id: '', check_time: '', check_type: 'check_in', notes: '', override_reason: '', is_overtime: false,
   });
   const [bulkForm, setBulkForm] = useState({
     employee_ids: [], date: todayLocal(),
-    check_in_time: '09:00', check_out_time: '17:00', notes: '', is_overtime: false,
+    check_in_time: '09:00', check_out_time: '17:00', notes: '', override_reason: '', is_overtime: false,
   });
   const [bulkSearch, setBulkSearch] = useState('');
   const [correctionTarget, setCorrectionTarget] = useState(null);
@@ -477,9 +477,9 @@ export default function Attendance() {
   async function handleAdd(e) {
     e.preventDefault(); setError('');
     try {
-      await api.post('/attendance', { employee_id: parseInt(addForm.employee_id, 10), check_time: addForm.check_time, check_type: addForm.check_type, notes: addForm.notes || undefined, is_overtime: addForm.is_overtime });
+      await api.post('/attendance', { employee_id: parseInt(addForm.employee_id, 10), check_time: addForm.check_time, check_type: addForm.check_type, notes: addForm.notes || undefined, override_reason: addForm.override_reason, is_overtime: addForm.is_overtime });
       setShowAdd(false);
-      setAddForm({ employee_id: '', check_time: '', check_type: 'check_in', notes: '', is_overtime: false });
+      setAddForm({ employee_id: '', check_time: '', check_type: 'check_in', notes: '', override_reason: '', is_overtime: false });
       toast.success('Attendance record added.');
       reloadData();
     } catch (err) { setError(err.response?.data?.error || 'Add failed'); }
@@ -489,9 +489,9 @@ export default function Attendance() {
     e.preventDefault(); setError('');
     if (bulkForm.employee_ids.length === 0) { setError('Select at least one employee'); return; }
     try {
-      await api.post('/attendance/bulk-mark', { employee_ids: bulkForm.employee_ids, date: bulkForm.date, check_in_time: bulkForm.check_in_time || undefined, check_out_time: bulkForm.check_out_time || undefined, notes: bulkForm.notes || undefined, is_overtime: bulkForm.is_overtime });
+      await api.post('/attendance/bulk-mark', { employee_ids: bulkForm.employee_ids, date: bulkForm.date, check_in_time: bulkForm.check_in_time || undefined, check_out_time: bulkForm.check_out_time || undefined, notes: bulkForm.notes || undefined, override_reason: bulkForm.override_reason, is_overtime: bulkForm.is_overtime });
       setShowBulkMark(false);
-      setBulkForm({ employee_ids: [], date: todayLocal(), check_in_time: '09:00', check_out_time: '17:00', notes: '', is_overtime: false });
+      setBulkForm({ employee_ids: [], date: todayLocal(), check_in_time: '09:00', check_out_time: '17:00', notes: '', override_reason: '', is_overtime: false });
       toast.success('Bulk attendance records created.');
       reloadData();
     } catch (err) { setError(err.response?.data?.error || 'Bulk mark failed'); }
@@ -1218,6 +1218,7 @@ export default function Attendance() {
             </Select>
           </div>
           <Input label="Notes" value={addForm.notes} onChange={(e) => setAddForm({ ...addForm, notes: e.target.value })} placeholder="Optional" />
+          <Input label="Audit reason *" required value={addForm.override_reason} onChange={(e) => setAddForm({ ...addForm, override_reason: e.target.value })} placeholder="Why is this punch being added?" />
         </form>
       </Modal>
 
@@ -1277,6 +1278,7 @@ export default function Attendance() {
               )}
             </div>
             <p className="text-xs text-gray-400 mt-1.5">{bulkForm.employee_ids.length} of {employees.length} employees selected</p>
+            <Input label="Audit reason *" required value={bulkForm.override_reason} onChange={(e) => setBulkForm({ ...bulkForm, override_reason: e.target.value })} placeholder="Why are these punches being added?" />
           </div>
         </form>
       </Modal>
