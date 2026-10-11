@@ -697,6 +697,12 @@ export default function Attendance() {
   const tabBtn = (active) => `${active ? 'tab tab-active' : 'tab'} whitespace-nowrap`;
 
   function selectPreset(preset) {
+    if (preset === 'all') {
+      setPeriod('all');
+      setRecordPage(1);
+      setRecordView('records');
+      return;
+    }
     const today = todayLocal();
     setDate(today);
 
@@ -910,12 +916,14 @@ export default function Attendance() {
             ['week', 'This Week'],
             ['month', 'This Month'],
             ['last3', 'Last 3 Months'],
+            ['all', 'All Dates'],
           ].map(([key, label]) => {
             const active =
               (key === 'today' && period === 'day' && date === todayLocal()) ||
               (key === 'week' && period === 'week') ||
               (key === 'month' && period === 'month') ||
-              (key === 'last3' && isLastThreeMonthsPreset(period, customFrom, customTo, todayLocal()));
+              (key === 'last3' && isLastThreeMonthsPreset(period, customFrom, customTo, todayLocal())) ||
+              (key === 'all' && period === 'all');
             return (
               <button
                 key={key}
