@@ -233,12 +233,31 @@ async function setDayStatus(req, res) {
     const employee = employeeRepository.findById(employeeId);
     if (!employee) return res.status(404).json({ error: 'Employee not found.' });
 
-    if (status) {
-      db().prepare(`INSERT INTO attendance_day_status (employee_id, date, status, note) VALUES (?, ?, ?, ?)
-        ON CONFLICT(employee_id, date) DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = datetime('now')`
-      ).run(employeeId, date, status, note);
-    } else {
-      db().prepare('DELETE FROM attendance_day_status WHERE employee_id = ? AND date = ?').run(employeeId, date);
+    const before = db().prepare('SELECT * FROM attendance_day_status WHERE employee_id = ? AND date = ?').get(employeeId, date) || null;
+    if ((before?.status ?? null) === status && (before?.note ?? null) === (status ? note : null)) {
+      return res.json({ message: 'Day status unchanged' });
+    }
+
+    db().exec('BEGIN');
+    try {
+      if (status) {
+        db().prepare(`INSERT INTO attendance_day_status (employee_id, date, status, note) VALUES (?, ?, ?, ?)
+          ON CONFLICT(employee_id, date) DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = datetime('now')`
+        ).run(employeeId, date, status, note);
+      } else {
+        db().prepare('DELETE FROM attendance_day_status WHERE employee_id = ? AND date = ?').run(employeeId, date);
+      }
+      const after = db().prepare('SELECT * FROM attendance_day_status WHERE employee_id = ? AND date = ?').get(employeeId, date) || null;
+      changeRepository.appendEvent({
+        entityType: 'day_status', entityKey: `day:${employeeId}:${date}`,
+        employeeId, action: before ? (after ? 'update' : 'clear') : 'set',
+        reason: note?.trim() || (status ? `Day status set to ${status}` : 'Day status correction cleared'),
+        before, after, metadata: { source: 'attendance-api' }, actor: auditActor(req),
+      });
+      db().exec('COMMIT');
+    } catch (error) {
+      try { db().exec('ROLLBACK'); } catch (_) {}
+      throw error;
     }
 
     await resyncEmployee(employeeId, date, date);
