@@ -153,15 +153,15 @@ The detailed dependency order, vertical slices, target files, acceptance criteri
 - [x] Author tests for repeat import-history deduplication and fail-closed backup creation; preserve preexisting history through nullable migration
 - [x] Implement 50-event, synchronously applied SQLite transactions for offline device-import chunks; emit events only after chunk commit, use per-device lock and verify recovery snapshots
 - [x] Author fail-injected batch rollback, no-ghost-event and idempotent retry tests plus historical import-ledger upgrade test
-- [ ] Run tests on supported Node22; review rare device error/partial-batch recovery before claiming release readiness
+- [x] Run tests on supported Node v22.23.3; offline chunk rollback/retry cases passed. Rare real-device failures and manual recovery remain release checks
 - [ ] Whole device-data package atomicity remains intentionally out of scope: prior successfully committed batches survive later failures and require operator review/retry
-- [ ] Run new focused backend Device Data transfer regression tests and full Node22 `verify:all`
+- [x] Run 14/14 focused tests and full Node22 `verify:all`: backend 140/140, frontend lint/build, Desktop 25/25, Relay 9/9, Bridge build; diff check clean
 - [ ] Manually test both transfer tabs at 390/768/1024/1440 widths and signed cross-installation export/import
 - [ ] Review npm security advisories, determine runtime reachability and upgrade without unreviewed breaking changes
 - [ ] Inspect packages and logs for secrets and ensure original destination data is never overwritten/deleted
 - [ ] Reconcile original E:\\AMS uncommitted changes before any merge or deployment
 - [ ] Perform installed Desktop smoke only after source/runtime validation; new EXE only on user request
-- **Status:** Phase 15 batches A/B implemented in isolated draft branch, with recoverable offline transaction chunks and migration tests; latest tests unverified; PRs remain draft
+- **Status:** Phase 15 automated verification PASS on Node v22.23.3 (focused 14/14, backend 140/140, full `verify:all` green). Manual Web/Desktop acceptance, dependency audits and original worktree reconciliation are still blockers; PR remains draft.
 
 ### Deferred: Public remote rollout
 - [ ] Deploy relay behind public WSS with persistent state

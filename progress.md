@@ -1,3 +1,14 @@
+## Session: 2026-10-11 — Phase 15 operator Node22 verification PASS (runtime gated; no merge)
+
+- User ran `git pull --ff-only` in isolated `E:\\AMS-phase15`, installed workspace dependencies, and used Node **v22.23.3** and a **disposable AMS_DB_PATH** for validation.
+- Focused backend command passed **14/14**, including device file export/tampering, selected-user import, idempotent repeated import, fail-closed snapshot, atomic chunk rollback/no ghost events/retry, legacy history migration, records transfer authentication/signer trust, portable cross-installation import and failure rollback.
+- Full `npm run verify:all` passed: backend **140/140** (0 failed / 0 skipped), frontend oxlint **0 warnings / 0 errors**, frontend Vite production build successful, Desktop **25/25**, Relay **9/9**, and Bridge main build completed. `git diff --check feature/records-phase14-transfer-ui...HEAD` produced no errors.
+- Audit advisories observed during `npm ci`: root **1 critical**, backend **5 moderate / 5 high / 1 critical**, frontend **2 high**, Desktop **10 moderate**, relay **0**, bridge **8 moderate**. These are installation audit findings, not proof of runtime exploitability; review `npm audit --json` by dependency, affected version and production reachability. No automatic force upgrades.
+- Meaning of passing tests: offline device chunks roll back individually; **entire package remains non-atomic**, and the pre-import snapshot cannot be automatically restored over unrelated concurrent data. Browser and installed Desktop UX was not observed, and physical K40 tests were not performed.
+- Safety: original `E:\\AMS` dirty checkout and its 678-punch database, installed Desktop database and unmerged Phase11–14 branches remain untouched; do not merge or build installer until manual/release gates are complete.
+- Uploaded log ends after `cd E:\\MIHDineOS`; it does **not** include DineOS typecheck or tests.
+
+
 ## Session: 2026-10-11 — Phase 15 batch B offline chunk-transaction hardening (unverified)
 
 - On isolated `feature/records-phase15-hardening`, changed only offline file imports to process 50 device punch logs per synchronous SQLite transaction under existing per-device lock. Live/realtime K40 ingestion stays on its original path.
