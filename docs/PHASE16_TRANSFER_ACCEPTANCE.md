@@ -1,0 +1,186 @@
+# AMS Phase 16 — transfer acceptance and dependency audit
+
+**Status:** acceptance tooling authored; Node 22 gate, human browser/Desktop review and dependency audits **pending**.
+**Branch:** `feature/records-phase16-acceptance-gates`, based on Phase 15's user-verified
+140/140 backend, 25/25 Desktop, 9/9 Relay, clean frontend/Bridge gates.
+**Not a merge, installer or deployment authorization.**
+
+## 1. Safety boundary
+
+- Preserve the dirty original `E:\AMS` worktree, its `backend\data\ams.db` (678 known saved punches) and
+  `%APPDATA%\MIH Group\AMS\data\ams.db` (383 known saved punches). Do **not** point
+  acceptance runs at either file. Do not reset/stash/clean the original checkout.
+- Use only a separate `E:\AMS-phase16` worktree and its ignored `.local\acceptance\<RunId>` folder.
+- Never send or commit operator credentials, signed real attendance packages or complete `.env` files.
+- The real data files are not needed for acceptance: create only synthetic employees/punches.
+- Every offline device import is **transaction-atomic per 50 punches**, not atomic for a whole file.
+  A failed later batch preserves earlier successful chunks; never perform an automatic backup restore.
+
+## 2. Pull the isolated branch and run automated gate
+
+PowerShell, Node **22.23.3** recommended:
+
+```powershell
+cd E:\AMS-phase15
+git fetch origin
+
+# Only when this worktree doesn't already exist:
+if (-not (Test-Path E:\AMS-phase16)) {
+  git worktree add --track -b feature/records-phase16-acceptance-gates E:\AMS-phase16 origin/feature/records-phase16-acceptance-gates
+}
+
+cd E:\AMS-phase16
+git pull --ff-only
+node -v
+
+npm.cmd ci
+npm.cmd ci --prefix backend
+npm.cmd ci --prefix frontend
+npm.cmd ci --prefix desktop
+npm.cmd ci --prefix relay
+npm.cmd ci --prefix bridge-desktop
+
+# Phase 16 now includes transfer-readiness tests in the full verification.
+npm.cmd run verify:all
+if ($LASTEXITCODE -ne 0) { throw "AMS verification failed; stop before manual acceptance." }
+
+git diff --check feature/records-phase15-hardening...HEAD
+if ($LASTEXITCODE -ne 0) { throw "AMS diff check failed." }
+```
+
+## 3. Collect read-only security audits
+
+```powershell
+cd E:\AMS-phase16
+node scripts/audit-ams-dependencies.mjs
+```
+
+The audit utility runs `npm audit --json` and `npm audit --json --omit=dev` separately
+for root, backend, frontend, desktop, relay and bridge-desktop. It writes **sanitized**
+results to the **ignored** `.local\security-audit\ams-audit-*.json`. A nonzero result
+means a registry query failed, not that dependencies were updated. Dependency
+advisories require review by *package, affected version, direct/transitive dependency,
+whether it is in production runtime, fix availability and behavior change*.
+Record a mitigation or a bounded upgrade plan. Do not run `npm audit fix --force`.
+
+The prior `npm ci` output reported root critical (1); backend 5 moderate/5 high/1 critical;
+frontend 2 high; Desktop 10 moderate; Relay 0; Bridge 8 moderate. Those counts are
+observations, **not** yet confirmed reachable vulnerabilities or release clearance.
+
+## 4. Web manual acceptance — two isolated installations, serially
+
+Run the following **from E:\AMS-phase16 only**. Both databases are in a newly generated
+ignored `.local\acceptance\<RunId>` subfolder; there is no defaulting to
+`backend\data\ams.db`.
+
+**Terminal A — source backend**
+
+```powershell
+cd E:\AMS-phase16
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ams-acceptance-backend.ps1 -Side Source
+```
+
+Copy the printed ten-character **RunId** (not a password). Keep Terminal A open.
+
+**Terminal B — frontend**
+
+```powershell
+cd E:\AMS-phase16
+npm.cmd --prefix frontend run dev
+```
+
+Open `http://localhost:5174`. Sign up or sign in to the disposable **source**
+installation using a temporary strong test password; do not reuse office credentials.
+
+1. Create two *synthetic* employees, e.g. `ACC-SOURCE-01` and `ACC-SOURCE-02`,
+   in the same department, and add 2–4 synthetic punches on one date (2026-10-08
+   is fine). Record the exact timestamps.
+2. Open existing **Data Transfer**. Confirm **Device data** and **AMS records** are
+   tabs, not duplicate sidebar pages. Check the Device tab can show its empty
+   device state without triggering a real K40 operation.
+3. Switch to **AMS records**. Verify export date From/To (AD and BS global setting),
+   select at least one employee and export the signed `.ams-records` file.
+   The file should be downloaded locally; keep it confidential, do not commit it.
+4. Inspect the exported metadata through the UI, not a public upload service:
+   ensure it does not contain passwords, fingerprint templates, device secrets,
+   employee email/phone, or source-only numeric record IDs. Retain the fingerprint
+   for independent comparison with the receiving UI.
+
+Stop **Terminal A** using Ctrl+C. Leave Terminal B running.
+
+**Terminal A — destination backend**
+
+```powershell
+cd E:\AMS-phase16
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ams-acceptance-backend.ps1 -Side Destination -RunId <printed-10-hex-RunId>
+```
+
+Use the actual printed RunId **without** angle brackets. Reload the frontend; the
+old source login cookie must not authorize destination operations. Create/login
+the destination's **separate test admin**.
+
+5. Optionally create `ACC-SOURCE-01` with the **same name/department** and
+   manually insert the exact same punch. This intentionally tests
+   `semantic_duplicate`. Add one destination-only correction if available.
+6. Choose the source `.ams-records` file. The preview must show
+   **signature valid** but **source not trusted**. Automatic import must not be
+   enabled. Change one byte of a *copy* of the file to verify tampered JSON is
+   rejected; leave the original unaltered.
+7. Compare the displayed **full source fingerprint** with the independently
+   recorded source fingerprint. Enter `TRUST SOURCE` and the destination test
+   admin password. Wrong password or fingerprint must fail without creating
+   records. Approve only the correct source.
+8. Re-preview and review new employees, duplicate punches, any conflicts and
+   warnings. Explicitly approve each new employee, accept warnings, enter an
+   import reason, exact fingerprint, `IMPORT RECORDS`, and current password.
+   The button must be disabled until all conditions are satisfied.
+9. Import. Check new counts, previous local corrections preserved, audit history
+   recorded, and the `View imported records` link.
+10. Choose the **same package** again. It should be classified as already
+    imported with **no new punches**, not a second write. Check Recent Imports.
+11. Check both date systems (AD/BS), both tabs and no horizontal overflow at
+    **390, 768, 1024 and 1440 px**. Inspect file-picker errors and longer
+    employee names. This must also be checked using keyboard focus.
+12. Reopen **Device data** and verify its controls still behave normally
+    without importing from a real biometric terminal.
+
+A genuine source/destination key change, known blocked source, employee mismatch,
+or altered-origin UID is a **blocked** workflow, never an auto-overwrite.
+
+## 5. Portless Desktop manual acceptance — third disposable database
+
+Stop the Web backend (Terminal A). Stop any already-running **development** Desktop
+instance. **Do not open or update the installed Desktop app.**
+
+```powershell
+cd E:\AMS-phase16
+$dir = Join-Path (Resolve-Path ".local\acceptance\<RunId>").Path "desktop.db"
+$env:AMS_DB_PATH = $dir
+$env:NODE_ENV = "development"
+npm.cmd run desktop:dev
+```
+
+Replace `<RunId>` with the same ten-character value. The development Electron
+runtime honors `AMS_DB_PATH`; the production packaged runtime uses its own user-data
+directory. Confirm its startup reports the temporary database path. Create/login a
+**new disposable Desktop test admin**. In the native window, check the same
+Data Transfer tabs; import the signed source file after fingerprint verification
+and password confirmation, then confirm History and preserved date formatting.
+Never use the production Desktop DB to test imported packages.
+
+## 6. Exit criteria
+
+- [ ] Phase 16 tests and full Node22 `verify:all` pass.
+- [ ] Root + five application npm audits obtained; high/critical risks reviewed
+      and either remediated or explicitly accepted with a documented basis.
+- [ ] Synthetic source -> destination Web transfer passes all controls.
+- [ ] Native development Desktop import/history passes on isolated DB.
+- [ ] AD/BS, four viewport widths, keyboard interaction and both transfer tabs
+      manually accepted.
+- [ ] No contact/credentials/device biometric secrets in export files or logs.
+- [ ] Original dirty `E:\AMS` changes reconciled deliberately and verified
+      prior to any PR base-chain merge.
+- [ ] Explicit owner authorization before merge or installer production.
+
+**No unattended source approval, no automatic overwrites, and no release until
+these boxes are checked.**
