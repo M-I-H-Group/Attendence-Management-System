@@ -78,6 +78,7 @@ export default function Attendance() {
   const [lastSummaryLoadedAt, setLastSummaryLoadedAt] = useState(null);
   const recordsRequestRef = useRef(0);
   const summaryRequestRef = useRef(0);
+  const exportTriggerRef = useRef(null);
   const [expandedEmp, setExpandedEmp] = useState(null);
   const [exportData, setExportData] = useState('both');
   const [recordPage, setRecordPage] = useState(1);
@@ -918,6 +919,7 @@ export default function Attendance() {
                 key={key}
                 type="button"
                 onClick={() => selectPreset(key)}
+                aria-pressed={active}
                 className={`rounded-lg border px-3.5 py-2 text-sm font-medium transition-colors ${
                   active
                     ? 'border-blue-200 bg-blue-50 text-blue-700'
@@ -1027,8 +1029,9 @@ export default function Attendance() {
           <div className="relative">
             <button
               type="button"
+              ref={exportTriggerRef}
               onClick={() => setExportMenuOpen((open) => !open)}
-              disabled={exporting || period === 'all' || !!rangeValidationError}
+              disabled={exporting} || period === 'all' || !!rangeValidationError}
               aria-haspopup="menu"
               aria-expanded={exportMenuOpen}
               className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:opacity-40"
@@ -1045,6 +1048,13 @@ export default function Attendance() {
             {exportMenuOpen && !exporting && (
               <div
                 role="menu"
+                aria-label="Attendance export formats"
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    setExportMenuOpen(false);
+                    exportTriggerRef.current?.focus();
+                  }
+                }}
                 className="absolute right-0 z-30 mt-2 w-72 max-w-[calc(100vw-3rem)] overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
               >
                 <button
@@ -1366,7 +1376,20 @@ export default function Attendance() {
 
                 return (
                   <div key={emp.employee_id} className={`mb-3 rounded-xl border ${statusColor.bg} overflow-hidden transition-shadow hover:shadow-sm`}>
-                    <div className="flex flex-wrap items-center gap-3 px-4 py-3 cursor-pointer select-none" onClick={() => setExpandedEmp(isExpanded ? null : emp.employee_id)}>
+                    <div
+                      className="flex flex-wrap items-center gap-3 px-4 py-3 cursor-pointer select-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={isExpanded}
+                      aria-label={'Toggle attendance details for ' + emp.emp_name}
+                      onClick={() => setExpandedEmp(isExpanded ? null : emp.employee_id)}
+                      onKeyDown={(event) => {
+                        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                          event.preventDefault();
+                          setExpandedEmp(isExpanded ? null : emp.employee_id);
+                        }
+                      }}
+                    >
                       <div className="w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center text-gray-600 text-sm font-bold shrink-0 shadow-sm">
                         {(emp.emp_name || '?')[0]}
                       </div>
