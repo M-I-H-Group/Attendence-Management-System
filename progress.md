@@ -1,5 +1,17 @@
 # Progress Log
 
+## Session: 2026-10-11 — Phase 11 Records UI and trust implementation
+
+- Branch: `feature/records-phase11-trust-ux`; branched from `feature/desktop-portless-foundation`.
+- Inspected the pushed 513-line execution runbook, Records code, report exporter, project docs, Node scripts, and branch divergence from master.
+- Committed presentation terminology / source provenance / three-month date helpers and 3 focused tests.
+- Committed per-view API error/retry state, preservation of last successful data, stale-request guards, responsive view-first toolbar and live socket status.
+- Committed stale-data mutation protections for punch edits/deletions and daily status corrections.
+- Preserved report endpoint compatibility and kept schema, importer, production database, desktop installer, deployment file and master unchanged.
+- **Verification pending:** supported Node 22 presentation tests, frontend lint/build, backend regression suite, five-width UI/browser+Desktop-dev checks and induced API failure tests. None has been executed in this GitHub-only session.
+- **Next:** verify Phase 11 and fix failures before Phase 12. Details and commands: `docs/PROJECT_STATE.md`.
+
+
 ## Session: 2026-10-09
 
 ### Current Status

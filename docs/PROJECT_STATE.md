@@ -1,5 +1,8 @@
 # PROJECT_STATE
 
+> Current checkpoint (2026-10-11): Phase 11 Records trust/UI changes are committed on `feature/records-phase11-trust-ux` and await supported Node 22 verification and responsive visual checks. See the latest checkpoint at the end of this document. Historical sections describe earlier revisions and may be superseded.
+
+
 ## Purpose
 This file is the durable source of truth for the Attendance Management System codebase. It records the repository shape, architecture, data model, business rules, device integration, frontend flows, known defects, production risks, and recommended next phases.
 
@@ -2482,3 +2485,44 @@ Remaining release verification:
 - install/uninstall the generated Bridge installer on Windows
 - generate and inspect the cPanel ZIP
 - real K40 validation remains deferred until hardware is available
+
+---
+
+## Current checkpoint — 2026-10-11: Phase 11 Records trust and UI
+
+**Goal:** Deliver a clear, truthful and responsive Records workspace before extending immutable attendance history or cross-installation transfer.
+
+**Active implementation branch:** `feature/records-phase11-trust-ux`, forked from `feature/desktop-portless-foundation` at `9adcdeac712aa562ce41973e1cdb4e5d0c5ee027`. `master` and the unrelated local `deployment` file are untouched.
+
+**Implemented (verification pending):**
+- View-first Records card with wrapping tabs, a socket-connection indicator, view-specific responsive filters, accessible date labels and a preserved export menu.
+- Visible Punch Details terminology and source labels (Device, Manual, Imported, Corrected, or Unknown). Underlying endpoint parameters and source values are unchanged.
+- Removed browser-derived Late/On Time badges from individual punches; organized summary calculation remains backend-controlled.
+- Aligned the legacy XLSX workbook sheet label to Punch Details without changing its data columns.
+- Corrected the Last 3 Months preset and added focused Node tests covering month-end/leap-day behavior and provenance labels.
+- Distinct Punch Details / Daily Summary loading errors with Retry, last successful result and timestamp, request-order protection, and explicit stale-filter notices.
+- Disabled record edits/deletions and daily corrections when data is stale, failed, or loading. Raw data rows remain visible as **previous results**, never presented as current.
+
+**Files changed:** `frontend/src/pages/Attendance.jsx`, `frontend/src/utils/recordsPresentation.js`, `frontend/test/recordsPresentation.test.mjs`, `frontend/package.json`, `backend/src/controllers/reportController.js`, and planning/status docs.
+
+**Verification:** Not yet performed on this environment (GitHub source edits only). No Node, browser, SQLite, Electron, or device runtime verification has run for these changes. CI must not be assumed green. User to run:
+```powershell
+cd E:\AMS
+git fetch origin
+git status --short --branch
+# Switch branches only if all local changes are safely preserved.
+git switch feature/records-phase11-trust-ux
+node -v
+npm.cmd --prefix frontend run test:records
+npm.cmd --prefix frontend run lint
+npm.cmd --prefix frontend run build
+npm.cmd --prefix backend test
+git diff --check feature/desktop-portless-foundation...HEAD
+```
+Expected: Node 22.12+ (under 23), 3 presentation tests passed, exit code 0 from lint/build/backend tests, and no whitespace errors.
+
+**Manual acceptance matrix:** At approximately 390, 768, 1024, 1280 and 1440 CSS pixels, open Attendance Table, Punch Details and Daily Summary. Tabs/description must remain readable, filters and export menu accessible, and the page must have no horizontal overflow. Switch AD/BS, try Last 3 Months, department/employee filters, keyboard tab navigation, and verify XLSX/CSV downloads. Induce failures on each Records request after one successful load: preserve last good result, show retry/error, suppress destructive actions and recover cleanly. Change filters quickly to test latest-response-wins. Confirm socket reconnect indicator changes. Test desktop-development narrow-window UI without producing an EXE.
+
+**Risks:** Static source-level review is not equivalent to a React production build or visual check. Third-party XLSX consumers relying on the former workbook sheet name `Raw Punch Log` need to adapt to `Punch Details` (no file columns changed). Existing `docs/PROJECT_STATE.md` historical audit entries may no longer describe the current authentication and desktop implementation.
+
+**Next:** Complete Phase 11 verification, fix any regressions, then and only then begin Phase 12 immutable attendance change history. Phase 13 signed and insert-only transfer, Phase 14 GUI, and Phase 15 cross-installation/release hardening remain unstarted. Do not merge/deploy or build an installer before the agreed gates.

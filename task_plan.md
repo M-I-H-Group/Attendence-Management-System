@@ -4,10 +4,10 @@
 Deliver a verified Windows Desktop AMS with reliable local/remote K40 workflows, trustworthy and usable Records, and a safe offline way to merge AMS attendance between established installations while deferring public relay hosting.
 
 ## Next Step
-Start Phase 11 with the responsive Records toolbar, truthful view/export labels, authoritative status behavior, and persistent per-view error states. Do not begin schema/import work until this UI/trust baseline is verified.
+Verify Phase 11 on supported Node 22 (frontend presentation tests, lint/build, backend tests) and visually at desktop/tablet/narrow widths. Fix any failures before starting Phase 12. See docs/PROJECT_STATE.md for the exact checklist.
 
 ## Current Phase
-Phase 11 - Records UI and terminology cleanup (planned, not started)
+Phase 11 - implementation committed on feature/records-phase11-trust-ux; **verification pending**
 
 ## Execution Runbook
 The detailed dependency order, vertical slices, target files, acceptance criteria, test commands, commit gates, and deferred scope are in `docs/RECORDS_TRANSFER_EXECUTION_PLAN.md`.
@@ -93,14 +93,14 @@ The detailed dependency order, vertical slices, target files, acceptance criteri
 - **Status:** complete (read-only audit and planning)
 
 ### Phase 11: Records UI and trust cleanup
-- [ ] Split view tabs/live status from view-specific filters so text cannot collapse at desktop or narrow widths
-- [ ] Replace stale `0` instructions with the existing crossed-circle/restore terminology
-- [ ] Rename `Raw Records` to `Punch Details` or `Attendance Entries` and rename export `Raw` labels without changing file compatibility
-- [ ] Remove the browser-derived Late/On Time badge from punch details, or make it backend-authoritative with employee shift/timezone rules
-- [ ] Add persistent load-error/retry states that preserve the last successful Raw/Daily data
-- [ ] Correct CSV copy, Last 3 Months active state, focus/overflow behavior, and responsive layouts
+- [x] Split view tabs/live status from view-specific filters so text cannot collapse at desktop or narrow widths
+- [x] Replace stale `0` instructions with the existing crossed-circle/restore terminology
+- [x] Rename `Raw Records` to `Punch Details` or `Attendance Entries` and rename export `Raw` labels without changing file compatibility
+- [x] Remove the browser-derived Late/On Time badge from punch details, or make it backend-authoritative with employee shift/timezone rules
+- [x] Add persistent load-error/retry states that preserve the last successful Raw/Daily data
+- [x] Correct CSV copy, Last 3 Months active state, focus/overflow behavior, and responsive layouts
 - [ ] Verify frontend lint/build and visually inspect desktop, tablet, and narrow Desktop-window widths
-- **Status:** planned
+- **Status:** code committed; Node 22 and responsive visual verification pending
 
 ### Phase 12: Complete attendance change history
 - [ ] Add a generalized append-only attendance event ledger without weakening the existing immutable audit table
