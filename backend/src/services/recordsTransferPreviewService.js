@@ -107,7 +107,13 @@ function previewRecordsImport(pkg) {
     warnings.push('Day-status and slot conflicts require review; existing destination corrections will not be overwritten.');
   }
   if (sourceStatus !== 'trusted') warnings.push('Source is not trusted for automatic import; signature validity alone does not grant permission.');
+  const previewToken = digest({
+    package_digest: packageDigest, source_status: sourceStatus,
+    package_status: packageStatus, employees, records,
+    timezone: destinationTimezone, warnings,
+  });
   return {
+    preview_token: previewToken,
     verified, source_status: sourceStatus, package_status: packageStatus,
     import_allowed: false, // Phase 13.4 must implement approval, backup, transaction and conflict gates first.
     source: { installation_id: sourceId, fingerprint: pkg.source.fingerprint, name: pkg.source.name },
