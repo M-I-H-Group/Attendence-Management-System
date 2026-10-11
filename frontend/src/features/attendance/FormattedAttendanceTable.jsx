@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import api from '../../services/api';
+import { useDateSystem } from '../../context/DateSystemContext';
 import { adToBs, bsToAd } from '../../utils/bikramSambat';
 import BsDatePicker from '../../components/ui/BsDatePicker';
 import Button from '../../components/ui/Button';
@@ -176,6 +177,38 @@ function SlotTimeInput({ record, slot, saving, onSaveTime, onToggleUnused }) {
   );
 }
 
+
+// One date input per field. The organization-wide AD/BS preference controls all
+// date inputs, while API state remains canonical YYYY-MM-DD (AD).
+function RecordDateField({ label, value, onChange, disabled = false, required = false }) {
+  const { isBs } = useDateSystem();
+  return (
+    <div>
+      <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">
+        {label} ({isBs ? 'BS' : 'AD'}){required ? ' *' : ''}
+      </label>
+      {isBs ? (
+        <BsDatePicker
+          value={value ? adToBs(value) : ''}
+          onChange={(bs) => onChange(bsToAd(bs))}
+          className="w-full"
+          disabled={disabled}
+        />
+      ) : (
+        <input
+          aria-label={`${label} (AD)`}
+          type="date"
+          value={value || ''}
+          onChange={(event) => onChange(event.target.value)}
+          disabled={disabled}
+          required={required}
+          className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-400"
+        />
+      )}
+    </div>
+  );
+}
+
 export default function FormattedAttendanceTable({
   initialFrom,
   initialTo,
@@ -217,6 +250,7 @@ export default function FormattedAttendanceTable({
     time: '',
     check_type: 'check_in',
     notes: '',
+    override_reason: '',
   });
   const [editForm, setEditForm] = useState({
     date: '',
@@ -425,6 +459,7 @@ export default function FormattedAttendanceTable({
       time: fallbackTime,
       check_type: type,
       notes: '',
+      override_reason: '',
     });
     setAddModal({ open: true, row, slot });
   }
@@ -443,6 +478,7 @@ export default function FormattedAttendanceTable({
         check_type: addForm.check_type,
         is_overtime: false,
         notes: addForm.notes.trim() || 'Manual attendance entry from formatted Records table',
+        override_reason: addForm.override_reason,
       });
 
       if (addModal.row && addModal.slot && response.data?.record?.id) {
@@ -605,41 +641,9 @@ export default function FormattedAttendanceTable({
   return (
     <div className="space-y-4">
       <div className="relative z-20 rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className="grid gap-3 rounded-t-xl p-5 md:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_1fr_1.2fr_auto]">
-          <div>
-            <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">From (AD)</label>
-            <input
-              type="date"
-              value={draftFrom}
-              onChange={(event) => setDraftFrom(event.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-400"
-            />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">To (AD)</label>
-            <input
-              type="date"
-              value={draftTo}
-              onChange={(event) => setDraftTo(event.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-400"
-            />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">From (BS)</label>
-            <BsDatePicker
-              value={draftFrom ? adToBs(draftFrom) : ''}
-              onChange={(value) => setDraftFrom(bsToAd(value))}
-              className="w-full"
-            />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">To (BS)</label>
-            <BsDatePicker
-              value={draftTo ? adToBs(draftTo) : ''}
-              onChange={(value) => setDraftTo(bsToAd(value))}
-              className="w-full"
-            />
-          </div>
+        <div className="grid gap-3 rounded-t-xl p-5 md:grid-cols-2 xl:grid-cols-[1fr_1fr_1.2fr_auto]">
+          <RecordDateField label="From" value={draftFrom} onChange={setDraftFrom} />
+          <RecordDateField label="To" value={draftTo} onChange={setDraftTo} />
           <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
             <div>
               <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">Employee</label>
@@ -709,9 +713,6 @@ export default function FormattedAttendanceTable({
                 </svg>
               )}
               {refreshing ? 'Refreshing...' : 'Refresh'}
-            </Button>
-            <Button size="sm" variant="secondary" onClick={() => openAddPunch()}>
-              + Manual Attendance
             </Button>
             <div className="relative">
               <Button
@@ -993,11 +994,10 @@ export default function FormattedAttendanceTable({
             ))}
           </Select>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Input
-              label="Date *"
-              type="date"
+            <RecordDateField
+              label="Date"
               value={addForm.date}
-              onChange={(event) => setAddForm((current) => ({ ...current, date: event.target.value }))}
+              onChange={(value) => setAddForm((current) => ({ ...current, date: value }))}
               disabled={!!addModal.row}
               required
             />
@@ -1024,6 +1024,13 @@ export default function FormattedAttendanceTable({
             value={addForm.notes}
             onChange={(event) => setAddForm((current) => ({ ...current, notes: event.target.value }))}
             placeholder="Optional note"
+          />
+          <Input
+            label="Audit reason *"
+            required
+            value={addForm.override_reason}
+            onChange={(event) => setAddForm((current) => ({ ...current, override_reason: event.target.value }))}
+            placeholder="Why is this missing punch being added?"
           />
         </form>
       </Modal>
@@ -1079,11 +1086,10 @@ export default function FormattedAttendanceTable({
                   <button type="button" onClick={() => setEditingPunch(null)} className="text-xs font-medium text-slate-500 hover:text-slate-800">Close editor</button>
                 </div>
                 <div className="grid gap-4 sm:grid-cols-3">
-                  <Input
-                    label="Date *"
-                    type="date"
+                  <RecordDateField
+                    label="Date"
                     value={editForm.date}
-                    onChange={(event) => setEditForm((current) => ({ ...current, date: event.target.value }))}
+                    onChange={(value) => setEditForm((current) => ({ ...current, date: value }))}
                     required
                   />
                   <Input
