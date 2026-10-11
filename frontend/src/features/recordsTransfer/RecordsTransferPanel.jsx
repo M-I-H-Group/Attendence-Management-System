@@ -9,7 +9,7 @@ import PageHeader from '../../components/ui/PageHeader';
 import { useToast } from '../../context/ToastContext';
 import { useDateSystem } from '../../context/DateSystemContext';
 import BsDatePicker from '../../components/ui/BsDatePicker';
-import { adToBs, bsToAd } from '../../utils/nepaliDate';
+import { adToBs, bsToAd } from '../../utils/bikramSambat';
 
 const MIME = 'application/vnd.mih.ams-records+json';
 const MAX_BYTES = 16 * 1024 * 1024;

@@ -1,3 +1,4 @@
+import RecordsTransferPanel from '../features/recordsTransfer/RecordsTransferPanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
@@ -71,7 +72,7 @@ async function sendPackage(path, packageData, params = {}) {
   });
 }
 
-export default function DeviceDataTransfer() {
+function DeviceDataTransferPanel() {
   const [devices, setDevices] = useState([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [history, setHistory] = useState([]);
@@ -439,6 +440,30 @@ export default function DeviceDataTransfer() {
           </div>
         )}
       </Card>
+    </div>
+  );
+}
+
+export default function DataTransfer() {
+  const [tab, setTab] = useState('device');
+  return (
+    <div>
+      <div className="mb-5 flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2"
+        role="group" aria-label="Data Transfer type">
+        <button type="button" aria-pressed={tab === 'device'}
+          onClick={() => setTab('device')}
+          className={`rounded-lg px-4 py-2 text-sm font-semibold ${tab === 'device'
+            ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50'}`}>
+          Device data
+        </button>
+        <button type="button" aria-pressed={tab === 'records'}
+          onClick={() => setTab('records')}
+          className={`rounded-lg px-4 py-2 text-sm font-semibold ${tab === 'records'
+            ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50'}`}>
+          AMS records
+        </button>
+      </div>
+      {tab === 'device' ? <DeviceDataTransferPanel /> : <RecordsTransferPanel />}
     </div>
   );
 }
