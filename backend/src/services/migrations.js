@@ -388,6 +388,10 @@ function runMigrations() {
   ensureColumn('attendance_records', 'device_serial', 'TEXT');
   ensureColumn('attendance_records', 'ingest_key', 'TEXT');
   ensureColumn('attendance_records', 'record_uid', 'TEXT');
+  // Non-destructive device-transfer history deduplication. Old rows keep NULL
+  // digests and remain valid historical evidence.
+  ensureColumn('device_transfer_imports', 'selection_digest', 'TEXT');
+  ensureColumn('device_transfer_imports', 'outcome_digest', 'TEXT');
   ensureColumn('attendance_audit_log', 'actor_user_id', 'INTEGER');
   ensureColumn('attendance_audit_log', 'actor_username', 'TEXT');
   ensureColumn('attendance_audit_log', 'actor_session_id', 'INTEGER');
@@ -399,6 +403,10 @@ function runMigrations() {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_attendance_ingest_key
       ON attendance_records(ingest_key)
       WHERE ingest_key IS NOT NULL;
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_device_transfer_history_outcome
+      ON device_transfer_imports(package_id, checksum, selection_digest, outcome_digest)
+      WHERE selection_digest IS NOT NULL AND outcome_digest IS NOT NULL;
   `);
 
   // Backfill stable, per-record origin identities in a single transaction.
