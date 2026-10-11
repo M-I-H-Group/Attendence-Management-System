@@ -82,12 +82,37 @@ async function putFormattedAttendanceSelection(req, res) {
         in2: req.body?.in2,
         out2: req.body?.out2,
       },
+      actor: auditActor(req),
     });
 
     res.json({ message: 'Attendance mapping saved', record });
   } catch (error) {
     console.error('Formatted attendance selection error:', error);
     res.status(error.statusCode || 500).json({ error: error.message || 'Internal server error' });
+  }
+}
+
+async function getAttendanceRecordHistory(req, res) {
+  try {
+    const result = changeRepository.listByRecord(req.params.id, {
+      page: req.query.page,
+      limit: req.query.limit,
+    });
+    res.json(result);
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Unable to load attendance history.' });
+  }
+}
+
+async function getAttendanceEmployeeDayHistory(req, res) {
+  try {
+    const result = changeRepository.listByEmployeeDate(req.params.employee_id, req.params.date, {
+      page: req.query.page,
+      limit: req.query.limit,
+    });
+    res.json(result);
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Unable to load attendance history.' });
   }
 }
 
@@ -563,7 +588,8 @@ module.exports = {
   getFormattedAttendanceTable,
   putFormattedAttendanceSelection,
   listAttendance, getDailySummary, getPunctualitySummary,
-  listDayStatuses, setDayStatus, addAttendance, updateAttendance,
+  listDayStatuses, setDayStatus, getAttendanceRecordHistory, getAttendanceEmployeeDayHistory,
+  addAttendance, updateAttendance,
   deleteAttendance, bulkMarkAttendance, bulkDeleteAttendance,
   getDailyStats, syncFromDevice,
 };
