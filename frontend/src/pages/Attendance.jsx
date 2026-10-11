@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import api from '../services/api';
 import { useDateSystem } from '../context/DateSystemContext';
 import { todayLocal, toDateStrLocal } from '../utils/date';
@@ -42,7 +42,7 @@ export default function Attendance() {
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [date, setDate] = useState(requestedRange ? requestedTo : todayLocal());
-  const [period, setPeriod] = useState(requestedRange ? 'custom' : 'day');
+  const [period, setPeriod] = useState(requestedRange ? 'custom' : 'all');
   const [customFrom, setCustomFrom] = useState(requestedRange ? requestedFrom : todayLocal());
   const [customTo, setCustomTo] = useState(requestedRange ? requestedTo : todayLocal());
   const [filterDept, setFilterDept] = useState('');
@@ -63,7 +63,7 @@ export default function Attendance() {
   const [exporting, setExporting] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [recordView, setRecordView] = useState(
-    ['formatted', 'records', 'day'].includes(requestedView) ? requestedView : 'formatted'
+    ['formatted', 'records', 'day'].includes(requestedView) ? requestedView : 'records'
   );
   const [formattedRefreshToken, setFormattedRefreshToken] = useState(0);
   const [recordsRefreshToken, setRecordsRefreshToken] = useState(0);
@@ -1116,6 +1116,12 @@ export default function Attendance() {
         </div>
       </div>
 
+      {recordView === 'records' && period === 'all' && (
+        <p className="text-xs text-slate-500">
+          Showing the latest saved punches across all dates, newest first. Export requires a selected date range.
+          Employees with no attendance punches do not appear in Punch Details.
+        </p>
+      )}
       {recordView === 'records' && (
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {[
@@ -1319,7 +1325,7 @@ export default function Attendance() {
 
       {recordView === 'formatted' ? (
         <FormattedAttendanceTable
-          initialFrom={selectedRange.from || todayLocal()}
+          initialFrom={selectedRange.from || toDateStrLocal(new Date(new Date(`${todayLocal()}T00:00:00`).getTime() - 29 * 86400000))}
           initialTo={selectedRange.to || todayLocal()}
           initialEmployeeId={filterEmp}
           initialDepartmentId={filterDept}
@@ -1698,8 +1704,21 @@ export default function Attendance() {
                   <tr><td colSpan="9">
                     <EmptyState
                       icon={<svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>}
-                      title="No attendance records"
-                      message={`No attendance records for ${rangeLabel.toLowerCase()}`} />
+                      title={period === 'all' ? 'No attendance punches saved yet' : 'No punches match these filters'}
+                      message={period === 'all'
+                        ? 'Employees and attendance punches are stored separately. Importing an employee does not create punches. Check Data Transfer for imported, duplicate or unmatched counts and confirm device-user mapping.'
+                        : `No punches found for ${rangeLabel.toLowerCase()}. Existing punches on other dates may be hidden by this filter.`} />
+                    <div className="flex flex-wrap justify-center gap-2 pb-5">
+                      {period !== 'all' && (
+                        <Button size="sm" variant="secondary" onClick={() => { setPeriod('all'); setRecordPage(1); }}>Show all dates</Button>
+                      )}
+                      {(filterEmp || filterDept) && (
+                        <Button size="sm" variant="secondary" onClick={() => { setFilterEmp(''); setFilterDept(''); setRecordPage(1); }}>Clear employee and department filters</Button>
+                      )}
+                      <Link to="/device-data-transfer" className="inline-flex items-center rounded-lg border border-blue-200 px-3 py-2 text-xs font-medium text-blue-700 hover:bg-blue-50">
+                        Check imported punches and mappings
+                      </Link>
+                    </div>
                   </td></tr>
                 ) : (
                   sortedRecords.map(rec => {
