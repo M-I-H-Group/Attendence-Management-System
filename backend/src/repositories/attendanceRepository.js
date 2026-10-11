@@ -155,7 +155,7 @@ function findNearDuplicate(employee_id, check_type, windowStart, checkTime) {
   ).get(employee_id, check_type, windowStart, checkTime) || null;
 }
 
-function bulkInsertManual(rows, notes) {
+function bulkInsertManual(rows, notes, onInserted = null) {
   if (!rows || rows.length === 0) return 0;
   let inserted = 0;
   const exists = db().prepare(
@@ -173,6 +173,7 @@ function bulkInsertManual(rows, notes) {
     for (const r of rows) {
       if (exists.get(r[0], r[1], r[2], r[3])) continue;
       const result = insert.run(r[0], r[1], r[2], r[3], notes || null);
+      if (result.changes && onInserted) onInserted(result.lastInsertRowid, r);
       inserted += result.changes;
     }
     db().exec('COMMIT');
