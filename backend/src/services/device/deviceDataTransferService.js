@@ -5,7 +5,7 @@ const { withTransaction } = require('../../repositories/db');
 const { createPreImportSnapshot, verifySnapshot } = require('../recordsTransferBackup');
 const { getCachedSettings } = require('../settings');
 const { resyncPunchedEmployees } = require('../sandwichSync');
-const { pullLogsFromDevice, processDeviceLogs } = require('./syncService');
+const { pullLogsFromDevice, processDeviceLogs, withDeviceLock } = require('./syncService');
 const { getDeviceUsers } = require('./deviceUserService');
 
 const FORMAT = 'mih-ams-device-data';
@@ -464,7 +464,25 @@ async function importDeviceDataPackage(packageData, options = {}) {
     ...getCachedSettings(),
     timezone: packageData.data.timezone || getCachedSettings().timezone || 'Asia/Kathmandu',
   };
-  const processed = await processDeviceLogs(logs, device, settings);
+  let processed;
+  try {
+    // Hold the per-device operation lock for the entire offline batch
+    // sequence. Each 50-event chunk is transaction-atomic; successful prior
+    // chunks remain committed and recoverable from the verified snapshot.
+    processed = await withDeviceLock(device.id, () => processDeviceLogs(
+      logs, device, settings, { atomicChunkSize: 50 }
+    ));
+  } catch (error) {
+    if (Number(error.committedDeviceImportBatches) > 0) {
+      const partial = new Error(
+        'Device import stopped after some verified batches were saved. ' +
+        'Earlier punches remain in AMS; review the import counts and retry this file safely.'
+      );
+      partial.statusCode = 409;
+      throw partial;
+    }
+    throw error;
+  }
   if (processed.importedRecords.length > 0) {
     try {
       await resyncPunchedEmployees(processed.importedRecords);
