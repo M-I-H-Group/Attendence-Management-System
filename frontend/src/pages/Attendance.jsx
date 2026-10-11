@@ -210,7 +210,7 @@ export default function Attendance() {
     if (period !== 'all' && (!range.from || !range.to || range.from > range.to)) {
       setRecordsLoadError('Choose a valid date range, then retry.');
       setLoading(false);
-      return true;
+      return false;
     }
     const requestScope = JSON.stringify([recordView, period, range.from, range.to, filterDept, filterEmp, recordPage]);
     try {
