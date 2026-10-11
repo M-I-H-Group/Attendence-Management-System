@@ -64,4 +64,27 @@ function verifySnapshot(snapshot) {
   return bytes.length === snapshot.bytes && hash(bytes) === snapshot.sha256;
 }
 
-module.exports = { backupRoot, createPreImportSnapshot, verifySnapshot };
+// Offline recovery proof. Opens the backup independently, without changing
+// the active AMS database or exposing any restore/delete operation.
+async function inspectSnapshotReadable(snapshot) {
+  if (!verifySnapshot(snapshot)) return { valid: false, reason: 'Snapshot checksum mismatch' };
+  const initSqlJs = require('sql.js');
+  const SQL = await initSqlJs();
+  const image = fs.readFileSync(snapshot.path);
+  const separateDb = new SQL.Database(image);
+  try {
+    const integrity = separateDb.exec('PRAGMA integrity_check');
+    const result = integrity[0]?.values?.[0]?.[0];
+    const tables = separateDb.exec(`
+      SELECT name FROM sqlite_master WHERE type = 'table' AND name IN
+        ('attendance_records', 'employees', 'records_transfer_packages')
+      ORDER BY name
+    `);
+    const names = tables[0]?.values?.map((row) => row[0]) || [];
+    return { valid: result === 'ok' && names.length === 3, integrity: result, expected_tables: names.length };
+  } finally {
+    separateDb.close();
+  }
+}
+
+module.exports = { backupRoot, createPreImportSnapshot, verifySnapshot, inspectSnapshotReadable };
