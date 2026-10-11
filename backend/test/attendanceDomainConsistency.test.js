@@ -261,6 +261,28 @@ test('attendance audit stores authenticated actor fields', () => {
           actor_session_id INTEGER,
           created_at TEXT DEFAULT (datetime('now'))
         );
+
+        CREATE TABLE attendance_change_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          event_uid TEXT NOT NULL UNIQUE,
+          entity_type TEXT NOT NULL,
+          entity_key TEXT NOT NULL,
+          employee_id INTEGER,
+          attendance_record_id INTEGER,
+          action TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          before_json TEXT,
+          after_json TEXT,
+          metadata_json TEXT,
+          date_before TEXT,
+          date_after TEXT,
+          actor_user_id INTEGER,
+          actor_username TEXT,
+          actor_session_id INTEGER,
+          source_instance_id TEXT,
+          source_event_uid TEXT,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
+        );
       \`);
 
       const repo = require('./src/repositories/attendanceAuditRepository');
@@ -279,6 +301,15 @@ test('attendance audit stores authenticated actor fields', () => {
         'SELECT actor_user_id, actor_username, actor_session_id FROM attendance_audit_log'
       ).get();
       assert.deepEqual(row, {
+        actor_user_id: 2,
+        actor_username: 'admin',
+        actor_session_id: 12,
+      });
+      const history = db.prepare(
+        'SELECT event_uid, actor_user_id, actor_username, actor_session_id FROM attendance_change_events'
+      ).get();
+      assert.deepEqual(history, {
+        event_uid: 'legacy-audit:1',
         actor_user_id: 2,
         actor_username: 'admin',
         actor_session_id: 12,
