@@ -1,4 +1,5 @@
 const { getDb } = require('../config/database');
+const changeRepository = require('../repositories/attendanceChangeRepository');
 const { getCachedSettings } = require('./settings');
 const { adToBs } = require('../utils/bikramSambat');
 const { daySpan } = require('./pagination');
@@ -677,7 +678,7 @@ function getFormattedAttendance({ from, to, employeeId, departmentId, sortBy, so
   };
 }
 
-function releaseAttendanceRecordSelection(recordId) {
+function releaseAttendanceRecordSelection(recordId, actor = null) {
   const id = Number(recordId);
   if (!Number.isSafeInteger(id) || id <= 0) return 0;
 
@@ -711,13 +712,20 @@ function releaseAttendanceRecordSelection(recordId) {
           WHERE id = ?`
       ).run(next.check_in, next.out1, next.in2, next.out2, row.id);
     }
+    const after = db().prepare('SELECT * FROM attendance_slot_selections WHERE id = ?').get(row.id) || null;
+    changeRepository.appendEvent({
+      entityType: 'slot_selection', entityKey: `slot:${row.employee_id}:${row.date}`,
+      employeeId: row.employee_id, action: 'reset',
+      reason: 'Referenced punch changed; affected slots returned to automatic mapping.',
+      before: row, after, metadata: { source: 'automatic', affected_record_id: id }, actor,
+    });
     changed += 1;
   }
 
   return changed;
 }
 
-function saveFormattedSelection({ employeeId, date, values }) {
+function saveFormattedSelection({ employeeId, date, values, actor = null }) {
   const range = validateFormattedRange(date, date);
   if (!range.valid) throw Object.assign(new Error(range.error), { statusCode: 400 });
   const employee = db().prepare('SELECT id FROM employees WHERE id = ?').get(employeeId);
