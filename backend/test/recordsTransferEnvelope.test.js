@@ -76,3 +76,36 @@ test('slot selections may only refer to portable origin record UIDs', () => {
   const pkg = buildEnvelope(sample);
   assert.equal(verifyEnvelope(pkg).valid, true);
 });
+
+
+test('trusted-source files still reject impossible punch times, malformed statuses and private nested fields', () => {
+  const sample = validSample();
+  sample.data.records[0].check_time = '2026-09-31 09:00:00';
+  assert.throws(() => buildEnvelope(sample), /Invalid attendance timestamp/);
+  sample.data.records[0].check_time = '2026-09-02 25:92:00';
+  assert.throws(() => buildEnvelope(sample), /Invalid attendance timestamp/);
+  sample.data.records[0].check_time = '2026-09-02 09:00:00';
+  sample.data.day_status.push({ employee_code: 'EMP-01', date: '2026-09-03',
+    status: 'unknown_special', note: null });
+  assert.throws(() => buildEnvelope(sample), /Unsupported day status/);
+  sample.data.day_status[0].status = 'official_duty';
+  sample.data.events.push({ uid: 'evt-1', employee_code: 'EMP-01', action: 'create',
+    entity_type: 'attendance_record', reason: 'Source entry correction',
+    before: null, after: { check_time: '2026-09-02 09:00:00', password_hash: 'secret' },
+    actor: 'original-operator', created_at: '2026-09-02 09:00:00', source: null });
+  assert.throws(() => buildEnvelope(sample), /unsupported fields/);
+  delete sample.data.events[0].after.password_hash;
+  assert.equal(verifyEnvelope(buildEnvelope(sample)).valid, true);
+});
+
+test('slot and status objects must be unique per employee/day', () => {
+  const sample = validSample();
+  const status = { employee_code: 'EMP-01', date: '2026-09-03', status: 'leave', note: null };
+  sample.data.day_status = [status, { ...status }];
+  assert.throws(() => buildEnvelope(sample), /Repeated day status/);
+  sample.data.day_status.pop();
+  const slot = { employee_code: 'EMP-01', date: '2026-09-03', check_in: 'record-origin-000001',
+    out1: null, in2: null, out2: 0 };
+  sample.data.slot_selections = [slot, { ...slot }];
+  assert.throws(() => buildEnvelope(sample), /Repeated slot selection/);
+});
