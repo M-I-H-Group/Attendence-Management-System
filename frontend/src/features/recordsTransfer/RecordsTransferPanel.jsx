@@ -84,7 +84,7 @@ export default function RecordsTransferPanel() {
     setImportHistory(response.data?.imports || []);
   }
   useEffect(() => {
-    Promise.all([api.get('/employees'), api.get('/records-transfer/imports')])
+    Promise.all([api.get('/employees', { params: { page_size: 5000 } }), api.get('/records-transfer/imports')])
       .then(([people, records]) => {
         setEmployees(people.data?.employees || []);
         setImportHistory(records.data?.imports || []);
