@@ -2,7 +2,7 @@ const crypto = require('node:crypto');
 const { getDb, saveDatabase } = require('../../config/database');
 const deviceRepository = require('../../repositories/deviceRepository');
 const { withTransaction } = require('../../repositories/db');
-const { createPreImportSnapshot, verifySnapshot } = require('../recordsTransferBackup');
+const { createPreImportSnapshot, verifySnapshot, inspectSnapshotReadable } = require('../recordsTransferBackup');
 const { getCachedSettings } = require('../settings');
 const { resyncPunchedEmployees } = require('../sandwichSync');
 const { pullLogsFromDevice, processDeviceLogs, withDeviceLock } = require('./syncService');
@@ -454,8 +454,8 @@ async function importDeviceDataPackage(packageData, options = {}) {
   // resolving an unmatched user is legitimate. Snapshot before any potential
   // device, employee, mapping or attendance write, including retried imports.
   const snapshot = createPreImportSnapshot();
-  if (!verifySnapshot(snapshot)) {
-    throw invalidPackage('Could not verify a pre-import backup. Device data was not imported.');
+  if (!verifySnapshot(snapshot) || !(await inspectSnapshotReadable(snapshot)).valid) {
+    throw invalidPackage('Could not verify the SQLite recovery snapshot. Device data was not imported.');
   }
   const device = ensureSourceDevice(packageData.data.source);
   const users = prepareUsers(packageData, device, selected.users, options);
