@@ -697,6 +697,17 @@ export default function Attendance() {
   const tabBtn = (active) => `${active ? 'tab tab-active' : 'tab'} whitespace-nowrap`;
 
   function selectPreset(preset) {
+    if (preset === 'custom') {
+      const today = todayLocal();
+      // Reuse a valid range when possible. Otherwise start with the last 30 days.
+      if (!customFrom || !customTo || customFrom > customTo || period === 'all') {
+        setCustomFrom(addDays(today, -29));
+        setCustomTo(today);
+      }
+      setPeriod('custom');
+      setRecordView('records');
+      return;
+    }
     if (preset === 'all') {
       setPeriod('all');
       setRecordPage(1);
@@ -908,128 +919,140 @@ export default function Attendance() {
           </div>
           )}
       {recordView !== 'formatted' && (
-      <div className="border-t border-slate-100 pt-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-3 py-2">
-          {recordView === 'records' && (<>
-          {[
-            ['today', 'Today'],
-            ['week', 'This Week'],
-            ['month', 'This Month'],
-            ['last3', 'Last 3 Months'],
-            ['all', 'All Dates'],
-          ].map(([key, label]) => {
-            const active =
-              (key === 'today' && period === 'day' && date === todayLocal()) ||
-              (key === 'week' && period === 'week') ||
-              (key === 'month' && period === 'month') ||
-              (key === 'last3' && isLastThreeMonthsPreset(period, customFrom, customTo, todayLocal())) ||
-              (key === 'all' && period === 'all');
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => selectPreset(key)}
-                aria-pressed={active}
-                className={`rounded-lg border px-3.5 py-2 text-sm font-medium transition-colors ${
-                  active
-                    ? 'border-blue-200 bg-blue-50 text-blue-700'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
+      <div className="space-y-4 border-t border-slate-100 pt-4">
+        {recordView === 'records' && (
+          <>
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Punch Details date filters">
+              {[
+                ['today', 'Today'],
+                ['week', 'This Week'],
+                ['month', 'This Month'],
+                ['last3', 'Last 3 Months'],
+                ['all', 'All Dates'],
+                ['custom', 'Custom Range'],
+              ].map(([key, label]) => {
+                const active =
+                  (key === 'today' && period === 'day' && date === todayLocal()) ||
+                  (key === 'week' && period === 'week') ||
+                  (key === 'month' && period === 'month') ||
+                  (key === 'last3' && isLastThreeMonthsPreset(period, customFrom, customTo, todayLocal())) ||
+                  (key === 'all' && period === 'all') ||
+                  (key === 'custom' && period === 'custom' && !isLastThreeMonthsPreset(period, customFrom, customTo, todayLocal()));
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => selectPreset(key)}
+                    aria-pressed={active}
+                    className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${active
+                      ? 'border-blue-200 bg-blue-50 text-blue-700'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
 
-          <div className="mx-1 hidden h-7 w-px bg-slate-200 lg:block" />
-
-          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 lg:w-auto lg:flex-1">
-            {isBs ? (
-              <>
-                <BsDatePicker
-                  value={selectedRangeFrom ? adToBs(selectedRangeFrom) : ''}
-                  onChange={(bs) => {
-                    setCustomFrom(bsToAd(bs));
-                    setCustomTo(selectedRangeTo || bsToAd(bs));
-                    setPeriod('custom');
-                    setRecordView('records');
-                  }}
-                  className="min-w-36 flex-1"
-                />
-                <span className="text-xs text-slate-400">to</span>
-                <BsDatePicker
-                  value={selectedRangeTo ? adToBs(selectedRangeTo) : ''}
-                  onChange={(bs) => {
-                    setCustomFrom(selectedRangeFrom || bsToAd(bs));
-                    setCustomTo(bsToAd(bs));
-                    setPeriod('custom');
-                    setRecordView('records');
-                  }}
-                  className="min-w-36 flex-1"
-                />
-              </>
-            ) : (
-              <>
-                <input
-                  type="date"
-                  aria-label="From date"
-                  value={selectedRangeFrom}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    setCustomFrom(next);
-                    setCustomTo(selectedRangeTo || next);
-                    setPeriod('custom');
-                    setRecordView('records');
-                  }}
-                  className="min-w-36 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
-                />
-                <span className="text-xs text-slate-400">to</span>
-                <input
-                  type="date"
-                  aria-label="To date"
-                  value={selectedRangeTo}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    setCustomFrom(selectedRangeFrom || next);
-                    setCustomTo(next);
-                    setPeriod('custom');
-                    setRecordView('records');
-                  }}
-                  className="min-w-36 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
-                />
-              </>
+            {period !== 'all' && (
+              <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:max-w-2xl">
+                <div className="min-w-0">
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">From ({isBs ? 'BS' : 'AD'})</label>
+                  {isBs ? (
+                    <BsDatePicker
+                      value={selectedRangeFrom ? adToBs(selectedRangeFrom) : ''}
+                      onChange={(value) => {
+                        const next = bsToAd(value);
+                        setCustomFrom(next);
+                        setCustomTo(selectedRangeTo || next);
+                        setPeriod('custom');
+                      }}
+                      className="w-full"
+                    />
+                  ) : (
+                    <input
+                      type="date"
+                      aria-label="From date"
+                      value={selectedRangeFrom}
+                      onChange={(event) => {
+                        const next = event.target.value;
+                        setCustomFrom(next);
+                        setCustomTo(selectedRangeTo || next);
+                        setPeriod('custom');
+                      }}
+                      className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
+                    />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">To ({isBs ? 'BS' : 'AD'})</label>
+                  {isBs ? (
+                    <BsDatePicker
+                      value={selectedRangeTo ? adToBs(selectedRangeTo) : ''}
+                      onChange={(value) => {
+                        const next = bsToAd(value);
+                        setCustomFrom(selectedRangeFrom || next);
+                        setCustomTo(next);
+                        setPeriod('custom');
+                      }}
+                      className="w-full"
+                    />
+                  ) : (
+                    <input
+                      type="date"
+                      aria-label="To date"
+                      value={selectedRangeTo}
+                      onChange={(event) => {
+                        const next = event.target.value;
+                        setCustomFrom(selectedRangeFrom || next);
+                        setCustomTo(next);
+                        setPeriod('custom');
+                      }}
+                      className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
+                    />
+                  )}
+                </div>
+              </div>
             )}
-          </div>
+          </>
+        )}
 
-          <div className="mx-1 hidden h-7 w-px bg-slate-200 xl:block" />
-
-          <div className="w-full min-w-0 sm:w-auto sm:min-w-44">
-            <label className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">Department</label>
-            <select value={filterDept} onChange={(event) => setFilterDept(event.target.value)} className="select !py-2">
-              <option value="">All departments</option>
-              {departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}
-            </select>
-          </div>
-          <div className="w-full min-w-0 sm:w-auto sm:min-w-44">
-            <label className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">Employee</label>
-            <select value={filterEmp} onChange={(event) => setFilterEmp(event.target.value)} className="select !py-2">
-              <option value="">All employees</option>
-              {employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.employee_id} · {employee.first_name} {employee.last_name}</option>)}
-            </select>
-          </div>
-          </>)}
-          <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500">Export contents</span>
+        <div className={recordView === 'records'
+          ? 'grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.35fr)_auto] xl:items-end'
+          : 'flex min-w-0 flex-wrap items-end gap-3'}>
+          {recordView === 'records' && (
+            <>
+              <div className="min-w-0">
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Department</label>
+                <select value={filterDept} onChange={(event) => setFilterDept(event.target.value)} className="select w-full !py-2">
+                  <option value="">All departments</option>
+                  {departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}
+                </select>
+              </div>
+              <div className="min-w-0">
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Employee</label>
+                <select value={filterEmp} onChange={(event) => setFilterEmp(event.target.value)} className="select w-full !py-2">
+                  <option value="">All employees</option>
+                  {employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.employee_id} · {employee.first_name} {employee.last_name}</option>)}
+                </select>
+              </div>
+            </>
+          )}
+          <div className="min-w-0">
+            <label className="mb-1 block text-xs font-semibold text-slate-600">Export contents</label>
           <select
             aria-label="Export contents"
             value={exportData}
             onChange={(event) => setExportData(event.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none"
+            className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none"
           >
             <option value="both">Daily Summary + Punch Details</option>
             <option value="organized">Daily Summary Only</option>
             <option value="raw">Punch Details Only</option>
           </select>
+          </div>
 
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
           {recordView === 'records' && (
             <Button variant="secondary" size="sm" onClick={handleManualRefresh} loading={refreshing}>
               {!refreshing && ICONS.refresh}
@@ -1115,6 +1138,7 @@ export default function Attendance() {
                 </button>
               </div>
             )}
+          </div>
           </div>
         </div>
       </div>
