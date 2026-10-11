@@ -84,6 +84,28 @@ Full dependency tree audits: root **1 critical**, backend **1 critical / 5 high 
 - Prior audit collector emitted Windows Node DEP0190 due to `spawnSync` with `shell: true` and separate argv. A subsequent branch commit uses a fixed `cmd.exe` invocation instead; **the Windows fix is not yet tested**.
 - **Do not proceed to production release while critical/high production findings lack explicit, evidence-based disposition**. Audit and classify first; do not blindly run `npm audit fix --force`.
 
+### Preliminary lockfile/code-path review (audit JSON still required)
+
+This is **not** the output of `npm audit`: package versions below were checked
+directly in the Phase 16 GitHub lockfiles, then compared with independently
+published advisories. It cannot assign the console's critical/high audit counts
+to particular packages without the local sanitized audit JSON.
+
+| Package | Verified locked version | AMS use and required next check |
+| --- | --- | --- |
+| `exceljs` (backend and Desktop) | `4.4.0` | The backend report controller calls `new ExcelJS.Workbook()` and `xlsx.writeBuffer()` to **export** reports. No ExcelJS workbook-read path was found in the examined backend reports/export-related source. Still evaluate untrusted values rendered in exports and any future workbook parsing. CVE-2026-78207 describes prototype pollution in note serialization; CVE-2026-78206 describes archive decompression on workbook reads. The installed version is in the reported affected range. |
+| `axios` (frontend) | `1.19.0` | Direct browser HTTP client; upstream has September 2026 high-severity advisories affecting some Axios versions, including HTTP/2-specific cases where browser-only usage is materially different. Check exact npm audit advisory IDs and patch ranges before choosing a safe lockfile update. |
+
+Advisory references: [NVD CVE-2026-78207](https://nvd.nist.gov/vuln/detail/CVE-2026-78207),
+[CVE-2026-78206](https://opencve.alliance.unm.edu/cve/CVE-2026-78206),
+[Axios upstream security advisories](https://github.com/axios/axios/security/advisories).
+
+**No dependency update was applied.** Do not substitute unknown third-party
+ExcelJS forks as an automatic fix. Review the precise `fix_available`,
+`breaking_fix`, `range`, `affected_via` values from the generated local
+audit report first. A write-only report path may reduce exposure to an
+upload/decompression issue, but is not evidence that all ExcelJS advisories are harmless.
+
 ### Supported runtime follow-up
 
 The initial Phase 16 run used unsupported Node v24.19.0. A follow-up run with the official portable **Node v22.23.3** completed successfully: 140/140 backend, 8/8 frontend Records, 25/25 Desktop, 9/9 Relay, lint/build and Bridge build, plus clean diff. The supported-runtime verification requirement is now satisfied; manual transfer walkthrough and critical/high advisory remediation are **not** satisfied.
