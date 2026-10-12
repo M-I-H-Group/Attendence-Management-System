@@ -169,32 +169,62 @@ test('remote client reports the real initial transport failure instead of a gene
   }
 });
 
-test('revoked office gateway immediately rejects its pending remote commands', async () => {
+test('revoked office gateway immediately rejects its pending remote commands without affecting other offices', async () => {
+  FakeWebSocket.instances = [];
   const client = new RemoteGatewayClient({
     WebSocketImpl: FakeWebSocket,
     identityStore: identityStore(),
     protocol,
     logger: { warn() {} },
   });
-  const ws = new FakeWebSocket();
-  client.ws = ws;
   const gatewayId = 'inst_' + 'g'.repeat(24);
-  client.gateways = [{ gatewayId, online: true }];
-  let notified = false;
-  client.once('gateway-revoked', (value) => {
-    assert.equal(value.gatewayId, gatewayId);
-    notified = true;
-  });
+  const otherGatewayId = 'inst_' + 'h'.repeat(24);
+  let revokedEvent = null;
+  client.once('gateway-revoked', (event) => { revokedEvent = event; });
+  let revokedCommand;
+  let otherCommand;
+
   try {
-    const request = client.command(gatewayId, 'attendance.export.page', 7,
-      { snapshot_id: 'test', page_index: 0 }, 1000);
+    // Start through the actual transport lifecycle so the socket's 'message'
+    // listener is installed. Directly assigning client.ws skips that listener.
+    client.configure({ relayUrl: 'wss://relay.example.com' });
+    await client.start();
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.receive({ type: 'client.ready', clientId: 'inst_' + 'c'.repeat(24) });
+    socket.receive({
+      type: 'gateway.list.result',
+      gateways: [{ gatewayId, online: true }, { gatewayId: otherGatewayId, online: true }],
+    });
+
+    revokedCommand = client.command(gatewayId, 'attendance.export.page', 7,
+      { snapshot_id: 'test', page_index: 0 }, 5000);
+    otherCommand = client.command(otherGatewayId, 'device.status', 7, {}, 5000);
+    assert.equal(client.pending.size, 2);
+
+    const otherRequest = socket.sent.find((message) =>
+      message.type === 'command.request' && message.gatewayId === otherGatewayId);
+    assert.ok(otherRequest, 'The other office command should be pending');
+
+    socket.receive({ type: 'gateway.revoked', gatewayId });
+
+    await assert.rejects(revokedCommand, (error) =>
+      error.code === 'GATEWAY_ACCESS_REVOKED' && /revoked/i.test(error.message));
+    assert.deepEqual(revokedEvent, { gatewayId });
     assert.equal(client.pending.size, 1);
-    ws.receive({ type: 'gateway.revoked', gatewayId });
-    await assert.rejects(request, (error) => error.code === 'GATEWAY_ACCESS_REVOKED');
-    assert.equal(notified, true);
+    assert.deepEqual(client.gateways, [{ gatewayId: otherGatewayId, online: true }]);
+
+    socket.receive({
+      type: 'command.result',
+      requestId: otherRequest.requestId,
+      ok: true,
+      result: { status: 'online' },
+    });
+    assert.deepEqual(await otherCommand, { status: 'online' });
     assert.equal(client.pending.size, 0);
-    assert.equal(client.gateways.length, 0);
   } finally {
     await client.stop();
+    await revokedCommand?.catch(() => {});
+    await otherCommand?.catch(() => {});
   }
 });
