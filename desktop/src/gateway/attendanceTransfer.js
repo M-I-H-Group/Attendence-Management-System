@@ -267,6 +267,23 @@ class AttendanceTransfer {
     }
   }
 
+  previewImport(transferId) {
+    this._schema();
+    const row = this.db.prepare(
+      "SELECT * FROM remote_attendance_transfers WHERE id = ? AND status IN ('ready', 'completed')"
+    ).get(String(transferId || ''));
+    if (!row) throw new Error('Verified transfer not found.');
+    if (row.office_proof_verified !== 1) throw new Error('Office signature missing.');
+    this._requireAuthorized(row.gateway_id);
+    const employees = this.db.prepare(
+      'SELECT COUNT(DISTINCT employee_code) AS n FROM remote_attendance_staging WHERE transfer_id = ?'
+    ).get(row.id);
+    return {
+      gateway_id: row.gateway_id, total_records: row.total_records,
+      total_employees: Number(employees?.n || 0), reviewed_employees: 0,
+    };
+  }
+
   importConfirmed(transferId) {
     this._schema();
     const transfer = this.db.prepare(
