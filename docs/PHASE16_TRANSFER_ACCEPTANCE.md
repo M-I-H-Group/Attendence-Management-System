@@ -340,14 +340,10 @@ Never use the production Desktop DB to test imported packages.
 **No unattended source approval, no automatic overwrites, and no release until
 these boxes are checked.**
 
-// PHASE 16 FOLLOW-UP — 2026-10-12 Attendance Table UX correction
-//
-// Date-descending sort replaces employee-name grouping by default (column sorting
-// remains available); Needs review only filters existing incomplete day rows
-// without altering punches/calculations, and export remains full-range. Manage
-// and Add Manual Time are now mutually exclusive, and shared Modal uses a
-// body portal plus reference-counted scroll lock for reliable close/restore.
-// New tests were added to frontend test:records. MANUAL ACCEPTANCE REQUIRED:
-// verify date order, review toggle, cancel/add time, page scrolling, focus,
-// four viewport widths, and the original Phase16 signed transfer acceptance.
-//
+## 2026-10-12 — Attendance Table UI corrections (manual verification pending)
+
+- **Date-first sorting:** default Date (AD) descending, rather than grouping all rows by employee. Column sorting is still available; Reset restores newest-first dates.
+- **Needs review only:** toggle filters the backend's existing `incomplete` day rows without modifying punches, calculations, or the attendance summary. Export continues to include **all** formatted records in the selected date range; the interface explicitly says so when review filtering is enabled.
+- **Manage → Add Manual Time:** show only one active dialog, present the add form above the Manage dialog, return to Manage on cancel, and close the stale Manage context after a successful addition.
+- **Scroll/focus resilience:** shared Modal now uses a body-level portal and reference-counted document scroll lock. Add focused tests in `frontend/test/formattedTableView.test.mjs` and `frontend/test/modalScrollLock.test.mjs`, wired into `test:records`.
+- **Verification required:** rerun `npm run verify:all` on supported Node 22, then manually inspect date ordering, review toggle, modal open/cancel/save/close, page scroll restoration and keyboard interaction on the **disposable** Phase 16 databases. Continue the previously documented native Desktop and responsive viewport acceptance. No live office data, installer rollout or branch merge authorized.
