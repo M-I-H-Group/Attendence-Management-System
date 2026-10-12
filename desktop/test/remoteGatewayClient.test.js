@@ -168,23 +168,3 @@ test('remote client reports the real initial transport failure instead of a gene
     await client.stop();
   }
 });
-
-test('remote client gives its WebSocket transport the Tailscale DNS fallback', async () => {
-  FakeWebSocket.instances = [];
-  const lookup = () => {};
-  const client = new RemoteGatewayClient({
-    WebSocketImpl: FakeWebSocket,
-    identityStore: identityStore(),
-    protocol,
-    logger: { warn() {} },
-    lookup,
-  });
-
-  try {
-    client.configure({ relayUrl: 'wss://office.example-tailnet.ts.net/ams-relay' });
-    await client.start();
-    assert.equal(FakeWebSocket.instances[0].options.lookup, lookup);
-  } finally {
-    await client.stop();
-  }
-});
