@@ -41,6 +41,7 @@ class RelayServer {
     this.pendingCommands = new Map();
     this.replayNonces = new Map();
     this.pairingFailures = new Map();
+    this.pendingPairings = new Map();
   }
 
   async start() {
@@ -145,6 +146,12 @@ class RelayServer {
     ws.on('close', () => {
       if (context.role === 'gateway' && this.gateways.get(context.id) === ws) {
         this.gateways.delete(context.id);
+        for (const [clientId, pending] of this.pendingPairings) {
+          if (pending.gatewayId === context.id) {
+            this.pendingPairings.delete(clientId);
+            this._send(pending.clientSocket, { type: 'error', code: 'PAIRING_GATEWAY_OFFLINE', error: 'The office computer disconnected before approving the request.' });
+          }
+        }
         for (const [code, pairing] of this.pairingCodes) {
           if (pairing.gatewayId === context.id) this.pairingCodes.delete(code);
         }
@@ -152,6 +159,7 @@ class RelayServer {
       }
       if (context.role === 'client' && this.clients.get(context.id) === ws) {
         this.clients.delete(context.id);
+        this.pendingPairings.delete(context.id);
       }
       for (const [requestId, pending] of this.pendingCommands) {
         if (pending.gatewaySocket === ws || pending.clientSocket === ws) {
@@ -361,6 +369,12 @@ class RelayServer {
       }
       this.pairingCodes.delete(code);
       this._clearPairingFailures(context.id);
+      if (this.requirePreProvisionedGateway) {
+        this.pendingPairings.set(context.id, { gatewayId: pairing.gatewayId, clientSocket: ws, expiresAt: Date.now() + PAIRING_TTL_MS });
+        this._send(this.gateways.get(pairing.gatewayId), { type: 'pairing.approval-request', clientId: context.id });
+        this._send(ws, { type: 'pairing.pending', gatewayId: pairing.gatewayId });
+        return;
+      }
       this.store.authorize(pairing.gatewayId, context.id);
       this._send(this.gateways.get(pairing.gatewayId), {
         type: 'pairing.client-authorized',
@@ -373,6 +387,27 @@ class RelayServer {
         online: this.gateways.has(pairing.gatewayId),
       });
       this._notifyGatewayPresence(pairing.gatewayId, this.gateways.has(pairing.gatewayId));
+      return;
+    }
+
+    if (message.type === 'pairing.decision') {
+      if (context.role !== 'gateway') throw new Error('Only the office gateway may approve pairing.');
+      const clientId = String(message.payload?.clientId || '');
+      const approved = message.payload?.approved === true;
+      const pending = this.pendingPairings.get(clientId);
+      if (!pending || pending.gatewayId !== context.id || pending.expiresAt < Date.now()) {
+        throw Object.assign(new Error('Pairing request is missing or expired.'), { code: 'PAIRING_NOT_PENDING' });
+      }
+      this.pendingPairings.delete(clientId);
+      if (!approved) {
+        this._send(pending.clientSocket, { type: 'error', code: 'PAIRING_DECLINED', error: 'Office owner declined the pairing request.' });
+        return;
+      }
+      if (pending.clientSocket.readyState !== WebSocket.OPEN || this.clients.get(clientId) !== pending.clientSocket) return;
+      this.store.authorize(context.id, clientId);
+      this._send(ws, { type: 'pairing.client-authorized', clientId, online: true });
+      this._send(pending.clientSocket, { type: 'pairing.accepted', gatewayId: context.id, online: true });
+      this._notifyGatewayPresence(context.id, true);
       return;
     }
 
@@ -508,6 +543,7 @@ class RelayServer {
     for (const pending of this.pendingCommands.values()) clearTimeout(pending.timer);
     this.pendingCommands.clear();
     this.pairingCodes.clear();
+    this.pendingPairings.clear();
     this.pairingFailures.clear();
     this.gateways.clear();
     this.clients.clear();
