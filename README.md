@@ -122,16 +122,11 @@ See [docs/DEPLOYMENT_CPANEL.md](docs/DEPLOYMENT_CPANEL.md) for the complete cPan
 
 Do **not** expose biometric port 4370 directly to the public internet.
 
-## Desktop private remote-access test
+## Desktop remote device access (experimental)
 
-The installed Desktop can run the repository's relay internally and expose it
-privately through an existing Tailscale installation. On the office PC, open
-**Settings → Device Integration → Remote Access** and select **Start private
-relay**. AMS enables the office Gateway and displays the secure `wss://` address
-for the remote Desktop; Node.js and PowerShell are not required.
+AMS Desktop keeps an independent local SQLite database on each computer. The office PC can run a relay bound to `127.0.0.1:8787`. A separately configured named Cloudflare Tunnel may forward a stable HTTPS/WSS hostname to this relay. Remote PCs use the `wss://` address and an eight-digit pairing code.
 
-Tailscale must be installed and signed in on both PCs. This private test path does
-not replace the final hosted WSS relay used when customers should install only AMS.
+This feature is NOT production-ready. It is disabled by default and requires `AMS_ENABLE_EXPERIMENTAL_CLOUD_RELAY=1` for isolated development only. Do not publish the relay before the security review. AMS does not install or manage Cloudflare Tunnel automatically. The office PC must remain online.
 
 ## Verification
 
