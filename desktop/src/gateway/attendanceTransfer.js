@@ -93,16 +93,16 @@ class AttendanceTransfer {
       throw fail('TRANSFER_INVALID_REQUEST', 'Select a valid approved office gateway and device.');
     }
     const meta = await this.command(gateway, 'attendance.export.open', device);
-    if (!meta || !/^[a-f0-9]{64}$/.test(String(meta.snapshot_hash || ''))
-      || !meta.snapshot_id || meta.device_id !== device
-      || !Number.isSafeInteger(meta.total_records) || meta.total_records < 0 || meta.total_records > MAX_RECORDS
-      || !Number.isSafeInteger(meta.total_pages) || meta.total_pages < 0 || meta.total_pages > MAX_PAGES
-      || (meta.total_records === 0) !== (meta.total_pages === 0)) {
-      throw fail('TRANSFER_INVALID_SNAPSHOT', 'Office returned invalid attendance export metadata.');
-    }
-    const records = [];
-    let totalBytes = 0;
     try {
+      if (!meta || !/^[a-f0-9]{64}$/.test(String(meta.snapshot_hash || ''))
+        || !meta.snapshot_id || meta.device_id !== device
+        || !Number.isSafeInteger(meta.total_records) || meta.total_records < 0 || meta.total_records > MAX_RECORDS
+        || !Number.isSafeInteger(meta.total_pages) || meta.total_pages < 0 || meta.total_pages > MAX_PAGES
+        || (meta.total_records === 0) !== (meta.total_pages === 0)) {
+        throw fail('TRANSFER_INVALID_SNAPSHOT', 'Office returned invalid attendance export metadata.');
+      }
+      const records = [];
+      let totalBytes = 0;
       for (let pageIndex = 0; pageIndex < meta.total_pages; pageIndex++) {
         const page = await this.command(gateway, 'attendance.export.page', device, {
           snapshot_id: meta.snapshot_id, page_index: pageIndex,
@@ -149,9 +149,11 @@ class AttendanceTransfer {
         employee_code_unmatched: records.length - matched,
       };
     } finally {
-      await this.command(gateway, 'attendance.export.close', device, {
-        snapshot_id: meta.snapshot_id,
-      }).catch(() => {});
+      if (typeof meta?.snapshot_id === 'string' && meta.snapshot_id) {
+        await this.command(gateway, 'attendance.export.close', device, {
+          snapshot_id: meta.snapshot_id,
+        }).catch(() => {});
+      }
     }
   }
 
