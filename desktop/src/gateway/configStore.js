@@ -4,7 +4,6 @@ const path = require('node:path');
 const DEFAULT_CONFIG = Object.freeze({
   gateway_enabled: false,
   relay_url: '',
-  private_relay_enabled: false,
   cloud_relay_enabled: false,
   cloud_relay_url: '',
 });
@@ -29,7 +28,6 @@ class GatewayConfigStore {
       return {
         gateway_enabled: raw.gateway_enabled === true,
         relay_url: sanitizeRelayUrl(raw.relay_url || ''),
-        private_relay_enabled: raw.private_relay_enabled === true,
         cloud_relay_enabled: raw.cloud_relay_enabled === true,
         cloud_relay_url: sanitizeRelayUrl(raw.cloud_relay_url || ''),
       };
@@ -45,10 +43,6 @@ class GatewayConfigStore {
         patch.gateway_enabled === undefined ? current.gateway_enabled : patch.gateway_enabled === true,
       relay_url:
         patch.relay_url === undefined ? current.relay_url : sanitizeRelayUrl(patch.relay_url),
-      private_relay_enabled:
-        patch.private_relay_enabled === undefined
-          ? current.private_relay_enabled
-          : patch.private_relay_enabled === true,
       cloud_relay_enabled:
         patch.cloud_relay_enabled === undefined
           ? current.cloud_relay_enabled
