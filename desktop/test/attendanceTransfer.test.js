@@ -50,7 +50,7 @@ async function fixture(count = 51) {
   remote.exec('CREATE TABLE employees (id INTEGER PRIMARY KEY, employee_id TEXT NOT NULL, archived_at TEXT)');
   remote.exec(`CREATE TABLE attendance_records (id INTEGER PRIMARY KEY, employee_id INTEGER NOT NULL,
     check_time TEXT NOT NULL, check_type TEXT NOT NULL, is_overtime INTEGER NOT NULL,
-    ingest_key TEXT UNIQUE, source TEXT)`);
+    ingest_key TEXT UNIQUE, source TEXT NOT NULL CHECK(source IN ('device', 'manual', 'import', 'override')))`);
   remote.prepare('INSERT INTO employees (id, employee_id) VALUES (?, ?)').run(99, 'KNOWN');
   const insert = office.prepare(`INSERT INTO office_events
     (source_event_key, employee_code, check_time, check_type, is_overtime)
