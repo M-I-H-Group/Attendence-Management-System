@@ -2860,3 +2860,12 @@ Operator's sanitized `ams-audit-2026-10-11T17-01-42-974Z.json` on Node v22.23.3 
 - Removed obsolete Hosted/Railway UI and tests; added `desktop/test/cloudflareSharing.test.js` and `frontend/test/cloudflareSharing.test.mjs` covering credential secrecy, process start/stop/errors, WSS validation and one-path UI. Added `npm run verify:cloudflare:windows` (old command remains an alias), and updated runtime integrity checks to include the new modules.
 - One-time external prerequisites: install the trusted `cloudflared.exe` connector on office Windows and create a named tunnel/public hostname forwarding `http://127.0.0.1:8787` in the company's Cloudflare dashboard. Written setup: `docs/CLOUDFLARE_TUNNEL_WINDOWS.md`.
 - **New code is committed but not yet confirmed by full local test or real Cloudflare/K40 run.** Linux, audit trail and >10,000 records remain explicitly deferred. `master` untouched; no public relay activated by this repository update.
+
+### 2026-10-12 — Cloudflare Windows development gate verified locally (USER-CONFIRMED)
+- Windows checkout `E:\AMS-cloud-relay-test` fast-forwarded to `a091539`; user ran `npm run verify:cloudflare:windows` and reported **exit success**.
+- Local relay Node suite **22/22 passed** (identity provision, paging, timezone, pairing/approval, revocation, limits, persistence).
+- Desktop Node suite **67/67 passed** (cloudflared start/exit/missing binary and credential secrecy, role isolation, encrypted token, SQLite attendance staging and package integrity).
+- Frontend suite **17/17 passed** (Cloudflare one-button UI, no Railway, Excel integrity, modal/presentation and attendance import-readiness).
+- Frontend lint **0 warnings and 0 errors**; Vite production frontend build **passed**.
+- **Exactly 106 tests passed in this fast gate.** This fast gate does *not* rerun backend's full unit suite, confirm Node22 NSIS installer, test a public Cloudflare WSS connection, or test a physical K40 across separate networks. Do not claim any of these additional gates have passed.
+- Next release work: check GitHub Actions `AMS Windows Desktop Staging` installer artifact and SHA-256, provision a MIH Group-owned Cloudflare named tunnel (hostname forwards `http://127.0.0.1:8787`), install `cloudflared` on office Windows, and complete explicit owner-approved office/remote Desktop and K40 smoke test. Keep `master` untouched until validated. Railway, Linux release, audit trail and over-10K transfers remain out of scope.
