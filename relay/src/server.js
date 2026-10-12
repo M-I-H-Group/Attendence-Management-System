@@ -15,10 +15,21 @@ class RelayServer {
     storePath = path.resolve(__dirname, '../data/relay-store.json'),
     logger = console,
     commandTimeoutMs = protocol.remoteCommandTimeoutMs,
+    approvedGatewayIdentity = null,
   } = {}) {
     this.host = host;
     this.port = Number(port);
     this.store = new RelayStore(storePath);
+    this.requirePreProvisionedGateway = approvedGatewayIdentity !== null;
+    if (approvedGatewayIdentity) {
+      const { installationId, publicKeyPem } = approvedGatewayIdentity;
+      if (!installationId || !publicKeyPem) throw new Error('Approved office gateway identity is incomplete.');
+      const registered = Object.keys(this.store.state.gateways);
+      if (registered.some((id) => id !== installationId)) {
+        throw new Error('Relay is already provisioned for a different office gateway.');
+      }
+      this.store.registerIdentity('gateway', installationId, publicKeyPem);
+    }
     this.logger = logger;
     this.commandTimeoutMs = commandTimeoutMs;
     this.httpServer = null;
@@ -196,6 +207,11 @@ class RelayServer {
     // A publicly reachable socket must never be able to claim a new office owner.
     // The single office gateway is bootstrapped through the loopback-only relay.
     if (role === 'gateway' && !this.store.publicKey('gateway', actorId)) {
+      if (this.requirePreProvisionedGateway) {
+        const error = new Error('Office gateway identity has not been approved locally.');
+        error.code = 'GATEWAY_IDENTITY_NOT_APPROVED';
+        throw error;
+      }
       const existingGateways = Object.keys(this.store.state.gateways);
       if (existingGateways.length > 0) {
         const error = new Error('A different office gateway is already registered.');
