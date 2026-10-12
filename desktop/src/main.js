@@ -384,6 +384,8 @@ function registerIpc() {
 
   ipcMain.handle('ams:cloud-relay-start', async (_event, publicUrl) => {
     if (!cloudRelayManager || !gatewayConfigStore) return { ok: false, error: 'Cloud relay unavailable.' };
+    const previous = gatewayConfigStore.read();
+    let localStarted = false;
     try {
       if (process.env.AMS_ENABLE_EXPERIMENTAL_CLOUD_RELAY !== '1') {
         throw new Error('Cloud sharing is disabled until the public-relay security review is complete.');
@@ -391,7 +393,11 @@ function registerIpc() {
       const url = require('./gateway/configStore').sanitizeRelayUrl(publicUrl);
       if (!url.startsWith('wss://')) throw new Error('Cloud relay requires a secure wss:// hostname.');
       if (privateRelayManager?.getStatus().connected) throw new Error('Stop private sharing before starting cloud sharing.');
+      if (previous.gateway_enabled && !previous.cloud_relay_enabled) {
+        throw new Error('Turn off existing device sharing before switching modes.');
+      }
       const status = await cloudRelayManager.start();
+      localStarted = true;
       const config = gatewayConfigStore.write({
         cloud_relay_enabled: true, cloud_relay_url: url,
         private_relay_enabled: false, gateway_enabled: true,
@@ -400,6 +406,17 @@ function registerIpc() {
       await applyGatewayRuntimeConfig(config);
       return { ok: true, status, config, remote_url: url };
     } catch (error) {
+      try {
+        gatewayConfigStore.write(previous);
+        await applyGatewayRuntimeConfig(previous);
+      } catch (rollbackError) {
+        console.warn('[AMS Desktop] Cloud sharing rollback failed:', rollbackError.message);
+      }
+      if (localStarted && !previous.cloud_relay_enabled) {
+        try { await cloudRelayManager.stop(); } catch (stopError) {
+          console.warn('[AMS Desktop] Cloud relay cleanup failed:', stopError.message);
+        }
+      }
       return { ok: false, error: error.message || 'Could not start cloud sharing.' };
     }
   });
