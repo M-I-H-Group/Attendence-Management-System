@@ -20,6 +20,10 @@ const READ_ONLY_REMOTE_ACTIONS = Object.freeze([
   'device.status',
   'device.info',
   'attendance.pull',
+  // Bounded, read-only snapshots of attendance already stored by the office.
+  'attendance.export.open',
+  'attendance.export.page',
+  'attendance.export.close',
   'users.list',
 ]);
 const READ_ONLY_REMOTE_ACTION_SET = new Set(READ_ONLY_REMOTE_ACTIONS);
