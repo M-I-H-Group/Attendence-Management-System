@@ -12,6 +12,24 @@ const REMOTE_ACTIONS = Object.freeze([
   'users.sync',
 ]);
 
+const READ_ONLY_REMOTE_ACTIONS = Object.freeze([
+  'devices.list',
+  'device.status',
+  'device.info',
+  'attendance.pull',
+  'users.list',
+]);
+const READ_ONLY_REMOTE_ACTION_SET = new Set(READ_ONLY_REMOTE_ACTIONS);
+function assertReadOnlyRemoteAction(action) {
+  const value = String(action || '');
+  if (!READ_ONLY_REMOTE_ACTION_SET.has(value)) {
+    const error = new Error('This remote operation is disabled by the read-only security policy.');
+    error.code = 'REMOTE_ACTION_FORBIDDEN';
+    throw error;
+  }
+  return value;
+}
+
 const REMOTE_ACTION_SET = new Set(REMOTE_ACTIONS);
 const DEFAULT_MAX_AGE_MS = 2 * 60 * 1000;
 const DEFAULT_FUTURE_SKEW_MS = 30 * 1000;
@@ -141,6 +159,8 @@ function remoteClientTimeoutMs(action) {
 
 module.exports = {
   REMOTE_ACTIONS,
+  READ_ONLY_REMOTE_ACTIONS,
+  assertReadOnlyRemoteAction,
   DEFAULT_MAX_AGE_MS,
   DEFAULT_FUTURE_SKEW_MS,
   stableStringify,
