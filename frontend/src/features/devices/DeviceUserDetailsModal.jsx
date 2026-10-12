@@ -13,7 +13,6 @@ export default function DeviceUserDetailsModal({
   onUnlink,
   onPush,
   onEdit,
-  onDelete,
 }) {
   if (!user) return null;
 
@@ -43,7 +42,6 @@ export default function DeviceUserDetailsModal({
           {hasDeviceRecord && (
             <>
               <Button variant="secondary" size="sm" onClick={onEdit}>Edit device user</Button>
-              <Button variant="danger" size="sm" onClick={onDelete}>Delete from device</Button>
             </>
           )}
           <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
