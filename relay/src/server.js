@@ -475,6 +475,15 @@ class RelayServer {
         throw error;
       }
       if (this.pendingCommands.has(requestId)) throw new Error('Remote command request ID is already in use.');
+      const deviceId = Number(message.payload?.deviceId || 0);
+      if (!Number.isSafeInteger(deviceId) || deviceId < 0) {
+        throw Object.assign(new Error('Invalid biometric device identifier.'), { code: 'INVALID_DEVICE_ID' });
+      }
+      if (this.pendingCommands.size && [...this.pendingCommands.values()].some((pending) =>
+        pending.gatewayId === gatewayId && pending.deviceId === deviceId
+      )) {
+        throw Object.assign(new Error('This device already has an active remote operation.'), { code: 'REMOTE_DEVICE_BUSY' });
+      }
       if (this.pendingCommands.size >= MAX_INFLIGHT_COMMANDS) {
         throw Object.assign(new Error('Too many simultaneous device operations.'), { code: 'REMOTE_COMMAND_CAPACITY' });
       }
@@ -507,6 +516,7 @@ class RelayServer {
         clientId: context.id,
         gatewayId,
         action,
+        deviceId,
         timer,
       });
 
@@ -515,7 +525,7 @@ class RelayServer {
         requestId,
         clientId: context.id,
         action,
-        deviceId: Number(message.payload?.deviceId || 0),
+        deviceId,
         payload: message.payload?.payload || {},
       });
       return;
