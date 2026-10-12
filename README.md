@@ -130,6 +130,12 @@ This feature is NOT production-ready. It is disabled by default and requires `AM
 
 On this experimental branch, a remote AMS Desktop can request a bounded, read-only office attendance snapshot with **Receive records**, verify and stage it in its **own SQLite database**, then review each office-to-local employee identity and explicitly confirm import; matching employee codes alone are never enough for automatic import. **Before receiving records, a remote user must independently compare the office's Ed25519 fingerprint shown under Settings → Device Integration → Remote Access, then pin it on the remote Devices screen.** Attendance-export success responses are verified against the pinned office signature. New transfers also require the office-signed IANA timezone to match the receiving Desktop's configured AMS timezone; previous staging with no signed timezone must be re-received. Historical K40 timezone provenance still needs hardware validation. **Pull to Office** affects the office database only. The snapshot uses 25-record pages and rejects histories over 10,000 events rather than truncating; larger exports, employee identity reconciliation, signed export manifests, interrupted-transfer resume and real K40 acceptance are pending. See [`docs/CLOUD_RELAY_ATTENDANCE_TRANSFER.md`](docs/CLOUD_RELAY_ATTENDANCE_TRANSFER.md).
 
+## K40 roster management — experimental feature branch
+
+On the connected office Desktop, **Devices → Device Users → Bulk import to AMS** previews terminal users, lets you select eligible people, and adds only local AMS employees and device mappings. Existing or conflicting users are skipped; device logs and attendance history are not touched. The device-user editor supports name, user ID, privilege, card, and an optional write-only PIN. Password inputs provide a show/hide eye icon. Physical K40 user deletion in that workspace has been disabled.
+
+For what remains planned (hardware capabilities, historical transfer limits, Node22 packaging and real pilot), see [IoT device feature phases](docs/IOT_DEVICE_FEATURE_PHASES.md). The latest feature changes still require backend tests and frontend lint/build; Node22 release testing is deferred, not waived.
+
 ## Experimental cloud relay pilot verification
 
 For the cloud relay Desktop feature, after installing dependencies using the package lockfiles, use **Node.js >=22.12.0, <23** and run:
