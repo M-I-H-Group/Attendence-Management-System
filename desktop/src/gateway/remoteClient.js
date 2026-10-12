@@ -48,7 +48,6 @@ class RemoteGatewayClient extends EventEmitter {
     protocol,
     logger = console,
     commandTimeoutMs,
-    lookup,
   } = {}) {
     super();
     this.WebSocketImpl = WebSocketImpl;
@@ -56,7 +55,6 @@ class RemoteGatewayClient extends EventEmitter {
     this.protocol = protocol;
     this.logger = logger;
     this.commandTimeoutMs = commandTimeoutMs || protocol.remoteClientTimeoutMs;
-    this.lookup = lookup;
     this.relayUrl = '';
     this.ws = null;
     this.state = 'disabled';
@@ -170,10 +168,7 @@ class RemoteGatewayClient extends EventEmitter {
   _connect() {
     if (this.stopping || !this.relayUrl) return;
     this._setState('connecting');
-    const ws = new this.WebSocketImpl(
-      this.relayUrl,
-      this.lookup ? { lookup: this.lookup } : undefined
-    );
+    const ws = new this.WebSocketImpl(this.relayUrl);
     this.ws = ws;
     let transportError = null;
 
