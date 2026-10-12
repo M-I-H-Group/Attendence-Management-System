@@ -12,6 +12,7 @@ const REQUIRED_RUNTIME_FILES = Object.freeze([
   'shared/gatewayProtocol.js',
   'relay/src/server.js',
   'relay/src/store.js',
+  'relay/src/hostedConfig.js',
   'frontend/index.html',
 ]);
 
@@ -22,6 +23,7 @@ const REQUIRED_DESKTOP_FILES = Object.freeze([
   'src/gateway/gatewayTrustStore.js',
   'src/gateway/importAuthorization.js',
   'src/gateway/gatewayManager.js',
+  'src/gateway/relayRoles.js',
   'src/gateway/remoteClient.js',
 ]);
 
