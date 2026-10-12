@@ -172,6 +172,7 @@ test('office access revocation blocks local import and removes unconfirmed stage
   transfer.discardUnconfirmedForGateway(gatewayId);
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_staging').get().n, 0);
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_transfers').get().n, 0);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_employee_approvals').get().n, 0);
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
   authorized = true;
   assert.throws(() => transfer.importConfirmed(received.transfer_id),
@@ -228,7 +229,9 @@ test('offline revocation reconciliation purges only unauthorized unconfirmed sta
   };
   const initial = new AttendanceTransfer(options);
   const kept = await initial.receive(gatewayId, 7);
+  initial.approveMatchingEmployee(kept.transfer_id, 'KNOWN', 1);
   const revoked = await initial.receive(otherGatewayId, 7);
+  initial.approveMatchingEmployee(revoked.transfer_id, 'KNOWN', 1);
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_transfers').get().n, 2);
 
   // A new process has no in-memory history of the revoked gateway, but the
@@ -241,6 +244,9 @@ test('offline revocation reconciliation purges only unauthorized unconfirmed sta
     (error) => error.code === 'INVALID_GATEWAY_GRANTS');
   const reconciled = restarted.reconcileAuthorizations([gatewayId]);
   assert.deepEqual(reconciled.revoked_gateways, [otherGatewayId]);
+  assert.equal(remote.prepare(
+    'SELECT COUNT(*) AS n FROM remote_attendance_employee_approvals WHERE gateway_id = ?'
+  ).get(otherGatewayId).n, 0);
   assert.equal(reconciled.discarded_transfers, 1);
   const remaining = restarted.listReadyTransfers(gatewayId);
   assert.deepEqual(remaining.map((item) => item.transfer_id), [kept.transfer_id]);
