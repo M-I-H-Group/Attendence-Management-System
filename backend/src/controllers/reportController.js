@@ -228,7 +228,11 @@ async function getMonthlySummary(req, res) {
     }
 
     const rangeCheck = validateReportRange(startDate, endDate);
-    if (!rangeCheck.valid) return res.status(400).json({ error: rangeCheck.error });
+    if (!rangeCheck.valid) return res.status(400).json({
+      error: all === '1'
+        ? `All dates covers ${effectiveStartDate} to ${effectiveEndDate}. ${rangeCheck.error} Select a custom date range to export older history in parts.`
+        : rangeCheck.error,
+    });
     const volumeCheck = validateReportVolume(startDate, endDate, { department_id });
     if (!volumeCheck.valid) return res.status(413).json({ error: volumeCheck.error });
 
@@ -390,15 +394,38 @@ function setColWidths(ws, widths) {
   });
 }
 
+function findAllPunchExportBounds({ employee_id, department_id } = {}) {
+  let sql = `SELECT MIN(SUBSTR(ar.check_time, 1, 10)) AS min_date,
+    MAX(SUBSTR(ar.check_time, 1, 10)) AS max_date
+    FROM attendance_records ar
+    JOIN employees e ON e.id = ar.employee_id WHERE 1 = 1`;
+  const params = [];
+  if (employee_id) { sql += ' AND ar.employee_id = ?'; params.push(employee_id); }
+  if (department_id) { sql += ' AND e.department_id = ?'; params.push(department_id); }
+  const bounds = db().prepare(sql).get(...params);
+  return bounds?.min_date && bounds?.max_date
+    ? { from: bounds.min_date, to: bounds.max_date } : null;
+}
+
 async function exportAttendance(req, res) {
   try {
-    const { date, from, to, startDate, endDate, employee_id, department_id, format, data } = req.query;
+    const { date, from, to, startDate, endDate, employee_id, department_id, format, data, all } = req.query;
     requireExcelFormat(format);
     const exportData = data === 'raw' ? 'raw' : data === 'organized' ? 'organized' : 'both';
 
-    const range = resolveExportRange({ date, from, to, startDate, endDate });
+    // "All dates" is a real visible Punch Details view, not an invalid
+    // export state. Resolve its actual stored bounds server-side and apply
+    // the same report size limits instead of silently truncating history.
+    const allBounds = all === '1'
+      ? findAllPunchExportBounds({ employee_id, department_id }) : null;
+    if (all === '1' && !allBounds) {
+      return res.status(404).json({ error: 'No attendance punches found to export.' });
+    }
+    const range = resolveExportRange(allBounds
+      ? { startDate: allBounds.from, endDate: allBounds.to }
+      : { date, from, to, startDate, endDate });
     if (!range) {
-      return res.status(400).json({ error: 'Date range is required. Use startDate & endDate or date.' });
+      return res.status(400).json({ error: 'Select a date range for attendance export.' });
     }
     const {
       start: effectiveStart,
