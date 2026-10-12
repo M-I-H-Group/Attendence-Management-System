@@ -241,9 +241,19 @@ class RelayServer {
         throw error;
       }
     }
-    this.store.registerIdentity(role, actorId, publicKey);
+    const registeredKey = this.store.publicKey(role, actorId);
+    if (registeredKey && registeredKey !== publicKey) {
+      throw Object.assign(new Error('Installation public key does not match the registered key.'),
+        { code: 'IDENTITY_KEY_MISMATCH' });
+    }
+    // Unapproved internet clients must not fill the durable identity store:
+    // hold their verified key only on this socket until office approval.
+    if (role === 'gateway' || !this.requirePreProvisionedGateway) {
+      this.store.registerIdentity(role, actorId, publicKey);
+    }
     context.role = role;
     context.id = actorId;
+    context.publicKey = publicKey;
 
     if (role === 'gateway') {
       const previous = this.gateways.get(actorId);
@@ -275,7 +285,7 @@ class RelayServer {
       error.code = 'ACTOR_MISMATCH';
       throw error;
     }
-    this._verifySignedMessage(context.role, context.id, message);
+    this._verifySignedMessage(context.role, context.id, message, context.publicKey);
   }
 
   _recordPairingFailure(clientId) {
@@ -388,7 +398,7 @@ class RelayServer {
         if (!this.pendingPairings.has(context.id) && this.pendingPairings.size >= MAX_PENDING_PAIRINGS) {
           throw Object.assign(new Error('Too many computers are waiting for office approval.'), { code: 'PAIRING_APPROVAL_CAPACITY' });
         }
-        this.pendingPairings.set(context.id, { gatewayId: pairing.gatewayId, clientSocket: ws, expiresAt: Date.now() + PAIRING_TTL_MS });
+        this.pendingPairings.set(context.id, { gatewayId: pairing.gatewayId, clientSocket: ws, publicKey: context.publicKey, expiresAt: Date.now() + PAIRING_TTL_MS });
         this._send(this.gateways.get(pairing.gatewayId), { type: 'pairing.approval-request', clientId: context.id });
         this._send(ws, { type: 'pairing.pending', gatewayId: pairing.gatewayId });
         return;
@@ -422,6 +432,9 @@ class RelayServer {
         return;
       }
       if (pending.clientSocket.readyState !== WebSocket.OPEN || this.clients.get(clientId) !== pending.clientSocket) return;
+      // Persist the previously authenticated remote identity only AFTER the
+      // office owner approves it, then persist the authorization relationship.
+      this.store.registerIdentity('client', clientId, pending.publicKey);
       this.store.authorize(context.id, clientId);
       this._send(ws, { type: 'pairing.client-authorized', clientId, online: true });
       this._send(pending.clientSocket, { type: 'pairing.accepted', gatewayId: context.id, online: true });
