@@ -65,7 +65,7 @@ async function createDeviceUser(deviceId, payload) {
       uid,
       input.device_user_id,
       input.name,
-      '',
+      input.new_password ?? '',
       input.privilege ?? 0,
       input.card_no ?? 0
     );
@@ -144,7 +144,8 @@ async function updateDeviceUser(deviceId, currentDeviceUserId, payload) {
     const nextPrivilege = input.privilege ?? (Number.parseInt(existing.role, 10) || 0);
     const rawCard = input.card_no ?? (existing.cardno ?? 0);
     const nextCard = Number.parseInt(rawCard, 10) || 0;
-    const password = existing.password || '';
+    // A new PIN is explicitly supplied; existing passwords are not echoed to UI.
+    const password = input.new_password ?? existing.password ?? '';
     const uid = Number.parseInt(existing.uid, 10);
 
     await connector.setDeviceUser(uid, nextUserId, nextName, password, nextPrivilege, nextCard);
