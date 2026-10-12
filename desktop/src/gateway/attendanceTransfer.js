@@ -70,6 +70,8 @@ class AttendanceTransfer {
         snapshot_hash TEXT NOT NULL, total_records INTEGER NOT NULL,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, status TEXT NOT NULL
       );
+    `);
+    this.db.exec(`
       CREATE TABLE IF NOT EXISTS remote_attendance_staging (
         transfer_id TEXT NOT NULL, gateway_id TEXT NOT NULL,
         source_event_key TEXT NOT NULL, record_index INTEGER NOT NULL,
@@ -77,6 +79,8 @@ class AttendanceTransfer {
         is_overtime INTEGER NOT NULL, import_status TEXT NOT NULL DEFAULT 'pending',
         PRIMARY KEY (transfer_id, source_event_key)
       );
+    `);
+    this.db.exec(`
       CREATE TABLE IF NOT EXISTS remote_attendance_import_ledger (
         gateway_id TEXT NOT NULL, source_event_key TEXT NOT NULL,
         attendance_record_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
