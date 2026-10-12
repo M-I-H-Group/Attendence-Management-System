@@ -29,6 +29,7 @@ let remoteGatewayClient = null;
 let cloudRelayManager = null;
 let installationIdentity = null;
 let gatewayProtocol = null;
+let attendanceTransfer = null;
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -273,6 +274,12 @@ async function initializeRuntime() {
     protocol: gatewayProtocol,
   });
   remoteGatewayClient.configure({ relayUrl: gatewayConfig.relay_url });
+  const { AttendanceTransfer } = require('./gateway/attendanceTransfer');
+  attendanceTransfer = new AttendanceTransfer({
+    db: getDb(),
+    command: (gatewayId, action, deviceId, payload = {}) =>
+      remoteGatewayClient.command(gatewayId, action, deviceId, payload),
+  });
 
   cloudRelayManager = new CloudRelayManager({
     RelayServerImpl: RelayServer,
@@ -483,6 +490,31 @@ function registerIpc() {
         ok: false,
         error: error.message || 'Remote device command failed.',
         code: error.code || 'REMOTE_COMMAND_FAILED',
+      };
+    }
+  });
+
+  ipcMain.handle('ams:remote-attendance-receive', async (_event, request = {}) => {
+    try {
+      const result = await attendanceTransfer.receive(request.gatewayId, request.deviceId);
+      return { ok: true, result };
+    } catch (error) {
+      return {
+        ok: false, error: error.message || 'Could not receive attendance records.',
+        code: error.code || 'REMOTE_ATTENDANCE_RECEIVE_FAILED',
+      };
+    }
+  });
+
+  ipcMain.handle('ams:remote-attendance-import', async (_event, request = {}) => {
+    if (request.confirmed !== true) return { ok: false, error: 'Explicit import confirmation is required.' };
+    try {
+      const result = attendanceTransfer.importConfirmed(request.transferId);
+      return { ok: true, result };
+    } catch (error) {
+      return {
+        ok: false, error: error.message || 'Could not import attendance records.',
+        code: error.code || 'REMOTE_ATTENDANCE_IMPORT_FAILED',
       };
     }
   });
