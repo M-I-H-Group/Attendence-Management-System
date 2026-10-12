@@ -33,9 +33,9 @@
 cd E:\AMS-cloud-relay-test
 git switch feature/ams-cloud-relay
 git pull --ff-only
-npm run verify:hosted:windows
+npm run verify:cloudflare:windows
 ```
 
-Despite the legacy command name, this is the **Cloudflare-only** Windows development gate, covering relay, Desktop, frontend tests, lint and build. GitHub Actions also builds a Windows NSIS staging installer using Node 22. Neither test proves physical K40 operation or successful cross-network Cloudflare WSS transport.
+This is the **Cloudflare-only** Windows development gate, covering relay, Desktop, frontend tests, lint and build. GitHub Actions also builds a Windows NSIS staging installer using Node 22. Neither test proves physical K40 operation or successful cross-network Cloudflare WSS transport.
 
 Deferred at user request: Linux packaging, operator audit logs, and >10k attendance expansion. No Railway service is used.
