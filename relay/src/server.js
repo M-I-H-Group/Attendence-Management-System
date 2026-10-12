@@ -8,6 +8,8 @@ const protocol = require('../../shared/gatewayProtocol');
 const PAIRING_TTL_MS = 10 * 60 * 1000;
 const MAX_PAIRING_FAILURES = 5;
 const MAX_ACTIVE_PAIRING_CODES = 3;
+const MAX_GLOBAL_PAIRING_FAILURES = 40;
+const MAX_PENDING_PAIRINGS = 10;
 
 class RelayServer {
   constructor({
@@ -42,6 +44,7 @@ class RelayServer {
     this.replayNonces = new Map();
     this.pairingFailures = new Map();
     this.pendingPairings = new Map();
+    this.globalPairingFailures = [];
   }
 
   async start() {
@@ -275,6 +278,8 @@ class RelayServer {
 
   _recordPairingFailure(clientId) {
     const now = Date.now();
+    this.globalPairingFailures = this.globalPairingFailures.filter((time) => now - time < PAIRING_TTL_MS);
+    this.globalPairingFailures.push(now);
     const existing = this.pairingFailures.get(clientId) || [];
     const recent = existing.filter((timestamp) => now - timestamp < PAIRING_TTL_MS);
     recent.push(now);
@@ -347,6 +352,11 @@ class RelayServer {
       if (context.role !== 'client') throw new Error('Only a remote client can claim a pairing code.');
       this._prunePairingCodes();
       const code = String(message.payload?.code || '').trim();
+      const recentGlobalFailures = this.globalPairingFailures.filter((time) => Date.now() - time < PAIRING_TTL_MS);
+      this.globalPairingFailures = recentGlobalFailures;
+      if (recentGlobalFailures.length >= MAX_GLOBAL_PAIRING_FAILURES) {
+        throw Object.assign(new Error('Pairing temporarily unavailable due to too many failed attempts.'), { code: 'PAIRING_RATE_LIMITED' });
+      }
       const pairing = this.pairingCodes.get(code);
       if (!pairing) {
         const failures = this._recordPairingFailure(context.id);
@@ -370,6 +380,12 @@ class RelayServer {
       this.pairingCodes.delete(code);
       this._clearPairingFailures(context.id);
       if (this.requirePreProvisionedGateway) {
+        for (const [id, request] of this.pendingPairings) {
+          if (request.expiresAt <= Date.now() || request.clientSocket.readyState !== WebSocket.OPEN) this.pendingPairings.delete(id);
+        }
+        if (!this.pendingPairings.has(context.id) && this.pendingPairings.size >= MAX_PENDING_PAIRINGS) {
+          throw Object.assign(new Error('Too many computers are waiting for office approval.'), { code: 'PAIRING_APPROVAL_CAPACITY' });
+        }
         this.pendingPairings.set(context.id, { gatewayId: pairing.gatewayId, clientSocket: ws, expiresAt: Date.now() + PAIRING_TTL_MS });
         this._send(this.gateways.get(pairing.gatewayId), { type: 'pairing.approval-request', clientId: context.id });
         this._send(ws, { type: 'pairing.pending', gatewayId: pairing.gatewayId });
@@ -545,6 +561,7 @@ class RelayServer {
     this.pairingCodes.clear();
     this.pendingPairings.clear();
     this.pairingFailures.clear();
+    this.globalPairingFailures = [];
     this.gateways.clear();
     this.clients.clear();
 
