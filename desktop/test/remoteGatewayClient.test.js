@@ -197,8 +197,7 @@ test('revoked office gateway immediately rejects its pending remote commands wit
       gateways: [{ gatewayId, online: true }, { gatewayId: otherGatewayId, online: true }],
     });
 
-    revokedCommand = client.command(gatewayId, 'attendance.export.page', 7,
-      { snapshot_id: 'test', page_index: 0 }, 5000);
+    revokedCommand = client.command(gatewayId, 'device.status', 7, {}, 5000);
     otherCommand = client.command(otherGatewayId, 'device.status', 7, {}, 5000);
     assert.equal(client.pending.size, 2);
 
