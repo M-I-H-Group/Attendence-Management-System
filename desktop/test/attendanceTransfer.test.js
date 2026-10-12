@@ -60,6 +60,7 @@ async function fixture(count = 51) {
   }
   const exporter = new AttendanceExportService({
     readEvents: () => office.prepare('SELECT * FROM office_events ORDER BY rowid ASC').all(),
+    readTimezone: () => 'Asia/Kathmandu',
   });
   const command = async (_gatewayId, action, deviceId, payload = {}) =>
     exporter.execute({ action, deviceId, clientId, payload });
@@ -319,4 +320,63 @@ test('legacy hash-only staging cannot be imported after office signature policy 
   assert.throws(() => restarted.importConfirmed(received.transfer_id),
     (error) => error.code === 'TRANSFER_ORIGIN_UNVERIFIED');
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
+});
+
+test('mismatched signed office timezone blocks receipt before staging anything locally', async () => {
+  const { remote, command, exporter } = await fixture(3);
+  exporter.readTimezone = () => 'UTC';
+  const transfer = new AttendanceTransfer({
+    db: remote, command, isAuthorizedGateway: () => true,
+    localTimezone: () => 'Asia/Kathmandu',
+  });
+  await assert.rejects(() => transfer.receive(gatewayId, 7),
+    (error) => error.code === 'ATTENDANCE_TIMEZONE_MISMATCH');
+  assert.equal(remote.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'remote_attendance_transfers'").get().n, 0);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
+});
+
+test('changing destination timezone after staging blocks review and import without altering punches', async () => {
+  const { remote, command } = await fixture(2);
+  let local = 'Asia/Kathmandu';
+  const opts = {
+    db: remote, command, isAuthorizedGateway: () => true, localTimezone: () => local,
+  };
+  const transfer = new AttendanceTransfer(opts);
+  const received = await transfer.receive(gatewayId, 7);
+  assert.equal(transfer.previewImport(received.transfer_id).total_records, 2);
+  transfer.approveMatchingEmployee(received.transfer_id, 'KNOWN', 1);
+  local = 'UTC';
+  const restarted = new AttendanceTransfer(opts);
+  assert.deepEqual(restarted.listReadyTransfers(gatewayId), []);
+  assert.throws(() => restarted.previewImport(received.transfer_id),
+    (error) => error.code === 'ATTENDANCE_TIMEZONE_MISMATCH');
+  assert.throws(() => restarted.approveMatchingEmployee(received.transfer_id, 'KNOWN', 1),
+    (error) => error.code === 'ATTENDANCE_TIMEZONE_MISMATCH');
+  assert.throws(() => restarted.importConfirmed(received.transfer_id),
+    (error) => error.code === 'ATTENDANCE_TIMEZONE_MISMATCH');
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
+  local = 'Asia/Kathmandu';
+  assert.equal(restarted.importConfirmed(received.transfer_id).imported, 1);
+});
+
+test('page timezone substitution and legacy missing metadata fail closed', async () => {
+  const { remote, command } = await fixture(30);
+  const modified = new AttendanceTransfer({
+    db: remote, isAuthorizedGateway: () => true,
+    command: async (gateway, action, device, payload) => {
+      const response = await command(gateway, action, device, payload);
+      if (action === 'attendance.export.page') response.source_timezone = 'UTC';
+      return response;
+    },
+  });
+  await assert.rejects(() => modified.receive(gatewayId, 7),
+    (error) => error.code === 'TRANSFER_PAGE_INVALID');
+  const transfer = new AttendanceTransfer({ db: remote, command, isAuthorizedGateway: () => true });
+  const received = await transfer.receive(gatewayId, 7);
+  remote.prepare('UPDATE remote_attendance_transfers SET source_timezone = NULL WHERE id = ?')
+    .run(received.transfer_id);
+  const restarted = new AttendanceTransfer({ db: remote, command, isAuthorizedGateway: () => true });
+  assert.deepEqual(restarted.listReadyTransfers(gatewayId), []);
+  assert.throws(() => restarted.importConfirmed(received.transfer_id),
+    (error) => error.code === 'TRANSFER_INVALID_TIMEZONE');
 });
