@@ -15,6 +15,8 @@ router.post('/devices/:deviceId/users/:deviceUserId/link', ctrl.linkDeviceUser);
 router.delete('/devices/:deviceId/users/:deviceUserId/link', ctrl.unlinkDeviceUser);
 router.post('/devices/:deviceId/users/:deviceUserId/import', ctrl.importSingleDeviceUser);
 router.get('/devices/:deviceId/reconciliation', ctrl.reconcileDeviceUsers);
+router.get('/devices/:deviceId/import-users/preview', ctrl.previewBulkDeviceUsers);
+router.post('/devices/:deviceId/import-users/bulk', ctrl.bulkImportDeviceUsers);
 router.post('/devices/:deviceId/import-users', ctrl.importDeviceUsers);
 router.post('/devices/:deviceId/sync-employee/:employeeId', ctrl.syncEmployee);
 router.post('/devices/:deviceId/sync-all-employees', ctrl.syncAllEmployees);
