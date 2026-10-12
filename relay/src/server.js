@@ -445,6 +445,21 @@ class RelayServer {
       const revoked = this.store.revoke(context.id, clientId);
       this._send(ws, { type: 'pairing.revoked', clientId, revoked });
       if (revoked) {
+        // Revocation terminates any queued responses to this client immediately.
+        // The office executor may continue to finish safely, but its results
+        // are no longer delivered to a revoked installation.
+        for (const [requestId, pending] of this.pendingCommands) {
+          if (pending.gatewayId !== context.id || pending.clientId !== clientId) continue;
+          clearTimeout(pending.timer);
+          this.pendingCommands.delete(requestId);
+          this._send(pending.clientSocket, {
+            type: 'command.result',
+            requestId,
+            ok: false,
+            code: 'GATEWAY_ACCESS_REVOKED',
+            error: 'Office access was revoked before this command finished.',
+          });
+        }
         this._send(this.clients.get(clientId), {
           type: 'gateway.revoked',
           gatewayId: context.id,
@@ -536,6 +551,11 @@ class RelayServer {
       const requestId = String(message.requestId || '');
       const pending = this.pendingCommands.get(requestId);
       if (!pending || pending.gatewayId !== context.id || pending.gatewaySocket !== ws) return;
+      if (!this.store.isAuthorized(pending.gatewayId, pending.clientId)) {
+        clearTimeout(pending.timer);
+        this.pendingCommands.delete(requestId);
+        return;
+      }
 
       this._send(pending.clientSocket, {
         type: 'command.progress',
@@ -552,6 +572,11 @@ class RelayServer {
       const requestId = String(message.requestId || '');
       const pending = this.pendingCommands.get(requestId);
       if (!pending || pending.gatewayId !== context.id || pending.gatewaySocket !== ws) return;
+      if (!this.store.isAuthorized(pending.gatewayId, pending.clientId)) {
+        clearTimeout(pending.timer);
+        this.pendingCommands.delete(requestId);
+        return;
+      }
       clearTimeout(pending.timer);
       this.pendingCommands.delete(requestId);
 
