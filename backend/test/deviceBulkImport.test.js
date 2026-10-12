@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildBulkPreview, selectBulkRows } = require('../src/services/device/deviceBulkImport');
+const { buildBulkPreview, selectBulkRows, applyBulkRows } = require('../src/services/device/deviceBulkImport');
+const initSqlJs = require('sql.js');
 const { validateDeviceUserPayload, sanitizeDeviceUser } = require('../src/services/device/deviceUserContract');
 
 const users = [
@@ -82,4 +83,38 @@ test('write-only device PIN validation accepts numeric updates but never sends p
   });
   assert.equal('password' in dto, false);
   assert.equal('new_password' in dto, false);
+});
+
+test('bulk user import commits employee rows and mappings atomically without changing attendance', async () => {
+  const SQL = await initSqlJs();
+  const raw = new SQL.Database();
+  const db = {
+    exec(sql) { raw.run(sql); },
+    prepare(sql) {
+      return {
+        run(...params) {
+          raw.run(sql, params);
+          return { lastInsertRowid: raw.exec('SELECT last_insert_rowid()')[0].values[0][0] };
+        },
+      };
+    },
+  };
+  raw.run('CREATE TABLE employees (id INTEGER PRIMARY KEY, employee_id TEXT UNIQUE, first_name TEXT, last_name TEXT, device_enroll_id TEXT, device_display_name TEXT, is_active INTEGER)');
+  raw.run('CREATE TABLE device_user_mapping (device_id INTEGER, employee_id INTEGER, device_user_id TEXT, device_user_name TEXT, direction INTEGER, sync_status TEXT, UNIQUE(device_id, device_user_id))');
+  raw.run('CREATE TABLE attendance_records (id INTEGER PRIMARY KEY, check_time TEXT)');
+  raw.run("INSERT INTO attendance_records (id, check_time) VALUES (12, '2026-10-12 09:00:00')");
+  const preview = buildBulkPreview(7, users, []);
+  const selection = selectBulkRows(preview, preview.preview_token, ['5', '20']);
+  assert.equal(applyBulkRows(db, 7, selection).length, 2);
+  assert.equal(raw.exec('SELECT COUNT(*) FROM employees')[0].values[0][0], 2);
+  assert.equal(raw.exec('SELECT COUNT(*) FROM device_user_mapping')[0].values[0][0], 2);
+  assert.equal(raw.exec('SELECT COUNT(*) FROM attendance_records')[0].values[0][0], 1);
+
+  // Duplicate employee code is rejected by SQLite and rolls back the whole next batch.
+  const other = [{ ...selection[0], device_user_id: '33', employee_id: 'EMP001' },
+    { ...selection[1], device_user_id: '34', employee_id: 'EMP099' }];
+  assert.throws(() => applyBulkRows(db, 7, other));
+  assert.equal(raw.exec('SELECT COUNT(*) FROM employees')[0].values[0][0], 2);
+  assert.equal(raw.exec('SELECT COUNT(*) FROM device_user_mapping')[0].values[0][0], 2);
+  assert.equal(raw.exec('SELECT COUNT(*) FROM attendance_records')[0].values[0][0], 1);
 });
