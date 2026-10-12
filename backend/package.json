@@ -11,14 +11,14 @@
     "auth:reset-password": "node src/scripts/resetAuthPassword.js"
   },
   "dependencies": {
-    "sql.js": "^1.11.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "exceljs": "^4.4.0",
-    "express": "^4.21.0",
-    "socket.io": "^4.8.3",
-    "zkteco-js": "^1.7.2",
-    "ws": "^8.21.3"
+    "express": "4.22.3",
+    "socket.io": "4.8.4",
+    "sql.js": "^1.11.0",
+    "ws": "^8.21.3",
+    "zkteco-js": "^1.7.2"
   },
   "devDependencies": {
     "nodemon": "^3.1.4"
