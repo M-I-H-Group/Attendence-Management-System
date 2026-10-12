@@ -12,6 +12,8 @@ const MAX_GLOBAL_PAIRING_FAILURES = 40;
 const MAX_PENDING_PAIRINGS = 10;
 const MAX_INFLIGHT_COMMANDS = 8;
 const MAX_WS_MESSAGE_BYTES = 64 * 1024;
+const MAX_HOSTED_CONNECTIONS = 64;
+const HOSTED_HELLO_TIMEOUT_MS = 10000;
 
 class RelayServer {
   constructor({
@@ -109,10 +111,20 @@ class RelayServer {
   }
 
   _handleConnection(ws) {
+    if (this.requirePreProvisionedGateway && this.wss.clients.size > MAX_HOSTED_CONNECTIONS) {
+      this._close(ws, 1013, 'Relay connection capacity reached');
+      return;
+    }
     const context = {
       role: null,
       id: null,
     };
+    const helloTimer = this.requirePreProvisionedGateway
+      ? setTimeout(() => {
+          if (!context.role) this._close(ws, 1008, 'Installation authentication timed out');
+        }, HOSTED_HELLO_TIMEOUT_MS)
+      : null;
+    helloTimer?.unref?.();
 
     ws.on('message', (raw) => {
       let message;
@@ -149,6 +161,7 @@ class RelayServer {
     });
 
     ws.on('close', () => {
+      if (helloTimer) clearTimeout(helloTimer);
       if (context.role === 'gateway' && this.gateways.get(context.id) === ws) {
         this.gateways.delete(context.id);
         for (const [clientId, pending] of this.pendingPairings) {
