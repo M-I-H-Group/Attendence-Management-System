@@ -132,6 +132,18 @@ test('cloud pairing stays pending until the office gateway approves and revocati
     assert.deepEqual(progress.map((item) => item.progress.stage), ['reading', 'processing']);
     assert.ok(progress.every((item) => item.gatewayId === gatewayId && item.deviceId === 7));
 
+    // Exercise the entire client -> signed relay -> office gateway ->
+    // executor -> result chain, not just a direct snapshot-service unit test.
+    for (const action of ['attendance.export.open', 'attendance.export.page', 'attendance.export.close']) {
+      const result = await client.command(gatewayId, action, 7, {
+        snapshot_id: 'test-snapshot', page_index: 0,
+      });
+      assert.deepEqual(result, { success: true }, `${action} must reach the office executor`);
+      assert.ok(executed.some((item) => (
+        item.action === action && item.deviceId === 7 && item.clientId === clientId
+      )));
+    }
+
     const revoked = await gateway.revokeClient(clientId);
     assert.equal(revoked.revoked, true);
     await waitForEvent(client, 'gateways', (gateways) => (
