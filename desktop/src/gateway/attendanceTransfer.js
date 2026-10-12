@@ -275,6 +275,45 @@ class AttendanceTransfer {
     }
   }
 
+  _approvedEmployee(gatewayId, employeeCode) {
+    const row = this.db.prepare(
+      'SELECT local_employee_id FROM remote_attendance_employee_approvals WHERE gateway_id = ? AND source_employee_code = ?'
+    ).get(gatewayId, employeeCode);
+    if (!row) return null;
+    const people = this.db.prepare(
+      'SELECT id, employee_id, first_name, last_name FROM employees WHERE employee_id = ? AND archived_at IS NULL AND is_active = 1 LIMIT 2'
+    ).all(employeeCode);
+    if (people.length !== 1 || people[0].id !== row.local_employee_id) return null;
+    return people[0];
+  }
+
+  approveMatchingEmployee(transferId, employeeCode, reviewerId) {
+    this._schema();
+    const transfer = this.db.prepare(
+      "SELECT * FROM remote_attendance_transfers WHERE id = ? AND status = 'ready' AND office_proof_verified = 1"
+    ).get(String(transferId || ''));
+    if (!transfer) throw fail('TRANSFER_NOT_READY', 'Verified pending transfer not found.');
+    this._requireAuthorized(transfer.gateway_id);
+    const code = String(employeeCode || '');
+    const reviewer = Number(reviewerId);
+    if (!Number.isSafeInteger(reviewer) || reviewer <= 0) throw fail('AUTH_REQUIRED', 'Sign in first.');
+    if (!this.db.prepare(
+      'SELECT source_event_key FROM remote_attendance_staging WHERE transfer_id = ? AND employee_code = ? LIMIT 1'
+    ).get(transfer.id, code)) throw fail('EMPLOYEE_NOT_STAGED', 'Employee code is absent from this transfer.');
+    const people = this.db.prepare(
+      'SELECT id FROM employees WHERE employee_id = ? AND archived_at IS NULL AND is_active = 1 LIMIT 2'
+    ).all(code);
+    if (people.length !== 1) throw fail('EMPLOYEE_IDENTITY_UNMATCHED', 'No unique active local employee matches this code.');
+    this.db.prepare(`INSERT INTO remote_attendance_employee_approvals
+      (gateway_id, source_employee_code, local_employee_id, reviewed_by)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(gateway_id, source_employee_code) DO UPDATE SET
+      local_employee_id = excluded.local_employee_id,
+      reviewed_by = excluded.reviewed_by, reviewed_at = CURRENT_TIMESTAMP`
+    ).run(transfer.gateway_id, code, people[0].id, reviewer);
+    return { approved: true, source_employee_code: code, local_employee_id: people[0].id };
+  }
+
   previewImport(transferId) {
     this._schema();
     const row = this.db.prepare(
