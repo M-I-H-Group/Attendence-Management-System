@@ -473,6 +473,9 @@ class RelayServer {
       const gateways = this.store.gatewaysForClient(context.id).map((gatewayId) => ({
         gatewayId,
         online: this.gateways.has(gatewayId),
+        // Untrusted candidate only. Remote Desktop requires independent
+        // office fingerprint confirmation before pinning this public key.
+        publicKeyPem: this.store.publicKey('gateway', gatewayId),
       }));
       this._send(ws, { type: 'gateway.list.result', gateways });
       return;
