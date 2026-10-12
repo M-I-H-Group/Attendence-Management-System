@@ -18,12 +18,12 @@ The office AMS Desktop controls the ZKTeco K40, while each Desktop maintains its
 - **Not production ready.** Automated gates for this new code, supported Node 22, real K40 and two actual Windows/Linux desktops have not been passed.
 - The export is limited to events already imported into the office DB. First use still requires an office `Pull to Office` or an already functioning office auto-sync. Snapshot export does not fetch new punches from K40.
 - Maximum 10,000 office event rows per snapshot. Larger histories fail explicitly, without silently truncating; pagination/cursor segmentation across larger histories remains future work.
-- Receiving currently starts from the beginning after a network interruption; there is no persisted page-resume cursor. Staged transfers are saved, but the UI does not yet restore the staging confirmation card after an application restart.
+- Receiving currently starts from the beginning after a network interruption; there is no persisted page-resume cursor. Completed, verified staged transfers can be rediscovered after an app restart while the office connection remains authorized. Unconfirmed staged transfers are deleted when that office revokes access during a live client connection.
 - Employee-code collision across unrelated office/remote organizations could map an event to the wrong person. Before real use, require explicit organization binding or reviewed employee mapping; exact code matching by itself does not establish personnel identity.
 - Exact duplicate detection does not yet implement the full local K40 near-duplicate/timezone policy. Confirm timezone consistency and align with the existing `syncService` duplicate-punch rules.
 - Raw/source record counts and unmatched rows need careful audit and cleanup/retention policy. The staging/ledger tables are created only when the transfer feature is used.
-- A malicious relay or manipulated remote Electron renderer may bypass client-side integrity/confirmation UI; additional end-to-end gateway-signed export manifests, import authorization and UI hardening remain required.
-- Revocation during an in-flight paged transfer, interruption after some pages, corruption, expiry, concurrency, physical K40 arbitration and persistent data durability all need end-to-end acceptance tests.
+- A malicious relay or manipulated remote Electron renderer may bypass client-side integrity/confirmation UI; additional end-to-end gateway-signed export manifests and stronger local session authorization/UI hardening remain required. Confirmation currently checks the live approved office gateway and requires an explicit IPC confirmation flag; these checks do not replace an authenticated local application user permission policy.
+- In-flight relay commands are now aborted on gateway revocation, and the remote client rejects its pending operations. Broader tests remain for offline revocation followed by reconnect, revoked staged data retained during offline gaps, interruption after some pages, corruption, expiry, concurrency, physical K40 arbitration and persistent durability.
 
 ## Required acceptance
 
