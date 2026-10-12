@@ -280,6 +280,14 @@ async function initializeRuntime() {
     db: getDb(),
     command: (gatewayId, action, deviceId, payload = {}) =>
       remoteGatewayClient.command(gatewayId, action, deviceId, payload),
+    // Fail closed during disconnects; a cached staged snapshot is not proof of
+    // continuing office authorization.
+    isAuthorizedGateway: (gatewayId) => {
+      const status = remoteGatewayClient.getStatus();
+      return status.connected === true && status.gateways.some(
+        (item) => item.gatewayId === gatewayId && item.online === true
+      );
+    },
   });
 
   cloudRelayManager = new CloudRelayManager({
@@ -301,6 +309,14 @@ async function initializeRuntime() {
   remoteGatewayClient.on('paired', (pairing) => forwardEvent('remote-gateway:paired', pairing));
   remoteGatewayClient.on('gateways', (gateways) => forwardEvent('remote-gateway:list', gateways));
   remoteGatewayClient.on('command-progress', (progress) => forwardEvent('remote-command:progress', progress));
+  remoteGatewayClient.on('gateway-revoked', ({ gatewayId }) => {
+    try {
+      attendanceTransfer.discardUnconfirmedForGateway(gatewayId);
+    } catch (error) {
+      console.error('[AMS] Could not clear revoked gateway attendance staging:', error.message);
+    }
+    forwardEvent('remote-attendance:revoked', { gatewayId });
+  });
   cloudRelayManager.on('status', (status) => forwardEvent('cloud-relay:status', status));
 }
 
