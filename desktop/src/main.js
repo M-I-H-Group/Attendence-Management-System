@@ -26,7 +26,6 @@ let runtimeShutdownStarted = false;
 let gatewayConfigStore = null;
 let gatewayManager = null;
 let remoteGatewayClient = null;
-let privateRelayManager = null;
 let cloudRelayManager = null;
 let installationIdentity = null;
 let gatewayProtocol = null;
@@ -236,11 +235,6 @@ async function initializeRuntime() {
   const { GatewayConfigStore } = require('./gateway/configStore');
   const { GatewayManager } = require('./gateway/gatewayManager');
   const { RemoteGatewayClient } = require('./gateway/remoteClient');
-  const {
-    PrivateRelayManager,
-    TailscaleClient,
-    createTailscaleLookup,
-  } = require('./gateway/privateRelayManager');
   const { RelayServer } = require(relaySrcPath('server.js'));
   const { CloudRelayManager } = require('./gateway/cloudRelayManager');
   const { executeRemoteDeviceCommand } = requireBackend('services', 'device', 'remoteCommandService');
@@ -273,24 +267,16 @@ async function initializeRuntime() {
   });
   gatewayManager.configure(gatewayConfig);
 
-  const tailscaleClient = new TailscaleClient();
   remoteGatewayClient = new RemoteGatewayClient({
     WebSocketImpl: WebSocket,
     identityStore: installationIdentity,
     protocol: gatewayProtocol,
-    lookup: createTailscaleLookup(tailscaleClient),
   });
   remoteGatewayClient.configure({ relayUrl: gatewayConfig.relay_url });
 
   cloudRelayManager = new CloudRelayManager({
     RelayServerImpl: RelayServer,
     relayStorePath: path.join(gatewayRoot, 'cloud-relay-store.json'),
-  });
-
-  privateRelayManager = new PrivateRelayManager({
-    RelayServerImpl: RelayServer,
-    tailscaleClient,
-    relayStorePath: path.join(gatewayRoot, 'private-relay-store.json'),
   });
 
   const forwardEvent = (event, data) => {
@@ -306,7 +292,6 @@ async function initializeRuntime() {
   remoteGatewayClient.on('paired', (pairing) => forwardEvent('remote-gateway:paired', pairing));
   remoteGatewayClient.on('gateways', (gateways) => forwardEvent('remote-gateway:list', gateways));
   remoteGatewayClient.on('command-progress', (progress) => forwardEvent('remote-command:progress', progress));
-  privateRelayManager.on('status', (status) => forwardEvent('private-relay:status', status));
   cloudRelayManager.on('status', (status) => forwardEvent('cloud-relay:status', status));
 }
 
@@ -345,11 +330,9 @@ function registerIpc() {
     config: gatewayConfigStore?.read?.() || {
       gateway_enabled: false,
       relay_url: '',
-      private_relay_enabled: false,
     },
     gateway: gatewayManager?.getStatus?.() || null,
     remote: remoteGatewayClient?.getStatus?.() || null,
-    privateRelay: privateRelayManager?.getStatus?.() || null,
     cloudRelay: cloudRelayManager?.getStatus?.() || null,
   }));
 
@@ -392,7 +375,6 @@ function registerIpc() {
       }
       const url = require('./gateway/configStore').sanitizeRelayUrl(publicUrl);
       if (!url.startsWith('wss://')) throw new Error('Cloud relay requires a secure wss:// hostname.');
-      if (privateRelayManager?.getStatus().connected) throw new Error('Stop private sharing before starting cloud sharing.');
       if (previous.gateway_enabled && !previous.cloud_relay_enabled) {
         throw new Error('Turn off existing device sharing before switching modes.');
       }
@@ -400,7 +382,7 @@ function registerIpc() {
       localStarted = true;
       const config = gatewayConfigStore.write({
         cloud_relay_enabled: true, cloud_relay_url: url,
-        private_relay_enabled: false, gateway_enabled: true,
+        gateway_enabled: true,
         relay_url: status.local_url,
       });
       await applyGatewayRuntimeConfig(config);
@@ -430,104 +412,6 @@ function registerIpc() {
       return { ok: true, status, config };
     } catch (error) {
       return { ok: false, error: error.message || 'Could not stop cloud sharing.' };
-    }
-  });
-
-  ipcMain.handle('ams:private-relay-status', async () => {
-    if (!privateRelayManager) return { ok: false, error: 'Private relay runtime is unavailable.' };
-    const status = await privateRelayManager.inspect();
-    return { ok: true, status };
-  });
-
-  ipcMain.handle('ams:private-relay-start', async () => {
-    if (!privateRelayManager || !gatewayConfigStore || !gatewayManager || !remoteGatewayClient) {
-      return { ok: false, error: 'Private relay runtime is unavailable.' };
-    }
-
-    const previous = gatewayConfigStore.read();
-    let privateRelayStarted = false;
-    try {
-      const status = await privateRelayManager.start();
-      privateRelayStarted = true;
-      const config = gatewayConfigStore.write({
-        private_relay_enabled: true,
-        gateway_enabled: true,
-        relay_url: status.local_url,
-      });
-      await applyGatewayRuntimeConfig(config);
-      return {
-        ok: true,
-        status,
-        config,
-        gateway: gatewayManager.getStatus(),
-        remote: remoteGatewayClient.getStatus(),
-      };
-    } catch (error) {
-      try {
-        gatewayConfigStore.write(previous);
-      } catch (rollbackError) {
-        console.warn('[AMS Desktop] Private relay config rollback failed:', rollbackError.message);
-      }
-      if (privateRelayStarted) {
-        try { await applyGatewayRuntimeConfig(previous); } catch (rollbackError) {
-          console.warn('[AMS Desktop] Gateway rollback failed:', rollbackError.message);
-        }
-        try { await privateRelayManager.stop({ disableServe: true }); } catch (rollbackError) {
-          console.warn('[AMS Desktop] Private relay rollback failed:', rollbackError.message);
-        }
-      }
-      if (error.actionUrl) {
-        shell.openExternal(error.actionUrl).catch((openError) => {
-          console.warn('[AMS Desktop] Unable to open Tailscale setup:', openError.message);
-        });
-      }
-      return {
-        ok: false,
-        error: error.message || 'Unable to start the private relay.',
-        code: error.code || 'PRIVATE_RELAY_START_FAILED',
-        status: privateRelayManager.getStatus(),
-      };
-    }
-  });
-
-  ipcMain.handle('ams:private-relay-stop', async () => {
-    if (!privateRelayManager || !gatewayConfigStore || !gatewayManager || !remoteGatewayClient) {
-      return { ok: false, error: 'Private relay runtime is unavailable.' };
-    }
-    try {
-      const config = gatewayConfigStore.write({
-        private_relay_enabled: false,
-        gateway_enabled: false,
-        relay_url: '',
-      });
-      await applyGatewayRuntimeConfig(config);
-      const status = await privateRelayManager.stop({ disableServe: true });
-      return {
-        ok: true,
-        status,
-        config,
-        gateway: gatewayManager.getStatus(),
-        remote: remoteGatewayClient.getStatus(),
-      };
-    } catch (error) {
-      return {
-        ok: false,
-        error: error.message || 'Unable to stop the private relay.',
-        code: error.code || 'PRIVATE_RELAY_STOP_FAILED',
-        status: privateRelayManager.getStatus(),
-        config: gatewayConfigStore.read(),
-        gateway: gatewayManager.getStatus(),
-        remote: remoteGatewayClient.getStatus(),
-      };
-    }
-  });
-
-  ipcMain.handle('ams:open-tailscale-download', async () => {
-    try {
-      await shell.openExternal('https://tailscale.com/download/windows');
-      return { ok: true };
-    } catch (error) {
-      return { ok: false, error: error.message || 'Unable to open the Tailscale download page.' };
     }
   });
 
@@ -635,29 +519,15 @@ function registerIpc() {
 }
 
 async function startDesktopGatewayRuntime() {
-  if (!gatewayConfigStore || !gatewayManager || !remoteGatewayClient || !privateRelayManager) return;
+  if (!gatewayConfigStore || !gatewayManager || !remoteGatewayClient) return;
   let config = gatewayConfigStore.read();
 
-  if (process.env.AMS_ENABLE_EXPERIMENTAL_CLOUD_RELAY === '1' && config.cloud_relay_enabled && !config.private_relay_enabled) {
+  if (process.env.AMS_ENABLE_EXPERIMENTAL_CLOUD_RELAY === '1' && config.cloud_relay_enabled) {
     try {
       const status = await cloudRelayManager.start();
       config = gatewayConfigStore.write({ gateway_enabled: true, relay_url: status.local_url });
     } catch (error) {
       console.warn('[AMS Desktop] Cloud relay startup failed:', error.message);
-      return;
-    }
-  }
-
-  if (config.private_relay_enabled) {
-    try {
-      const privateRelay = await privateRelayManager.start();
-      config = gatewayConfigStore.write({
-        private_relay_enabled: true,
-        gateway_enabled: true,
-        relay_url: privateRelay.local_url,
-      });
-    } catch (error) {
-      console.warn('[AMS Desktop] Private relay startup failed:', error.message);
       return;
     }
   }
@@ -717,9 +587,6 @@ async function shutdownRuntime() {
   }
   try { await cloudRelayManager?.stop?.(); } catch (error) {
     console.warn('[AMS Desktop] Cloud relay shutdown failed:', error.message);
-  }
-  try { await privateRelayManager?.stop?.({ disableServe: false }); } catch (error) {
-    console.warn('[AMS Desktop] Private relay shutdown failed:', error.message);
   }
   try { await syncService?.shutdown?.(); } catch (error) {
     console.warn('[AMS Desktop] Sync shutdown failed:', error.message);
