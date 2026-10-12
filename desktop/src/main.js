@@ -284,9 +284,10 @@ async function initializeRuntime() {
     // continuing office authorization.
     isAuthorizedGateway: (gatewayId) => {
       const status = remoteGatewayClient.getStatus();
-      return status.connected === true && status.gateways.some(
-        (item) => item.gatewayId === gatewayId && item.online === true
-      );
+      return status.connected === true && status.authorizations_fresh === true
+        && status.gateways.some(
+          (item) => item.gatewayId === gatewayId && item.online === true
+        );
     },
   });
 
@@ -309,6 +310,19 @@ async function initializeRuntime() {
   remoteGatewayClient.on('paired', (pairing) => forwardEvent('remote-gateway:paired', pairing));
   remoteGatewayClient.on('gateways', (gateways) => forwardEvent('remote-gateway:list', gateways));
   remoteGatewayClient.on('command-progress', (progress) => forwardEvent('remote-command:progress', progress));
+  remoteGatewayClient.on('gateway-authorizations-refreshed', (gatewayIds) => {
+    // This event fires only for the relay's complete, post-reconnect gateway
+    // grant list. Purge unconfirmed exports from offices that revoked access
+    // while this Desktop was offline (even after a process restart).
+    try {
+      const reconciliation = attendanceTransfer.reconcileAuthorizations(gatewayIds);
+      for (const gatewayId of reconciliation.revoked_gateways) {
+        forwardEvent('remote-attendance:revoked', { gatewayId });
+      }
+    } catch (error) {
+      console.error('[AMS] Could not reconcile remote attendance office grants:', error.message);
+    }
+  });
   remoteGatewayClient.on('gateway-revoked', ({ gatewayId }) => {
     try {
       attendanceTransfer.discardUnconfirmedForGateway(gatewayId);
