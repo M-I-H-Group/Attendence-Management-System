@@ -34,9 +34,9 @@ function readOfficeEvents(deviceId) {
 
 function validateEvent(row) {
   const item = {
-    source_event_key: String(row.source_event_key || ''),
+    source_event_key: String(row.source_event_key || '').toLowerCase(),
     employee_code: String(row.employee_code || ''),
-    check_time: String(row.check_time || ''),
+    check_time: String(row.check_time || '').replace('T', ' '),
     check_type: String(row.check_type || ''),
     is_overtime: Number(row.is_overtime) === 1 ? 1 : 0,
   };
