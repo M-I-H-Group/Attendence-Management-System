@@ -265,6 +265,47 @@ test('offline revocation reconciliation purges only unauthorized unconfirmed sta
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_import_ledger').get().n, 1);
 });
 
+test('remote import respects local near-duplicate policy without dropping different punch types', async () => {
+  const { remote, office, command } = await fixture(2);
+  office.prepare('UPDATE office_events SET employee_code = ?, check_type = ? WHERE employee_code = ?')
+    .run('KNOWN', 'check_out', 'UNMATCHED-1');
+  remote.prepare(`INSERT INTO attendance_records
+    (employee_id, check_time, check_type, is_overtime, source) VALUES (?, ?, ?, ?, ?)`
+  ).run(99, '2026-10-12 08:59:00', 'check_in', 0, 'device');
+  const transfer = new AttendanceTransfer({
+    db: remote, command, isAuthorizedGateway: () => true,
+    duplicateGapMs: () => 2 * 60 * 1000,
+  });
+  const staged = await transfer.receive(gatewayId, 7);
+  transfer.approveMatchingEmployee(staged.transfer_id, 'KNOWN', 1);
+  const result = transfer.importConfirmed(staged.transfer_id);
+  assert.equal(result.imported, 1);
+  assert.equal(result.duplicate, 1);
+  assert.equal(result.unmatched, 0);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 2);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_import_ledger').get().n, 2);
+  const retry = transfer.importConfirmed(staged.transfer_id);
+  assert.equal(retry.imported, 0);
+  assert.equal(retry.duplicate, 2);
+});
+
+test('remote import does not skip a punch outside destination duplicate interval', async () => {
+  const { remote, command } = await fixture(1);
+  remote.prepare(`INSERT INTO attendance_records
+    (employee_id, check_time, check_type, is_overtime, source) VALUES (?, ?, ?, ?, ?)`
+  ).run(99, '2026-10-12 08:55:00', 'check_in', 0, 'device');
+  const transfer = new AttendanceTransfer({
+    db: remote, command, isAuthorizedGateway: () => true,
+    duplicateGapMs: () => 2 * 60 * 1000,
+  });
+  const staged = await transfer.receive(gatewayId, 7);
+  transfer.approveMatchingEmployee(staged.transfer_id, 'KNOWN', 1);
+  const result = transfer.importConfirmed(staged.transfer_id);
+  assert.equal(result.imported, 1);
+  assert.equal(result.duplicate, 0);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 2);
+});
+
 test('legacy hash-only staging cannot be imported after office signature policy upgrade', async () => {
   const { remote, command } = await fixture(1);
   const options = { db: remote, command, isAuthorizedGateway: () => true };
