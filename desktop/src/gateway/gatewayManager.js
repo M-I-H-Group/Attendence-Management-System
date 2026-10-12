@@ -152,6 +152,10 @@ class GatewayManager extends EventEmitter {
     ws.on('close', () => {
       if (this.ws !== ws) return;
       this.ws = null;
+      // Office approvals are socket-scoped at the relay. Never resurrect a
+      // stale pairing request after the connection breaks.
+      this.pendingPairings = [];
+      this.pairing = null;
       if (this.stopping) return;
       this.lastError = 'Relay connection closed.';
       this._scheduleReconnect();
@@ -273,6 +277,7 @@ class GatewayManager extends EventEmitter {
     try { message = JSON.parse(String(raw)); } catch (_) { return; }
 
     if (message.type === 'gateway.ready') {
+      this.pendingPairings = [];
       this.reconnectAttempt = 0;
       this.lastConnectedAt = new Date().toISOString();
       this._setState('connected');
