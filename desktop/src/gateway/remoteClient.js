@@ -184,7 +184,11 @@ class RemoteGatewayClient extends EventEmitter {
       })));
     });
 
-    ws.on('message', (raw) => this._handleMessage(raw));
+    ws.on('message', (raw) => {
+      // Ignore frames arriving late from a replaced/disconnected socket.
+      if (this.ws !== ws) return;
+      this._handleMessage(raw);
+    });
 
     ws.on('close', (code, reason) => {
       if (this.ws !== ws) return;
@@ -354,10 +358,12 @@ class RemoteGatewayClient extends EventEmitter {
     }
 
     if (message.type === 'gateway.presence') {
+      // Only the authoritative full grant list can introduce a gateway.
+      if (!this.gatewayListFresh) return;
       const gatewayId = String(message.gatewayId || '');
       const existing = this.gateways.find((gateway) => gateway.gatewayId === gatewayId);
-      if (existing) existing.online = !!message.online;
-      else this.gateways.push({ gatewayId, online: !!message.online });
+      if (!existing) return;
+      existing.online = message.online === true;
       this.gateways = [...this.gateways];
       this.emit('gateways', this.gateways);
       this.emit('status', this.getStatus());
