@@ -85,8 +85,8 @@ function Assert-NoLocalDesktopDependencies {
 
 $nodeVersion = (node --version).Trim()
 Write-Host "Node runtime: $nodeVersion"
-if ($nodeVersion -notmatch '^v22\.') {
-  Write-Warning "Desktop release is being built on $nodeVersion. The project release baseline is Node >=22.12.0 and <23."
+if ($nodeVersion -notmatch '^v22\\.(\\d+)\\.' -or [int]$Matches[1] -lt 12) {
+  throw "Desktop release requires Node >=22.12.0 and <23; found $nodeVersion. Switch to a supported Node 22 runtime before packaging."
 }
 
 $branch = (git branch --show-current).Trim()
