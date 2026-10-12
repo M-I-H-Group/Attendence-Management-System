@@ -314,20 +314,40 @@ class AttendanceTransfer {
     return { approved: true, source_employee_code: code, local_employee_id: people[0].id };
   }
 
-  previewImport(transferId) {
+  previewImport(transferId, offset = 0) {
     this._schema();
     const row = this.db.prepare(
       "SELECT * FROM remote_attendance_transfers WHERE id = ? AND status IN ('ready', 'completed')"
     ).get(String(transferId || ''));
-    if (!row) throw new Error('Verified transfer not found.');
-    if (row.office_proof_verified !== 1) throw new Error('Office signature missing.');
+    if (!row) throw fail('TRANSFER_NOT_READY', 'Verified transfer not found.');
+    if (row.office_proof_verified !== 1) throw fail('TRANSFER_ORIGIN_UNVERIFIED', 'Office signature missing.');
     this._requireAuthorized(row.gateway_id);
-    const employees = this.db.prepare(
-      'SELECT COUNT(DISTINCT employee_code) AS n FROM remote_attendance_staging WHERE transfer_id = ?'
-    ).get(row.id);
+    const codes = this.db.prepare(
+      'SELECT DISTINCT employee_code FROM remote_attendance_staging WHERE transfer_id = ? ORDER BY employee_code'
+    ).all(row.id).map((r) => String(r.employee_code));
+    const start = Number(offset);
+    if (!Number.isSafeInteger(start) || start < 0 || start > codes.length) {
+      throw fail('INVALID_MAPPING_PAGE', 'Employee mapping page is invalid.');
+    }
+    const mappings = codes.slice(start, start + 20).map((code) => {
+      const approved = this._approvedEmployee(row.gateway_id, code);
+      const people = this.db.prepare(
+        'SELECT id, first_name, last_name FROM employees WHERE employee_id = ? AND archived_at IS NULL AND is_active = 1 LIMIT 2'
+      ).all(code);
+      const local = people.length === 1 ? people[0] : null;
+      return {
+        source_employee_code: code,
+        local_employee_id: local?.id ?? null,
+        local_employee_name: local ? [local.first_name, local.last_name].filter(Boolean).join(' ') : null,
+        reviewed: !!approved,
+      };
+    });
+    const reviewed = codes.filter((code) => !!this._approvedEmployee(row.gateway_id, code)).length;
     return {
-      gateway_id: row.gateway_id, total_records: row.total_records,
-      total_employees: Number(employees?.n || 0), reviewed_employees: 0,
+      transfer_id: row.id, gateway_id: row.gateway_id,
+      device_id: row.device_id, total_records: row.total_records,
+      total_employees: codes.length, reviewed_employees: reviewed,
+      mapping_offset: start, mappings,
     };
   }
 
