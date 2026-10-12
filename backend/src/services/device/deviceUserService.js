@@ -495,6 +495,54 @@ async function getDeviceReconciliation(deviceId) {
   return { users: combined, summary };
 }
 
+
+const { buildBulkPreview, selectBulkRows } = require('./deviceBulkImport');
+
+async function bulkImportPreview(deviceId) {
+  const users = await getDeviceUsers(deviceId);
+  const employees = db().prepare(
+    'SELECT employee_id, device_enroll_id FROM employees'
+  ).all();
+  return buildBulkPreview(deviceId, users, employees);
+}
+
+async function bulkImportUsers(deviceId, { preview_token, selected_user_ids } = {}) {
+  return withDeviceMutation(deviceId, async () => {
+    // Re-read both source terminal and destination immediately before commit:
+    // a preview is not permission to import changed user identities.
+    const plan = await bulkImportPreview(deviceId);
+    const selected = selectBulkRows(plan, preview_token, selected_user_ids);
+    if (!selected.length) return { created: 0, results: [] };
+    const results = [];
+    db().exec('BEGIN');
+    try {
+      for (const item of selected) {
+        const created = db().prepare(`INSERT INTO employees
+          (employee_id, first_name, last_name, device_enroll_id, device_display_name, is_active)
+          VALUES (?, ?, ?, ?, ?, 1)`
+        ).run(item.employee_id, item.first_name, item.last_name,
+          item.device_user_id, item.device_name.slice(0, 24));
+        db().prepare(`INSERT INTO device_user_mapping
+          (device_id, employee_id, device_user_id, device_user_name, direction, sync_status)
+          VALUES (?, ?, ?, ?, 0, 'synced')`
+        ).run(deviceId, created.lastInsertRowid, item.device_user_id, item.device_name);
+        results.push({ device_user_id: item.device_user_id, employee_id: item.employee_id,
+          employee_name: [item.first_name, item.last_name].join(' '), status: 'created' });
+      }
+      db().exec('COMMIT');
+    } catch (error) {
+      db().exec('ROLLBACK');
+      throw error;
+    }
+    // Deliberately do not trigger unmatched attendance reprocessing, K40 writes,
+    // device deletion, fingerprint changes, or attendance mutation here.
+    connectionManager.emitEvent('device:users-bulk-imported', {
+      deviceId: Number(deviceId), created: results.length,
+    });
+    return { success: true, device_id: Number(deviceId), created: results.length, results };
+  });
+}
+
 module.exports = {
   getMappingRows,
   getDeviceUsers,
@@ -505,4 +553,5 @@ module.exports = {
   linkDeviceUserToEmployee,
   unlinkDeviceUser,
   importDeviceUserAsEmployee,
+  bulkImportPreview, bulkImportUsers,
 };
