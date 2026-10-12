@@ -216,7 +216,7 @@ test('relay pairs installations, enforces allowlist, routes commands, and blocks
     const rejectedAction = nextMessage(clientSocket, (message) => (
       message.type === 'command.result'
       && message.requestId === rejectedActionRequestId
-      && message.code === 'REMOTE_ACTION_NOT_ALLOWED'
+      && message.code === 'REMOTE_ACTION_FORBIDDEN'
     ));
     clientSocket.send(JSON.stringify(signed(
       clientKeys.privateKeyPem,
