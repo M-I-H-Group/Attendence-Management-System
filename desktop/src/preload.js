@@ -9,7 +9,7 @@ contextBridge.exposeInMainWorld('amsDesktop', Object.freeze({
   getDeviceStatuses: () => ipcRenderer.invoke('ams:device-statuses'),
   gatewayStatus: () => ipcRenderer.invoke('ams:gateway-status'),
   updateGatewayConfig: (config) => ipcRenderer.invoke('ams:gateway-config', config),
-  cloudRelayStart: (publicUrl) => ipcRenderer.invoke('ams:cloud-relay-start', publicUrl),
+  cloudRelayStart: (settings) => ipcRenderer.invoke('ams:cloud-relay-start', settings),
   cloudRelayStop: () => ipcRenderer.invoke('ams:cloud-relay-stop'),
   createGatewayPairingCode: () => ipcRenderer.invoke('ams:gateway-pairing'),
   gatewayClients: () => ipcRenderer.invoke('ams:gateway-clients'),
