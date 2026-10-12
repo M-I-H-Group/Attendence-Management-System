@@ -47,7 +47,7 @@ async function fixture(count = 51) {
   const office = wrap(new SQL.Database());
   const remote = wrap(new SQL.Database());
   office.exec('CREATE TABLE office_events (source_event_key TEXT, employee_code TEXT, check_time TEXT, check_type TEXT, is_overtime INTEGER)');
-  remote.exec('CREATE TABLE employees (id INTEGER PRIMARY KEY, employee_id TEXT NOT NULL, archived_at TEXT)');
+  remote.exec('CREATE TABLE employees (id INTEGER PRIMARY KEY, employee_id TEXT NOT NULL, first_name TEXT, last_name TEXT, is_active INTEGER DEFAULT 1, archived_at TEXT)');
   remote.exec(`CREATE TABLE attendance_records (id INTEGER PRIMARY KEY, employee_id INTEGER NOT NULL,
     check_time TEXT NOT NULL, check_type TEXT NOT NULL, is_overtime INTEGER NOT NULL,
     ingest_key TEXT UNIQUE, source TEXT NOT NULL CHECK(source IN ('device', 'manual', 'import', 'override')))`);
@@ -74,6 +74,11 @@ test('two independent SQLite databases transfer pages, require confirmation, map
   assert.equal(received.employee_code_matches, 1);
   assert.equal(received.employee_code_unmatched, 50);
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
+  assert.equal(transfer.previewImport(received.transfer_id).reviewed_employees, 0);
+  assert.deepEqual(counts(transfer.importConfirmed(received.transfer_id)),
+    { imported: 0, duplicate: 0, unmatched: 51 });
+  transfer.approveMatchingEmployee(received.transfer_id, 'KNOWN', 1);
+  assert.equal(transfer.previewImport(received.transfer_id).reviewed_employees, 1);
   const imported = transfer.importConfirmed(received.transfer_id);
   assert.deepEqual(counts(imported), { imported: 1, duplicate: 0, unmatched: 50 });
   assert.deepEqual(imported.affectedRecords, [{ employee_id: 99, check_time: '2026-10-12 09:00:00' }]);
@@ -88,9 +93,32 @@ test('two independent SQLite databases transfer pages, require confirmation, map
   assert.deepEqual(counts(repeat), { imported: 0, duplicate: 1, unmatched: 50 });
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 1);
   remote.prepare('INSERT INTO employees (id, employee_id) VALUES (?, ?)').run(100, 'UNMATCHED-1');
+  transfer.approveMatchingEmployee(received.transfer_id, 'UNMATCHED-1', 1);
   const recovered = transfer.importConfirmed(received.transfer_id);
   assert.deepEqual(counts(recovered), { imported: 1, duplicate: 1, unmatched: 49 });
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 2);
+});
+
+test('unreviewed office codes cannot import into an identically coded but unapproved local employee', async () => {
+  const { remote, command } = await fixture(2);
+  const transfer = new AttendanceTransfer({ db: remote, command, isAuthorizedGateway: () => true });
+  const received = await transfer.receive(gatewayId, 7);
+  assert.equal(transfer.previewImport(received.transfer_id).mappings[0].reviewed, false);
+  const skipped = transfer.importConfirmed(received.transfer_id);
+  assert.equal(skipped.imported, 0);
+  assert.equal(skipped.unmatched, 2);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
+  assert.throws(() => transfer.approveMatchingEmployee(received.transfer_id, 'UNMATCHED-1', 1),
+    (error) => error.code === 'EMPLOYEE_IDENTITY_UNMATCHED');
+  assert.throws(() => transfer.approveMatchingEmployee(received.transfer_id, 'KNOWN', 0),
+    (error) => error.code === 'AUTH_REQUIRED');
+  transfer.approveMatchingEmployee(received.transfer_id, 'KNOWN', 1);
+  const applied = transfer.importConfirmed(received.transfer_id);
+  assert.equal(applied.imported, 1);
+  remote.prepare('UPDATE employees SET is_active = 0 WHERE employee_id = ?').run('KNOWN');
+  assert.equal(transfer.previewImport(received.transfer_id).reviewed_employees, 0);
+  const repeated = transfer.importConfirmed(received.transfer_id);
+  assert.equal(repeated.imported, 0);
 });
 
 test('tampered pages and interrupted transport leave remote attendance unchanged', async () => {
@@ -178,6 +206,7 @@ test('staged attendance survives service restart and is only discoverable while 
   assert.equal(pending.length, 1);
   assert.equal(pending[0].transfer_id, received.transfer_id);
   assert.equal(pending[0].records_ready, 3);
+  restarted.approveMatchingEmployee(pending[0].transfer_id, 'KNOWN', 1);
   const confirmed = restarted.importConfirmed(pending[0].transfer_id);
   assert.equal(confirmed.imported, 1);
   assert.equal(confirmed.unmatched, 2);
@@ -218,6 +247,7 @@ test('offline revocation reconciliation purges only unauthorized unconfirmed sta
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_staging WHERE transfer_id = ?').get(revoked.transfer_id).n, 0);
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_staging WHERE transfer_id = ?').get(kept.transfer_id).n, 2);
 
+  restarted.approveMatchingEmployee(kept.transfer_id, 'KNOWN', 1);
   const imported = restarted.importConfirmed(kept.transfer_id);
   assert.equal(imported.imported, 1);
   const again = restarted.reconcileAuthorizations([]);
