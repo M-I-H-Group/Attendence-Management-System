@@ -2617,3 +2617,11 @@ Operator's sanitized `ams-audit-2026-10-11T17-01-42-974Z.json` on Node v22.23.3 
 - Verification: GitHub edits committed; Node tests and real network checks have NOT been run locally. Supported runtime: Node 22.12+ on the 22.x line.
 - Commands: `npm --prefix desktop test`, `npm --prefix relay test`, and `npm run verify:all`, only in a clean, disposable checkout with no real device connected.
 - Next: finish Phase 1 interface/transport tests; then stop for Phase 2 security design review before opening any tunnel.
+
+### 2026-10-12 Phase 1 follow-up
+- User local check of earlier revision: 32/32 Desktop tests green with Node v24.19.0 (unsupported by package engines; rerun using Node 22). Desktop npm install reported 10 moderate vulnerabilities; no automatic audit fix applied.
+- Added transport-neutral remote-client messages, experimental Cloud Relay UI and independent cloud config persistence tests. Remote Desktop WSS connection no longer depends on Tailscale UI prerequisites. Added rollback attempt after unsuccessful cloud startup.
+- Cloud Relay UI requires a manually configured, named Cloudflare Tunnel and `AMS_ENABLE_EXPERIMENTAL_CLOUD_RELAY=1` to enable local sharing. This is explicitly a development-only gate, not approval to expose the endpoint.
+- There is NO automated Cloudflare process provisioning, no verified WebSocket tunnel, no real-device acceptance, and no production security clearance. Any public-domain configuration must wait for Phase 2 security gates.
+- Repeat Node 22 desktop tests, relay tests, frontend lint/build and full verification in a disposable checkout. UI and newly added tests are not yet run; do not call this release-ready.
+- Next review: remote enrollment and per-command authorization, initial identity trust, WebSocket frame limits, request concurrency/timeouts, connection lifecycle, remote data import behavior. Review Phase 2 plan BEFORE opening public relay or enabling production feature flag.
