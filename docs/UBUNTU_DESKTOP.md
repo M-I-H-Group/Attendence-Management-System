@@ -4,12 +4,12 @@ This feature branch adds **.deb** and **AppImage** packaging to the existing AMS
 
 ## Build on Ubuntu 64-bit
 
-Requires Node.js >=22.12.0 and <23, npm, git and internet access for Electron/dependencies. Use a fresh checkout of **feature/ams-ubuntu-desktop**, based on the Phase 16 draft.
+Requires Node.js >=22.12.0 and <23, npm, git and internet access for Electron/dependencies. Use a fresh checkout of **feature/ams-unified-platform**, based on the Phase 16 draft.
 
 ```bash
 git clone https://github.com/M-I-H-Group/Attendence-Management-System.git
 cd Attendence-Management-System
-git switch feature/ams-ubuntu-desktop
+git switch feature/ams-unified-platform
 node -v
 uname -m
 npm run release:linux
@@ -21,7 +21,7 @@ Requires `uname -m` to return **x86_64**. The build installs missing backend, fr
 - `desktop/release/AMS-Desktop-0.3.5-linux-x64.AppImage` (portable)
 - `desktop/release/AMS-Desktop-0.3.5-linux-x64.manifest.json` (SHA-256 checksums)
 
-The **AMS Ubuntu Desktop Package** GitHub Actions workflow also triggers on pushes to `feature/ams-ubuntu-desktop`. When the run succeeds, download **AMS-Ubuntu-x64** from the run's Artifacts section. Manual `Run workflow` dispatch may not appear until the workflow is present on the repository's default branch. This is a draft artifact, not a published production release.
+The **AMS Ubuntu Desktop Package** GitHub Actions workflow also triggers on pushes to `feature/ams-unified-platform`. When the run succeeds, download **AMS-Ubuntu-x64** from the run's Artifacts section. Manual `Run workflow` dispatch may not appear until the workflow is present on the repository's default branch. This is a draft artifact, not a published production release.
 
 **Current blocker (2026-10-12):** The first Ubuntu packaging run failed before any job steps were reported and the job log could not be retrieved. No Linux package has been confirmed built; use the local Ubuntu build command above until GitHub Actions is repaired.
 

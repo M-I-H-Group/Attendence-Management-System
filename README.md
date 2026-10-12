@@ -23,6 +23,20 @@ MIH Group Pvt Ltd attendance management platform with employee management, atten
 - Socket.IO client
 - Recharts
 
+## One codebase: Windows, Ubuntu and Web
+
+All platforms use this repository's attendance logic, UI and schema. `master` remains the stable target; the draft unified integration branch is `feature/ams-unified-platform`.
+
+| Platform | Build command | Host |
+|---|---|---|
+| Windows desktop `.exe` | `npm run release:desktop` | Windows + PowerShell |
+| Ubuntu `.deb` / `.AppImage` | `npm run release:linux` | Ubuntu x86_64 |
+| Web bundle | `npm run release:web` | Windows + PowerShell packaging script |
+
+One codebase **does not mean one shared database**: installed Desktop apps keep local SQLite data. Neither Git branch maintenance nor building installers migrates office attendance data. Ubuntu support and Phase 16 transfer acceptance are still unverified for production.
+
+See [`docs/UNIFIED_BRANCH_STRATEGY.md`](docs/UNIFIED_BRANCH_STRATEGY.md) and [`docs/UBUNTU_DESKTOP.md`](docs/UBUNTU_DESKTOP.md).
+
 ## Development
 
 ### Runtime requirement
