@@ -11,7 +11,10 @@ function buildBulkPreview(deviceId, deviceUsers, existingEmployees) {
   if (!Array.isArray(deviceUsers) || !Array.isArray(existingEmployees)) {
     throw fail('INVALID_BULK_SOURCE', 'Device users and local employees are required.', 400);
   }
-  const physical = deviceUsers.filter((user) => user.mapping_status !== 'ams_only');
+  const physical = deviceUsers.filter((user) => user.mapping_status !== 'ams_only')
+    .sort((a, b) => String(a.device_user_id || '').localeCompare(
+      String(b.device_user_id || ''), undefined, { numeric: true }
+    ));
   if (physical.length > MAX_BULK_USERS) {
     throw fail('BULK_IMPORT_LIMIT', 'Device has too many users for one safe bulk import. Limit: 500.', 413);
   }
