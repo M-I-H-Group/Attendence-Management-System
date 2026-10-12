@@ -330,31 +330,42 @@ class AttendanceTransfer {
     if (!row) throw fail('TRANSFER_NOT_READY', 'Verified transfer not found.');
     if (row.office_proof_verified !== 1) throw fail('TRANSFER_ORIGIN_UNVERIFIED', 'Office signature missing.');
     this._requireAuthorized(row.gateway_id);
-    const codes = this.db.prepare(
-      'SELECT DISTINCT employee_code FROM remote_attendance_staging WHERE transfer_id = ? ORDER BY employee_code'
-    ).all(row.id).map((r) => String(r.employee_code));
+    const totals = this.db.prepare(`SELECT COUNT(DISTINCT s.employee_code) AS total,
+      COUNT(DISTINCT CASE WHEN a.local_employee_id = e.id THEN s.employee_code END) AS reviewed
+      FROM remote_attendance_staging s
+      LEFT JOIN remote_attendance_employee_approvals a
+        ON a.gateway_id = ? AND a.source_employee_code = s.employee_code
+      LEFT JOIN employees e ON e.id = a.local_employee_id
+        AND e.employee_id = s.employee_code AND e.archived_at IS NULL AND e.is_active = 1
+      WHERE s.transfer_id = ?`).get(row.gateway_id, row.id);
+    const total = Number(totals?.total || 0);
     const start = Number(offset);
-    if (!Number.isSafeInteger(start) || start < 0 || start > codes.length) {
+    if (!Number.isSafeInteger(start) || start < 0 || start > total) {
       throw fail('INVALID_MAPPING_PAGE', 'Employee mapping page is invalid.');
     }
-    const mappings = codes.slice(start, start + 20).map((code) => {
-      const approved = this._approvedEmployee(row.gateway_id, code);
-      const people = this.db.prepare(
-        'SELECT id, first_name, last_name FROM employees WHERE employee_id = ? AND archived_at IS NULL AND is_active = 1 LIMIT 2'
-      ).all(code);
-      const local = people.length === 1 ? people[0] : null;
-      return {
-        source_employee_code: code,
-        local_employee_id: local?.id ?? null,
-        local_employee_name: local ? [local.first_name, local.last_name].filter(Boolean).join(' ') : null,
-        reviewed: !!approved,
-      };
-    });
-    const reviewed = codes.filter((code) => !!this._approvedEmployee(row.gateway_id, code)).length;
+    const mappings = this.db.prepare(`SELECT codes.employee_code AS source_employee_code,
+      e.id AS local_employee_id, e.first_name, e.last_name,
+      CASE WHEN a.local_employee_id = e.id THEN 1 ELSE 0 END AS reviewed
+      FROM (
+        SELECT DISTINCT employee_code
+        FROM remote_attendance_staging WHERE transfer_id = ?
+      ) codes
+      LEFT JOIN employees e ON e.employee_id = codes.employee_code
+        AND e.archived_at IS NULL AND e.is_active = 1
+      LEFT JOIN remote_attendance_employee_approvals a
+        ON a.gateway_id = ? AND a.source_employee_code = codes.employee_code
+      ORDER BY codes.employee_code LIMIT 20 OFFSET ?`
+    ).all(row.id, row.gateway_id, start).map((entry) => ({
+      source_employee_code: String(entry.source_employee_code),
+      local_employee_id: entry.local_employee_id || null,
+      local_employee_name: entry.local_employee_id
+        ? [entry.first_name, entry.last_name].filter(Boolean).join(' ') : null,
+      reviewed: entry.reviewed === 1,
+    }));
     return {
       transfer_id: row.id, gateway_id: row.gateway_id,
       device_id: row.device_id, total_records: row.total_records,
-      total_employees: codes.length, reviewed_employees: reviewed,
+      total_employees: total, reviewed_employees: Number(totals?.reviewed || 0),
       mapping_offset: start, mappings,
     };
   }
