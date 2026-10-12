@@ -385,6 +385,9 @@ function registerIpc() {
   ipcMain.handle('ams:cloud-relay-start', async (_event, publicUrl) => {
     if (!cloudRelayManager || !gatewayConfigStore) return { ok: false, error: 'Cloud relay unavailable.' };
     try {
+      if (process.env.AMS_ENABLE_EXPERIMENTAL_CLOUD_RELAY !== '1') {
+        throw new Error('Cloud sharing is disabled until the public-relay security review is complete.');
+      }
       const url = require('./gateway/configStore').sanitizeRelayUrl(publicUrl);
       if (!url.startsWith('wss://')) throw new Error('Cloud relay requires a secure wss:// hostname.');
       if (privateRelayManager?.getStatus().connected) throw new Error('Stop private sharing before starting cloud sharing.');
@@ -618,7 +621,7 @@ async function startDesktopGatewayRuntime() {
   if (!gatewayConfigStore || !gatewayManager || !remoteGatewayClient || !privateRelayManager) return;
   let config = gatewayConfigStore.read();
 
-  if (config.cloud_relay_enabled && !config.private_relay_enabled) {
+  if (process.env.AMS_ENABLE_EXPERIMENTAL_CLOUD_RELAY === '1' && config.cloud_relay_enabled && !config.private_relay_enabled) {
     try {
       const status = await cloudRelayManager.start();
       config = gatewayConfigStore.write({ gateway_enabled: true, relay_url: status.local_url });
