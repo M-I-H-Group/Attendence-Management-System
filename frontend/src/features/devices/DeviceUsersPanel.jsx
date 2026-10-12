@@ -39,8 +39,6 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
   const [editError, setEditError] = useState('');
   const [editOriginalId, setEditOriginalId] = useState('');
   const [editForm, setEditForm] = useState({ device_user_id: '', name: '', privilege: '0', card_no: '', new_password: '' });
-  const [deleteUserDialog, setDeleteUserDialog] = useState({ open: false, user: null });
-  const [deletingUser, setDeletingUser] = useState(false);
   const [showLink, setShowLink] = useState(false);
   const [linking, setLinking] = useState(false);
   const [linkEmployeeId, setLinkEmployeeId] = useState('');
@@ -165,27 +163,6 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
       onError?.(err.response?.data?.error || err.message || 'Failed to push AMS employee to device');
     } finally {
       setReconciling(false);
-    }
-  }
-
-  function askDeleteUser(user) {
-    if (!user || user.mapping_status === 'ams_only') return;
-    setDeleteUserDialog({ open: true, user });
-  }
-
-  async function confirmDeleteUser() {
-    const user = deleteUserDialog.user;
-    if (!user) return;
-    setDeletingUser(true);
-    try {
-      await api.delete(`/devices/${device.id}/users/${encodeURIComponent(user.device_user_id)}`);
-      setDeleteUserDialog({ open: false, user: null });
-      setSelectedId(null);
-      await loadUsers();
-    } catch (err) {
-      onError?.(err.response?.data?.error || 'Failed to delete device user');
-    } finally {
-      setDeletingUser(false);
     }
   }
 
@@ -319,7 +296,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
   }, [result.users, search, status]);
 
   const selected = (result.users || []).find((user) => String(user.device_user_id) === String(selectedId)) || null;
-  const detailsBlockedByAction = showLink || showImport || showEdit || deleteUserDialog.open || unlinkDialog.open;
+  const detailsBlockedByAction = showLink || showImport || showEdit || unlinkDialog.open;
 
   if (!device) return null;
 
@@ -460,7 +437,6 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
         onUnlink={() => setUnlinkDialog({ open: true, user: selected })}
         onPush={() => pushMappedUser(selected)}
         onEdit={() => openEditUser(selected)}
-        onDelete={() => askDeleteUser(selected)}
       />
 
       <ConfirmDialog
@@ -522,16 +498,6 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
         </form>
       </Modal>
 
-
-      <ConfirmDialog
-        open={deleteUserDialog.open}
-        title={`Delete "${deleteUserDialog.user?.name || deleteUserDialog.user?.device_user_id || 'user'}" from biometric device?`}
-        message="This removes only the physical device user. The AMS employee, attendance history, and mapping are preserved so the user can be reviewed or pushed back later."
-        confirmLabel={deletingUser ? 'Deleting...' : 'Delete from Device'}
-        confirmColor="red"
-        onConfirm={confirmDeleteUser}
-        onCancel={() => !deletingUser && setDeleteUserDialog({ open: false, user: null })}
-      />
 
 
       <Modal
