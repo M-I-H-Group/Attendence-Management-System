@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import api from '../../services/api';
+import { downloadExcelResponse, excelExportError } from '../../utils/downloadExcel';
 import { useDateSystem } from '../../context/DateSystemContext';
 import { adToBs, bsToAd } from '../../utils/bikramSambat';
 import BsDatePicker from '../../components/ui/BsDatePicker';
@@ -241,7 +242,6 @@ export default function FormattedAttendanceTable({
   const [savingRow, setSavingRow] = useState('');
   const [exporting, setExporting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [addModal, setAddModal] = useState({ open: false, row: null, slot: null });
   const [manageRow, setManageRow] = useState(null);
   const [editingPunch, setEditingPunch] = useState(null);
@@ -580,42 +580,26 @@ export default function FormattedAttendanceTable({
     }
   }
 
-  async function exportTable(format) {
+  async function exportTable() {
     setExporting(true);
-    setExportMenuOpen(false);
     try {
       const params = {
         startDate: filters.from,
         endDate: filters.to,
-        format,
+        format: 'xlsx',
         sort_by: sort.field,
         sort_dir: sort.direction,
       };
       if (filters.employeeId) params.employee_id = filters.employeeId;
       if (filters.departmentId) params.department_id = filters.departmentId;
       const response = await api.get('/reports/export-formatted-attendance', {
-        params,
-        responseType: 'blob',
+        params, responseType: 'blob',
       });
-      const blob = new Blob([response.data], {
-        type: format === 'csv'
-          ? 'text/csv'
-          : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `attendance_table_${filters.from}_to_${filters.to}.${format === 'csv' ? 'csv' : 'xlsx'}`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
-      toast.success(`${format.toUpperCase()} attendance table downloaded.`);
+      await downloadExcelResponse(response, `attendance_table_${filters.from}_to_${filters.to}.xlsx`);
+      toast.success('Excel attendance table downloaded.');
     } catch (error) {
-      toast.error(error.response?.data?.error || 'Attendance table export failed.');
-    } finally {
-      setExporting(false);
-    }
+      toast.error(await excelExportError(error, 'Attendance table Excel export failed.'));
+    } finally { setExporting(false); }
   }
 
   const allRows = payload?.records || [];
@@ -706,29 +690,15 @@ export default function FormattedAttendanceTable({
               )}
               {refreshing ? 'Refreshing...' : 'Refresh'}
             </Button>
-            <div className="relative">
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => setExportMenuOpen((open) => !open)}
-                loading={exporting}
-                disabled={loading || allRows.length === 0}
-              >
-                Export ▾
-              </Button>
-              {exportMenuOpen && !exporting && (
-                <div className="absolute right-0 z-50 mt-2 w-72 rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xl">
-                  <button type="button" onClick={() => exportTable('xlsx')} className="w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-50">
-                    <span className="block text-sm font-semibold text-slate-900">Excel (.xlsx) · Recommended</span>
-                    <span className="mt-0.5 block text-xs text-slate-500">Formatted and sorted exactly like this attendance table.</span>
-                  </button>
-                  <button type="button" onClick={() => exportTable('csv')} className="w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-50">
-                    <span className="block text-sm font-semibold text-slate-900">CSV (.csv)</span>
-                    <span className="mt-0.5 block text-xs text-slate-500">Plain sorted table data for other systems.</span>
-                  </button>
-                </div>
-              )}
-            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={exportTable}
+              loading={exporting}
+              disabled={loading || allRows.length === 0}
+            >
+              Export Excel (.xlsx)
+            </Button>
           </div>
         </div>
       </div>
