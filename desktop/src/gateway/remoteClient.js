@@ -268,7 +268,7 @@ class RemoteGatewayClient extends EventEmitter {
   }
 
   command(gatewayId, action, deviceId, payload = {}, timeoutMs) {
-    this.protocol.assertAllowedRemoteAction(action);
+    this.protocol.assertReadOnlyRemoteAction(action);
     const effectiveTimeoutMs = timeoutMs ?? this.commandTimeoutMs(action);
     const requestId = crypto.randomUUID();
     const message = this._signed('command.request', {
