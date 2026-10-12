@@ -8,6 +8,9 @@ const REMOTE_ACTIONS = Object.freeze([
   'device.disconnect',
   'device.info',
   'attendance.pull',
+  'attendance.export.open',
+  'attendance.export.page',
+  'attendance.export.close',
   'users.list',
   'users.sync',
 ]);
@@ -37,6 +40,9 @@ const DEFAULT_REMOTE_COMMAND_TIMEOUT_MS = 30 * 1000;
 const REMOTE_CLIENT_TIMEOUT_GRACE_MS = 5 * 1000;
 const REMOTE_ACTION_TIMEOUTS_MS = new Map([
   ['attendance.pull', 5 * 60 * 1000],
+  ['attendance.export.open', 60 * 1000],
+  ['attendance.export.page', 30 * 1000],
+  ['attendance.export.close', 30 * 1000],
   ['users.list', 60 * 1000],
   ['users.sync', 5 * 60 * 1000],
 ]);
