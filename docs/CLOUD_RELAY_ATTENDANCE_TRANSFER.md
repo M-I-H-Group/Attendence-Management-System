@@ -1,26 +1,32 @@
-# Remote attendance transfer — implementation contract (not yet implemented)
+# Remote attendance transfer — experimental implementation and release gates
 
-## Purpose
+## Goal
 
-Office AMS Desktop owns the ZKTeco K40 connection; each Desktop retains its **own local SQLite database**. A paired, office-approved remote Desktop must be able to receive attendance events without using a shared DB, opening device port 4370 to the Internet, or allowing remote employee/device modification.
+The office AMS Desktop controls the ZKTeco K40, while each Desktop maintains its **own independent SQLite database**. An office-approved remote computer may download a bounded snapshot of already-imported attendance events and explicitly import locally matched records. Neither PC copies the other PC's complete database.
 
-## Current implementation vs. required behavior
+## Implemented on `feature/ams-cloud-relay` (local tests pending)
 
-- `attendance.pull` invokes the office `syncService.pullLogsFromDevice`, which downloads K40 history and **imports into the office database**. Its response contains sync summaries and a *bounded/truncated* `records` preview (`DEVICE_PULL_RESPONSE_LIMIT`, default 2000); the remote device UI does not import those records into its own SQLite.
-- The Cloud Relay caps inbound WebSocket frames at 64 KiB. The office gateway returns `REMOTE_RESULT_TOO_LARGE` for results over 48 KiB. This prevents oversized transport failure but does not transmit a large dataset.
-- An additional, deliberately designed export/import protocol is required; changing the current pull command to silently copy or import records is unsafe.
+1. **Office snapshot** — `attendance.export.open` reads previously imported/duplicate raw K40 events joined with confirmed office attendance and employee codes. It does **not** operate the K40 or repeat `attendance.pull`. Up to 10,000 rows and 8 MiB per immutable in-memory snapshot, 30-minute TTL, four sessions globally and one per client.
+2. **Bounded pages** — `attendance.export.page` returns at most 25 events / 24 KiB of event JSON; every request is independently authorized by the relay. Session ID is bound to the paired client and device. `attendance.export.close` expires the office snapshot.
+3. **Integrity checks** — remote Desktop checks per-page hashes, page order/count, snapshot hash, event identifiers and unique source event keys before staging. Hashes detect accidental corruption; **they are not cryptographic proof of the office origin against a malicious/compromised relay**, because returned results do not yet have end-to-end gateway signatures.
+4. **Independent SQLite staging** — after the complete snapshot verifies, remote Desktop atomically inserts an immutable ordered copy into `remote_attendance_staging` and `remote_attendance_transfers`. No attendance report rows change simply by receiving.
+5. **Explicit local import** — user confirms on the remote PC. Records map by exact, active local `employees.employee_id` code, **not by office numeric employee IDs**. The importer checks existing attendance records and a persistent `remote_attendance_import_ledger` keyed by office gateway and event identity; it inserts only new records into local `attendance_records`. Unmatched employee codes remain staged, and reattempting an import is idempotent for ledgered events.
+6. **UI** — `Pull to Office` updates only the office DB; `Receive records` stages an office snapshot locally; `Confirm local import` performs the separate insertion. UI distinguishes each effect.
 
-## Recommended architecture
+## Known limitations / still required
 
-1. **Acquire once on the office PC.** The existing exclusive K40 pull imports to the office database and produces an immutable snapshot/watermark. A subsequent page request must **not** trigger another K40 download.
-2. **Page from that snapshot**, using an opaque cursor bound to gateway, client, device, snapshot ID, expiration and page index. Each page should be bounded both by record count and serialized byte size (well below the 64 KiB frame limit). Never return an unbounded `users.list` or attendance result.
-3. **End-to-end integrity and authorization.** All export requests use the existing signed, replay-resistant envelopes. Bind each page's hash and sequence to the export session. Check paired-client authorization for every page; deny immediately after revocation.
-4. **Separate remote staging/import.** The remote Desktop stores pages into a local staging area, validates device/snapshot/sequence/hash, and imports through local service/transaction boundaries after explicit user confirmation. Never copy the complete office SQLite database.
-5. **Deduplicate deterministically.** Use an immutable source key derived from the office gateway identity, device identity and source event ID/timestamp; build a locally unique ingestion key, with stable employee mapping. Re-fetching or retrying pages must not create duplicate punches or overwrite manually corrected attendance.
-6. **Privacy and data minimization.** Export only allowed attendance event fields. Avoid device passwords, card IDs, staff contact details and credentials. Keep an audit record of who exported which time window and snapshot.
-7. **Recovery and limits.** Expired snapshots fail closed; reconnect resumes only with the still-authorized cursor. Cap concurrent exports, page count, total snapshot bytes and lifetime. Delete expired staging data. Provide progress and an explicit `records_truncated` / remaining count.
-8. **Acceptance tests.** Two different local SQLite databases; 10,000+ records; deterministic page ordering; retries/duplicates; simulated network drop; tampered page/hash; expiry and revocation midway; mismatched employee IDs; simultaneous office auto-sync; verify no lost, changed, or double-imported attendance. Perform a controlled real K40 test only after automated gates pass.
+- **Not production ready.** Automated gates for this new code, supported Node 22, real K40 and two actual Windows/Linux desktops have not been passed.
+- The export is limited to events already imported into the office DB. First use still requires an office `Pull to Office` or an already functioning office auto-sync. Snapshot export does not fetch new punches from K40.
+- Maximum 10,000 office event rows per snapshot. Larger histories fail explicitly, without silently truncating; pagination/cursor segmentation across larger histories remains future work.
+- Receiving currently starts from the beginning after a network interruption; there is no persisted page-resume cursor. Staged transfers are saved, but the UI does not yet restore the staging confirmation card after an application restart.
+- Employee-code collision across unrelated office/remote organizations could map an event to the wrong person. Before real use, require explicit organization binding or reviewed employee mapping; exact code matching by itself does not establish personnel identity.
+- Exact duplicate detection does not yet implement the full local K40 near-duplicate/timezone policy. Confirm timezone consistency and align with the existing `syncService` duplicate-punch rules.
+- Raw/source record counts and unmatched rows need careful audit and cleanup/retention policy. The staging/ledger tables are created only when the transfer feature is used.
+- A malicious relay or manipulated remote Electron renderer may bypass client-side integrity/confirmation UI; additional end-to-end gateway-signed export manifests, import authorization and UI hardening remain required.
+- Revocation during an in-flight paged transfer, interruption after some pages, corruption, expiry, concurrency, physical K40 arbitration and persistent data durability all need end-to-end acceptance tests.
 
-## Security/release gate
+## Required acceptance
 
-Do **not** enable a public Cloudflare Tunnel on the basis of this document or existing read-only tests. This is an architecture contract, **not an implemented transfer feature**. The current remote UI must accurately say when a command imports into the office DB only. Use the supported Node 22 runtime for release verification.
+Verify with **two separate SQLite databases** and office/remote installation identities: 10,000 events, multiple pages, missing employees, duplicate and near-duplicate punches, employee ID conflicts, rollback, malformed pages, timeout, network interruption, revocation, desktop restart, repeated import, different employee code mappings and a controlled real K40 cross-network test. Confirm office and remote database counts independently before any release.
+
+**Do not enable a public Cloudflare Tunnel, weaken the feature flag, or merge into `master` until security and acceptance gates pass.**
