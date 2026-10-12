@@ -343,6 +343,11 @@ async function applyGatewayRuntimeConfig(config) {
   await remoteGatewayClient.restart({ relayUrl: config.relay_url });
 }
 
+function requireAttendanceUser(event) {
+  const { requireDesktopSession } = require('./gateway/importAuthorization');
+  return requireDesktopSession(desktopApi, event, mainWindow);
+}
+
 function registerIpc() {
   ipcMain.handle('ams:request', async (_event, request) => {
     if (!desktopApi) {
@@ -509,8 +514,9 @@ function registerIpc() {
     gateways: remoteGatewayClient?.getStatus?.().gateways || [],
   }));
 
-  ipcMain.handle('ams:office-key-trust', async (_event, request = {}) => {
+  ipcMain.handle('ams:office-key-trust', async (event, request = {}) => {
     try {
+      requireAttendanceUser(event);
       const office = remoteGatewayClient.trustOffice(
         String(request.gatewayId || ''),
         String(request.independentlyVerifiedFingerprint || '')
@@ -525,8 +531,9 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('ams:remote-command', async (_event, request = {}) => {
+  ipcMain.handle('ams:remote-command', async (event, request = {}) => {
     try {
+      requireAttendanceUser(event);
       const result = await remoteGatewayClient.command(
         String(request.gatewayId || ''),
         String(request.action || ''),
@@ -543,26 +550,32 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('ams:remote-attendance-receive', async (_event, request = {}) => {
-    if (attendanceReceiveBusy) {
-      return { ok: false, code: 'TRANSFER_BUSY', error: 'Another attendance transfer is already in progress.' };
-    }
-    attendanceReceiveBusy = true;
+  ipcMain.handle('ams:remote-attendance-receive', async (event, request = {}) => {
     try {
-      const result = await attendanceTransfer.receive(request.gatewayId, request.deviceId);
-      return { ok: true, result };
+      const session = requireAttendanceUser(event);
+      if (attendanceReceiveBusy) {
+        return { ok: false, code: 'TRANSFER_BUSY', error: 'Another attendance transfer is already in progress.' };
+      }
+      attendanceReceiveBusy = true;
+      try {
+        const result = await attendanceTransfer.receive(request.gatewayId, request.deviceId);
+        const { assertSameDesktopSession } = require('./gateway/importAuthorization');
+        assertSameDesktopSession(desktopApi, session);
+        return { ok: true, result };
+      } finally {
+        attendanceReceiveBusy = false;
+      }
     } catch (error) {
       return {
         ok: false, error: error.message || 'Could not receive attendance records.',
         code: error.code || 'REMOTE_ATTENDANCE_RECEIVE_FAILED',
       };
-    } finally {
-      attendanceReceiveBusy = false;
     }
   });
 
-  ipcMain.handle('ams:remote-attendance-pending', async (_event, request = {}) => {
+  ipcMain.handle('ams:remote-attendance-pending', async (event, request = {}) => {
     try {
+      requireAttendanceUser(event);
       const transfers = attendanceTransfer.listReadyTransfers(request.gatewayId);
       return { ok: true, transfers };
     } catch (error) {
@@ -571,9 +584,28 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('ams:remote-attendance-import', async (_event, request = {}) => {
-    if (request.confirmed !== true) return { ok: false, error: 'Explicit import confirmation is required.' };
+  ipcMain.handle('ams:remote-attendance-import', async (event, request = {}) => {
     try {
+      const session = requireAttendanceUser(event);
+      if (request.confirmed !== true) {
+        return { ok: false, code: 'IMPORT_CONFIRMATION_REQUIRED', error: 'Explicit import confirmation is required.' };
+      }
+      const preview = attendanceTransfer.previewImport(request.transferId);
+      const choice = await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        buttons: ['Cancel', 'Import attendance'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        title: 'Confirm remote attendance import',
+        message: `Import attendance from a verified office?`,
+        detail: `Source office: ${preview.gateway_id}\nRecords staged: ${preview.total_records}\nReviewed employee mappings: ${preview.reviewed_employees} of ${preview.total_employees}\n\nOnly records with explicitly reviewed employee mappings will be imported. Other records stay staged.`,
+      });
+      if (choice.response !== 1) {
+        return { ok: false, canceled: true, code: 'IMPORT_CANCELED' };
+      }
+      const { assertSameDesktopSession } = require('./gateway/importAuthorization');
+      assertSameDesktopSession(desktopApi, session);
       const { affectedRecords, ...result } = attendanceTransfer.importConfirmed(request.transferId);
       if (affectedRecords.length) {
         try {
