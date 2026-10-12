@@ -68,7 +68,7 @@ async function fixture(count = 51) {
 
 test('two independent SQLite databases transfer pages, require confirmation, map employee codes and deduplicate on retry', async () => {
   const { remote, command } = await fixture();
-  const transfer = new AttendanceTransfer({ db: remote, command });
+  const transfer = new AttendanceTransfer({ db: remote, command, isAuthorizedGateway: () => true });
   const received = await transfer.receive(gatewayId, 7);
   assert.equal(received.records_ready, 51);
   assert.equal(received.employee_code_matches, 1);
@@ -97,6 +97,7 @@ test('tampered pages and interrupted transport leave remote attendance unchanged
   const { remote, command } = await fixture(30);
   const tampering = new AttendanceTransfer({
     db: remote,
+    isAuthorizedGateway: () => true,
     command: async (gateway, action, device, payload = {}) => {
       const result = await command(gateway, action, device, payload);
       if (action === 'attendance.export.page') result.records[0].employee_code = 'ATTACKER';
@@ -125,5 +126,42 @@ test('locally tampered staged data is rejected before attendance import', async 
   remote.prepare('UPDATE remote_attendance_staging SET employee_code = ? WHERE transfer_id = ? AND record_index = ?')
     .run('ATTACKER', received.transfer_id, 0);
   assert.throws(() => transfer.importConfirmed(received.transfer_id), (error) => error.code === 'TRANSFER_SNAPSHOT_MISMATCH');
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
+});
+
+test('office access revocation blocks local import and removes unconfirmed staged records', async () => {
+  const { remote, command } = await fixture(2);
+  let authorized = true;
+  const transfer = new AttendanceTransfer({
+    db: remote, command, isAuthorizedGateway: (id) => authorized && id === gatewayId,
+  });
+  const received = await transfer.receive(gatewayId, 7);
+  assert.equal(received.records_ready, 2);
+  authorized = false;
+  assert.throws(() => transfer.importConfirmed(received.transfer_id),
+    (error) => error.code === 'GATEWAY_ACCESS_REVOKED');
+  transfer.discardUnconfirmedForGateway(gatewayId);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_staging').get().n, 0);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_transfers').get().n, 0);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
+  authorized = true;
+  assert.throws(() => transfer.importConfirmed(received.transfer_id),
+    (error) => error.code === 'TRANSFER_NOT_READY');
+});
+
+test('gateway revocation during paged reception prevents any SQLite staging', async () => {
+  const { remote, command } = await fixture(55);
+  let authorized = true;
+  let pages = 0;
+  const transfer = new AttendanceTransfer({
+    db: remote, isAuthorizedGateway: () => authorized,
+    command: async (gateway, action, device, payload) => {
+      const result = await command(gateway, action, device, payload);
+      if (action === 'attendance.export.page' && ++pages === 1) authorized = false;
+      return result;
+    },
+  });
+  await assert.rejects(() => transfer.receive(gatewayId, 7),
+    (error) => error.code === 'GATEWAY_ACCESS_REVOKED');
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
 });
