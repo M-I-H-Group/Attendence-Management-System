@@ -231,6 +231,25 @@ test('relay pairs installations, enforces allowlist, routes commands, and blocks
     )));
     await rejectedAction;
 
+    const forbiddenSyncId = crypto.randomUUID();
+    const forbiddenSync = nextMessage(clientSocket, (message) => (
+      message.type === 'command.result'
+      && message.requestId === forbiddenSyncId
+      && message.code === 'REMOTE_ACTION_FORBIDDEN'
+    ));
+    clientSocket.send(JSON.stringify(signed(
+      clientKeys.privateKeyPem,
+      'command.request',
+      clientId,
+      {
+        gatewayId,
+        requestId: forbiddenSyncId,
+        action: 'users.sync',
+        payload: { deviceId: 1, payload: {} },
+      }
+    )));
+    await forbiddenSync;
+
     const listMessage = signed(clientKeys.privateKeyPem, 'gateway.list', clientId);
     const firstList = nextMessage(clientSocket, (message) => message.type === 'gateway.list.result');
     clientSocket.send(JSON.stringify(listMessage));
