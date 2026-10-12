@@ -328,6 +328,8 @@ class GatewayManager extends EventEmitter {
     if (message.type !== 'command.forward') return;
 
     const action = this.protocol.assertAllowedRemoteAction(message.action);
+    // Enforce on the office computer too: relay policy alone is not sufficient.
+    this.protocol.assertReadOnlyRemoteAction(action);
     const requestId = String(message.requestId || '');
     const deviceId = Number(message.deviceId || 0);
     const reportProgress = (progress) => {
