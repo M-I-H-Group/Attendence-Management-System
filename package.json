@@ -35,7 +35,8 @@
     "release:relay": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-relay-release.ps1",
     "linux:installer": "npm --prefix desktop run dist:linux",
     "release:linux": "node scripts/build-linux-release.mjs",
-    "verify:hosted:windows": "node scripts/verify-hosted-windows-dev.mjs"
+    "verify:hosted:windows": "npm run verify:cloudflare:windows",
+    "verify:cloudflare:windows": "node scripts/verify-hosted-windows-dev.mjs"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"
