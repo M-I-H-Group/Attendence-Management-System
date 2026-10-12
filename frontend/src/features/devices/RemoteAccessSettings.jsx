@@ -56,7 +56,6 @@ export default function RemoteAccessSettings() {
   const [cloudBusy, setCloudBusy] = useState(false);
   const [cloudUrl, setCloudUrl] = useState('');
   const [cloudRelay, setCloudRelay] = useState(null);
-  const [cloudEnabled, setCloudEnabled] = useState(false);
   const [setupMode, setSetupMode] = useState(null);
   const [relayUrl, setRelayUrl] = useState('');
   const [gateway, setGateway] = useState(null);
@@ -72,7 +71,6 @@ export default function RemoteAccessSettings() {
       const config = result?.config || {};
       setRelayUrl(config.cloud_relay_enabled ? '' : (config.relay_url || ''));
       setCloudUrl(config.cloud_relay_url || '');
-      setCloudEnabled(config.cloud_relay_enabled === true);
       setCloudRelay(result?.cloudRelay || null);
       setGateway(result?.gateway || null);
       setRemote(result?.remote || null);
@@ -195,7 +193,6 @@ export default function RemoteAccessSettings() {
     try {
       const result = await window.amsDesktop.cloudRelayStart(cloudUrl.trim());
       if (!result?.ok) throw new Error(result?.error || 'Could not start cloud relay.');
-      setCloudEnabled(true);
       setCloudRelay(result.status || null);
       setCloudUrl(result.remote_url || cloudUrl);
       await loadStatus();
@@ -211,7 +208,6 @@ export default function RemoteAccessSettings() {
     try {
       const result = await window.amsDesktop.cloudRelayStop();
       if (!result?.ok) throw new Error(result?.error || 'Could not stop cloud relay.');
-      setCloudEnabled(false);
       setCloudRelay(result.status || null);
       setPairing(null);
       await loadStatus();
