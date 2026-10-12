@@ -128,6 +128,8 @@ AMS Desktop keeps an independent local SQLite database on each computer. The off
 
 This feature is NOT production-ready. It is disabled by default and requires `AMS_ENABLE_EXPERIMENTAL_CLOUD_RELAY=1` for isolated development only. Do not publish the relay before the security review. AMS does not install or manage Cloudflare Tunnel automatically. The office PC must remain online.
 
+On this experimental branch, a remote AMS Desktop can request a bounded, read-only office attendance snapshot with **Receive records**, verify and stage it in its **own SQLite database**, then explicitly **Confirm local import** for exactly matched employee codes. **Pull to Office** affects the office database only. The snapshot uses 25-record pages and rejects histories over 10,000 events rather than truncating; larger exports, employee identity reconciliation, signed export manifests, interrupted-transfer resume and real K40 acceptance are pending. See [`docs/CLOUD_RELAY_ATTENDANCE_TRANSFER.md`](docs/CLOUD_RELAY_ATTENDANCE_TRANSFER.md).
+
 ## Verification
 
 Backend:
