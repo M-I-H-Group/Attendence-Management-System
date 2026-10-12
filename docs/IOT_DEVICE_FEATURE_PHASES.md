@@ -53,3 +53,11 @@ npm --prefix frontend run build
 ```
 
 These checks can catch feature regressions; passing them under Node 24 **does not** satisfy the supported Node22 release/packaging gate. No installers or public tunnels are required during feature development.
+
+## Revised priority — 2026-10-12: hosted WSS first, Windows-only release
+
+- **Hosted relay — CODE IMPLEMENTED, NOT DEPLOYED:** `relay/src/hostedConfig.js` enforces a persistent Railway volume and an office-approved Ed25519 public key. `railway.json`, `relay/Dockerfile`, and `relay/hosted.env.example` define a single-instance service. Desktop Remote Access now lets the office configure the shared hosted WSS address without running Cloudflare on the office PC. Unapproved remote hello identities are kept ephemeral, and connection/authentication resources are bounded.
+- **Hosting location:** Connected Railway currently exposes only a personal workspace, with no MIH Group team project. Do not publish this company's service in that personal workspace without ownership and billing approval. Installation ID and public SPKI key must be copied from the actual office Desktop; do not copy or expose private keys.
+- **Current remaining work:** supported Node22 Windows installer/package validation; controlled real K40 two-Windows-PC WSS acceptance; optionally connect a MIH Group-owned Railway service and activate WSS only after the safety gate.
+- **Deferred by user:** operator audit trail, source history >10,000, resumable paginated export, Linux packaging. They are not part of the immediate Windows Desktop hosted-relay release target. Do not describe them as implemented.
+- Deployment instructions: `docs/HOSTED_RELAY_WINDOWS.md`. Public relay access remains disabled.
