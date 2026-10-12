@@ -161,8 +161,8 @@ test('remote client reports the real initial transport failure instead of a gene
     socket.emit('error', transportError);
     socket.emit('close', 1006, Buffer.alloc(0));
 
-    await assert.rejects(connected, /same Tailscale network/i);
-    assert.match(client.getStatus().last_error, /same Tailscale network/i);
+    await assert.rejects(connected, /office sharing address.*internet connections/i);
+    assert.match(client.getStatus().last_error, /office sharing address.*internet connections/i);
     assert.doesNotMatch(client.getStatus().last_error, /^Relay connection closed\.$/);
   } finally {
     await client.stop();
