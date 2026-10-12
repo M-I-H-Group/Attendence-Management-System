@@ -7,6 +7,7 @@ const {
   computeTotals,
   projectFormattedAttendanceRow,
   sortFormattedRecords,
+  classifyFormattedReview,
   validateFormattedRange,
 } = require('../src/services/formattedAttendanceService');
 
@@ -79,6 +80,31 @@ test('formatted attendance sorting keeps employee rows grouped by date', () => {
       ['Zara', '2026-10-02'],
     ]
   );
+});
+
+test('open business day partial punches are in progress, never needs review', () => {
+  const partial = { date: '2026-10-12', incomplete: true, selection_note: 'Needs review', punches: [{ id: 7 }] };
+  const today = classifyFormattedReview(partial, '2026-10-12');
+  assert.equal(today.needs_review, false);
+  assert.equal(today.in_progress, true);
+  assert.equal(today.selection_note, 'In progress');
+  assert.equal(today.incomplete, true);
+  assert.deepEqual(today.punches, partial.punches);
+  assert.equal(partial.selection_note, 'Needs review');
+  assert.equal(classifyFormattedReview(partial, '2026-10-11').selection_note, 'Upcoming');
+});
+
+test('past incomplete days need review; completed or approved-half-day rows do not', () => {
+  const old = classifyFormattedReview({ date: '2026-10-11', incomplete: true }, '2026-10-12');
+  assert.equal(old.needs_review, true);
+  assert.equal(old.selection_note, 'Needs review');
+  const full = classifyFormattedReview({ date: '2026-10-12', incomplete: false, selection_note: 'Full day' }, '2026-10-12');
+  assert.equal(full.needs_review, false);
+  assert.equal(full.in_progress, false);
+  assert.equal(full.selection_note, 'Full day');
+  const half = classifyFormattedReview({ date: '2026-10-12', incomplete: false, selection_note: 'Half day · starts at Check-In' }, '2026-10-12');
+  assert.equal(half.needs_review, false);
+  assert.equal(half.selection_note, 'Half day · starts at Check-In');
 });
 
 test('formatted attendance rejects unsafe wide date ranges', () => {

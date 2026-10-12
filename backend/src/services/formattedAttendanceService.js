@@ -1,6 +1,6 @@
 const { getDb } = require('../config/database');
 const changeRepository = require('../repositories/attendanceChangeRepository');
-const { getCachedSettings } = require('./settings');
+const { getCachedSettings, todayInTimezone } = require('./settings');
 const { adToBs } = require('../utils/bikramSambat');
 const { daySpan } = require('./pagination');
 
@@ -620,6 +620,23 @@ function validateFormattedRange(from, to) {
   return { valid: true };
 }
 
+// An open business day is not an attendance exception. The actual punch
+// completeness remains unchanged for totals and later reconciliation.
+function classifyFormattedReview(record, businessToday) {
+  if (!record.incomplete) {
+    return { ...record, needs_review: false, in_progress: false, upcoming: false };
+  }
+
+  if (record.date === businessToday) {
+    return { ...record, needs_review: false, in_progress: true, upcoming: false, selection_note: 'In progress' };
+  }
+  if (record.date > businessToday) {
+    return { ...record, needs_review: false, in_progress: false, upcoming: true, selection_note: 'Upcoming' };
+  }
+
+  return { ...record, needs_review: true, in_progress: false, upcoming: false, selection_note: 'Needs review' };
+}
+
 function getFormattedAttendance({ from, to, employeeId, departmentId, sortBy, sortDir } = {}) {
   const range = validateFormattedRange(from, to);
   if (!range.valid) throw Object.assign(new Error(range.error), { statusCode: 400 });
@@ -637,13 +654,14 @@ function getFormattedAttendance({ from, to, employeeId, departmentId, sortBy, so
   const employeeIds = [...new Set(records.map((record) => Number(record.employee_id)))];
   const selections = selectionRows(employeeIds, from, to);
   const settings = getCachedSettings();
+  const businessToday = todayInTimezone(settings.timezone);
   const formatted = [];
   const exceptions = [];
 
   for (const [key, dayRecords] of byDay.entries()) {
     const row = buildFormattedRecord(dayRecords, selections.get(key), settings);
     if (!row) continue;
-    formatted.push(row);
+    formatted.push(classifyFormattedReview(row, businessToday));
     exceptions.push(...row.exceptions);
   }
 
@@ -652,6 +670,9 @@ function getFormattedAttendance({ from, to, employeeId, departmentId, sortBy, so
   const complete = sorted.filter((record) => !record.incomplete).length;
   const manual = sorted.filter((record) => record.selection_manual).length;
   const halfDays = sorted.filter((record) => String(record.attendance_mode).startsWith('half_day')).length;
+  const reviewCount = sorted.filter((record) => record.needs_review).length;
+  const inProgressCount = sorted.filter((record) => record.in_progress).length;
+  const upcomingCount = sorted.filter((record) => record.upcoming).length;
 
   return {
     records: sorted,
@@ -667,6 +688,9 @@ function getFormattedAttendance({ from, to, employeeId, departmentId, sortBy, so
       total_records: sorted.length,
       complete_records: complete,
       incomplete_records: sorted.length - complete,
+      needs_review_records: reviewCount,
+      in_progress_records: inProgressCount,
+      upcoming_records: upcomingCount,
       half_days: halfDays,
       manual_records: manual,
       total_employees: new Set(sorted.map((record) => record.employee_id)).size,
@@ -810,6 +834,7 @@ module.exports = {
   FORMATTED_EXPORT_HEADERS,
   projectFormattedAttendanceRow,
   sortFormattedRecords,
+  classifyFormattedReview,
   validateFormattedRange,
   getFormattedAttendance,
   saveFormattedSelection,

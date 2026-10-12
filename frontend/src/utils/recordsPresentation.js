@@ -43,5 +43,5 @@ export function nextFormattedSort(current, field) {
 
 // Review-only is a presentation filter; never discard or mutate saved attendance.
 export function visibleFormattedRecords(records, needsReviewOnly) {
-  return needsReviewOnly ? records.filter((record) => record.incomplete === true) : records;
+  return needsReviewOnly ? records.filter((record) => record.needs_review === true) : records;
 }

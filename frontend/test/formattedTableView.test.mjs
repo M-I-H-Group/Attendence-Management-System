@@ -11,14 +11,15 @@ test('formatted table defaults to date descending while preserving manual column
   assert.deepEqual(nextFormattedSort(DEFAULT_FORMATTED_SORT, 'employee'), { field: 'employee', direction: 'asc' });
 });
 
-test('review-only rows reflect incomplete status without changing data', () => {
+test('review-only rows exclude active-day partial punches, without changing data', () => {
   const rows = [
-    { employee_id: 1, date: '2026-10-10', incomplete: false },
-    { employee_id: 2, date: '2026-10-10', incomplete: true },
-    { employee_id: 1, date: '2026-10-09', incomplete: true },
+    { employee_id: 1, date: '2026-10-10', incomplete: false, needs_review: false },
+    { employee_id: 2, date: '2026-10-10', incomplete: true, needs_review: true },
+    { employee_id: 3, date: '2026-10-12', incomplete: true, needs_review: false, in_progress: true },
+    { employee_id: 1, date: '2026-10-09', incomplete: true, needs_review: true },
   ];
   assert.deepEqual(visibleFormattedRecords(rows, false), rows);
-  assert.deepEqual(visibleFormattedRecords(rows, true), [rows[1], rows[2]]);
-  assert.equal(rows.length, 3);
+  assert.deepEqual(visibleFormattedRecords(rows, true), [rows[1], rows[3]]);
+  assert.equal(rows.length, 4);
   assert.deepEqual(visibleFormattedRecords([], true), []);
 });

@@ -739,7 +739,9 @@ export default function FormattedAttendanceTable({
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-slate-200 px-5 py-3 text-sm text-slate-500">
               <span><strong className="text-slate-900">{summary.total_records || 0}</strong> records</span>
               <span><strong className="text-slate-900">{summary.complete_records || 0}</strong> complete</span>
-              <span className="text-orange-600"><strong>{summary.incomplete_records || 0}</strong> incomplete</span>
+              <span className="text-amber-700"><strong>{summary.needs_review_records || 0}</strong> needs review</span>
+              {(summary.in_progress_records || 0) > 0 && <span className="text-sky-700"><strong>{summary.in_progress_records}</strong> in progress</span>}
+              {(summary.upcoming_records || 0) > 0 && <span><strong>{summary.upcoming_records}</strong> upcoming</span>}
               <span><strong className="text-slate-900">{summary.half_days || 0}</strong> half-days</span>
               <span><strong className="text-slate-900">{summary.manual_records || 0}</strong> manual mappings</span>
               <span><strong className="text-slate-900">{summary.total_employees || 0}</strong> employees</span>
@@ -750,7 +752,7 @@ export default function FormattedAttendanceTable({
                 onClick={() => setNeedsReviewOnly((current) => !current)}
                 className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${needsReviewOnly ? 'border-amber-400 bg-amber-100 text-amber-900' : 'border-amber-200 bg-white text-amber-800 hover:bg-amber-50'}`}
               >
-                {needsReviewOnly ? 'Show all records' : `Needs review only (${summary.incomplete_records || 0})`}
+                {needsReviewOnly ? 'Show all records' : `Needs review only (${summary.needs_review_records || 0})`}
               </button>
               <span>Range: <strong className="text-slate-900">{summary.date_range?.from || filters.from} → {summary.date_range?.to || filters.to}</strong></span>
             </div>
@@ -759,7 +761,7 @@ export default function FormattedAttendanceTable({
               <span><strong className="text-emerald-700">● IN fields</strong> show only IN logs.</span>
               <span><strong className="text-red-600">● OUT fields</strong> show only OUT logs.</span>
               <span>The crossed-circle button excludes a slot; the restore button returns it to automatic mapping.</span>
-              <span>For a second-half day, exclude <strong>Check-in</strong> and <strong>Out 1</strong>.</span>
+              <span>To show a first-half day, exclude <strong>In 2</strong> and <strong>Out 2</strong>; for a second-half day, exclude <strong>Check-in</strong> and <strong>Out 1</strong>. This changes slot mapping, not leave approval.</span>
               {needsReviewOnly && <span>Export still includes all records in the selected date range, not only review rows.</span>}
             </div>
           </div>
@@ -801,16 +803,20 @@ export default function FormattedAttendanceTable({
                     {rows.map((record) => {
                       const rowKey = `${record.employee_id}|${record.date}`;
                       const saving = savingRow === rowKey;
-                      const rowTone = record.incomplete
+                      const rowTone = record.needs_review
                         ? 'bg-amber-100/70'
-                        : record.selection_manual
-                          ? 'bg-indigo-50/60'
-                          : 'bg-white';
-                      const employeeStickyTone = record.incomplete
+                        : record.in_progress
+                          ? 'bg-sky-50/70'
+                          : record.selection_manual
+                            ? 'bg-indigo-50/60'
+                            : 'bg-white';
+                      const employeeStickyTone = record.needs_review
                         ? 'bg-amber-50/95'
-                        : record.selection_manual
-                          ? 'bg-indigo-50/95'
-                          : 'bg-white/95';
+                        : record.in_progress
+                          ? 'bg-sky-50/95'
+                          : record.selection_manual
+                            ? 'bg-indigo-50/95'
+                            : 'bg-white/95';
 
                       return (
                         <tr key={rowKey} className={`${rowTone} hover:bg-blue-50/40`}>
@@ -830,7 +836,7 @@ export default function FormattedAttendanceTable({
                           <td className="border-b border-r border-slate-200 px-3 py-3 text-center">
                             <p className="font-mono text-xs font-semibold text-slate-700">{isoToDisplay(record.date)}</p>
                             <span className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                              record.incomplete ? 'bg-amber-50 text-amber-700' : 'bg-blue-50 text-blue-700'
+                              record.needs_review ? 'bg-amber-50 text-amber-700' : record.in_progress ? 'bg-sky-100 text-sky-800' : 'bg-blue-50 text-blue-700'
                             }`}>
                               {record.selection_note}
                             </span>

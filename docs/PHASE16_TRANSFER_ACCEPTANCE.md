@@ -347,3 +347,11 @@ these boxes are checked.**
 - **Manage → Add Manual Time:** show only one active dialog, present the add form above the Manage dialog, return to Manage on cancel, and close the stale Manage context after a successful addition.
 - **Scroll/focus resilience:** shared Modal now uses a body-level portal and reference-counted document scroll lock. Add focused tests in `frontend/test/formattedTableView.test.mjs` and `frontend/test/modalScrollLock.test.mjs`, wired into `test:records`.
 - **Verification required:** rerun `npm run verify:all` on supported Node 22, then manually inspect date ordering, review toggle, modal open/cancel/save/close, page scroll restoration and keyboard interaction on the **disposable** Phase 16 databases. Continue the previously documented native Desktop and responsive viewport acceptance. No live office data, installer rollout or branch merge authorized.
+
+## 2026-10-12 — Open business-day review policy (manual verification pending)
+
+- The **current date in the configured AMS timezone** stays **In progress** when not all slots are filled; future-dated partial days show **Upcoming**. Only past incomplete days show **Needs review**.
+- The API retains the underlying `incomplete` calculation state (for hours/totals/reconciliation), exposes `needs_review` and `in_progress`, and counts needs-review/in-progress/upcoming separately in the summary. These are derived response values; no attendance records are mutated.
+- **Needs review only** now uses the server-derived `needs_review` value. Amber highlighting is reserved for actionable review rows; active day partial rows are blue. Export reflects the same server-side status.
+- The crossed-circle on a time slot marks that slot **Unused** for the formatted calculation; restore returns to **Auto**. Excluding In 2 + Out 2 with Check-in + Out 1 filled gives a first-half attendance mapping; excluding Check-in + Out 1 with In 2 + Out 2 filled gives a second-half mapping. It does **not** apply for or approve half-day leave.
+- **Verification required** on isolated data: run Node22 `verify:all`, inspect today's partial rows versus yesterday's incomplete rows, check AD/BS display, confirm Needs Review Only counts, and verify both half-day slot mappings and restore behavior. No original database changes, merge or installer deployment authorized.
