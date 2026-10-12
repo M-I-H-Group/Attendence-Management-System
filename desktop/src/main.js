@@ -516,7 +516,16 @@ function registerIpc() {
   ipcMain.handle('ams:remote-attendance-import', async (_event, request = {}) => {
     if (request.confirmed !== true) return { ok: false, error: 'Explicit import confirmation is required.' };
     try {
-      const result = attendanceTransfer.importConfirmed(request.transferId);
+      const { affectedRecords, ...result } = attendanceTransfer.importConfirmed(request.transferId);
+      if (affectedRecords.length) {
+        try {
+          const { resyncPunchedEmployees } = requireBackend('services', 'sandwichSync');
+          await resyncPunchedEmployees(affectedRecords);
+        } catch (syncError) {
+          // Attendance records were committed, so do not incorrectly report import failure.
+          result.recalculation_warning = syncError.message || 'Derived attendance recalculation failed.';
+        }
+      }
       return { ok: true, result };
     } catch (error) {
       return {
