@@ -18,6 +18,7 @@ import FormattedAttendanceTable from '../features/attendance/FormattedAttendance
 import AttendanceHistoryPanel from '../features/attendance/AttendanceHistoryPanel';
 import { getSocket } from '../services/socket';
 import { attendanceSourceLabel, getLastThreeMonthsRange, isLastThreeMonthsPreset } from '../utils/recordsPresentation';
+import { downloadExcelResponse, excelExportError } from '../utils/downloadExcel';
 
 const ICONS = {
   add: <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>,
@@ -61,7 +62,6 @@ export default function Attendance() {
   const [bulkDeleteDialog, setBulkDeleteDialog] = useState({ open: false });
   const [deleteReason, setDeleteReason] = useState('');
   const [exporting, setExporting] = useState(false);
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [recordView, setRecordView] = useState(
     ['formatted', 'records', 'day'].includes(requestedView) ? requestedView : 'records'
   );
@@ -80,7 +80,6 @@ export default function Attendance() {
   const [lastSummaryLoadedAt, setLastSummaryLoadedAt] = useState(null);
   const recordsRequestRef = useRef(0);
   const summaryRequestRef = useRef(0);
-  const exportTriggerRef = useRef(null);
   const [expandedEmp, setExpandedEmp] = useState(null);
   const [exportData, setExportData] = useState('both');
   const [recordPage, setRecordPage] = useState(1);
@@ -524,28 +523,33 @@ export default function Attendance() {
     finally { setSavingCorrection(false); }
   }
 
-  async function handleExportAttendance(format) {
-    if (!selectedRange.from || !selectedRange.to || rangeValidationError) return;
+  async function handleExportAttendance() {
+    if (period !== 'all' && (!selectedRange.from || !selectedRange.to || rangeValidationError)) {
+      setError(rangeValidationError || 'Select a valid date range.');
+      return;
+    }
     setExporting(true);
+    setError('');
     try {
-      const params = { format, data: exportData };
-      params.startDate = selectedRange.from;
-      params.endDate = selectedRange.to;
+      const params = { format: 'xlsx', data: exportData };
+      if (period === 'all') params.all = '1';
+      else {
+        params.startDate = selectedRange.from;
+        params.endDate = selectedRange.to;
+      }
       if (filterDept) params.department_id = filterDept;
       if (filterEmp) params.employee_id = filterEmp;
-      const res = await api.get('/reports/export-attendance', { params, responseType: 'blob' });
-      const blob = new Blob([res.data], { type: format === 'csv' ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `attendance_${selectedRange.from}_to_${selectedRange.to}.${format === 'csv' ? 'csv' : 'xlsx'}`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      toast.success(`${format.toUpperCase()} attendance export downloaded.`);
-    } catch (err) { console.error('Export failed', err); setError('Export failed'); }
-    finally { setExporting(false); }
+      const response = await api.get('/reports/export-attendance', { params, responseType: 'blob' });
+      const filename = period === 'all'
+        ? 'attendance_all_dates.xlsx'
+        : `attendance_${selectedRange.from}_to_${selectedRange.to}.xlsx`;
+      await downloadExcelResponse(response, filename);
+      toast.success('Excel attendance export downloaded.');
+    } catch (error) {
+      const message = await excelExportError(error, 'Attendance Excel export failed.');
+      setError(message);
+      toast.error(message);
+    } finally { setExporting(false); }
   }
 
   const selectedRange = getSelectedRange();
@@ -1059,86 +1063,12 @@ export default function Attendance() {
               {refreshing ? 'Refreshing...' : 'Refresh'}
             </Button>
           )}
-          <div className="relative">
-            <button
-              type="button"
-              ref={exportTriggerRef}
-              onClick={() => setExportMenuOpen((open) => !open)}
-              disabled={exporting || period === 'all' || !!rangeValidationError}
-              aria-haspopup="menu"
-              aria-expanded={exportMenuOpen}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:opacity-40"
-            >
-              <svg className="h-4 w-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14a2 2 0 002-2v-4M3 15v4a2 2 0 002 2" />
-              </svg>
-              {exporting ? 'Exporting…' : 'Export'}
-              <svg className={`h-3.5 w-3.5 text-slate-400 transition-transform ${exportMenuOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-              </svg>
-            </button>
-
-            {exportMenuOpen && !exporting && (
-              <div
-                role="menu"
-                aria-label="Attendance export formats"
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') {
-                    setExportMenuOpen(false);
-                    exportTriggerRef.current?.focus();
-                  }
-                }}
-                className="absolute right-0 z-30 mt-2 w-72 max-w-[calc(100vw-3rem)] overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setExportMenuOpen(false);
-                    handleExportAttendance('xlsx');
-                  }}
-                  className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-slate-50"
-                >
-                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
-                    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 3h7l5 5v13H7a2 2 0 01-2-2V5a2 2 0 012-2zm7 0v6h6M9 13h6m-6 4h6" />
-                    </svg>
-                  </span>
-                  <span className="min-w-0">
-                    <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                      Excel (.xlsx)
-                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700">Recommended</span>
-                    </span>
-                    <span className="mt-0.5 block text-xs leading-4 text-slate-500">
-                      Best for reviewing, filtering, sharing, and separate daily summary and punch detail sheets.
-                    </span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setExportMenuOpen(false);
-                    handleExportAttendance('csv');
-                  }}
-                  className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-slate-50"
-                >
-                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-                    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 3h7l5 5v13H7a2 2 0 01-2-2V5a2 2 0 012-2zm7 0v6h6" />
-                    </svg>
-                  </span>
-                  <span className="min-w-0">
-                    <span className="text-sm font-semibold text-slate-900">CSV (.csv)</span>
-                    <span className="mt-0.5 block text-xs leading-4 text-slate-500">
-                      External analysis or integrations only; not an AMS import file. CSV exports one view (Daily Summary unless Punch Details Only is selected).
-                    </span>
-                  </span>
-                </button>
-              </div>
-            )}
-          </div>
+          <Button size="sm" variant="secondary"
+            onClick={handleExportAttendance}
+            loading={exporting}
+            disabled={!!rangeValidationError}>
+            {exporting ? 'Exporting Excel…' : 'Export Excel (.xlsx)'}
+          </Button>
           </div>
         </div>
       </div>
@@ -1150,7 +1080,7 @@ export default function Attendance() {
 
       {recordView === 'records' && period === 'all' && (
         <p className="text-xs text-slate-500">
-          Showing the latest saved punches across all dates, newest first. Export requires a selected date range.
+          Showing saved punches across all dates, newest first. Excel export includes all matching dates within the report limits; use a custom date range for longer histories.
           Employees with no attendance punches do not appear in Punch Details.
         </p>
       )}
