@@ -280,9 +280,9 @@ export default function RemoteAccessSettings() {
     } finally { setCloudBusy(false); }
   }
 
-  async function copyRemoteAddress() {
+  async function copyRemoteAddress(address = cloudUrl) {
     try {
-      await navigator.clipboard.writeText(cloudUrl);
+      await navigator.clipboard.writeText(address);
       setMessage({ type: 'success', text: 'Connection address copied.' });
     } catch {
       setMessage({ type: 'error', text: 'Unable to copy automatically. Select and copy the address below.' });
@@ -408,8 +408,8 @@ export default function RemoteAccessSettings() {
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 id="office-setup-title" className="text-sm font-semibold text-slate-900">Office sharing</h3>
-                    <Badge variant={privateRelayVariant(cloudRelay, gatewayReady)} dot={relayRunning && gatewayReady}>
-                      {privateRelayLabel(cloudRelay, gatewayReady)}
+                    <Badge variant={hostedEnabled ? (gatewayReady ? 'green' : 'yellow') : privateRelayVariant(cloudRelay, gatewayReady)} dot={officeSharingActive && gatewayReady}>
+                      {hostedEnabled ? (gatewayReady ? 'Hosted online' : 'Connecting to host') : privateRelayLabel(cloudRelay, gatewayReady)}
                     </Badge>
                   </div>
                   <p className="mt-1 text-xs leading-5 text-slate-500">
@@ -429,7 +429,7 @@ export default function RemoteAccessSettings() {
 
               <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 space-y-3">
                 <p className="text-sm font-semibold text-slate-900">Hosted relay (recommended)</p>
-                <p className="text-xs text-slate-600">Use a separately deployed WSS relay with persistent storage. No Cloudflare tunnel or open K40 port is needed on this PC. Provision the host using this office's **public identity** before connecting.</p>
+                <p className="text-xs text-slate-600">Use a separately deployed WSS relay with persistent storage. No Cloudflare tunnel or open K40 port is needed on this PC. Provision the host using this office's public identity before connecting.</p>
                 <Button variant="secondary" size="sm" onClick={copyHostedPublicIdentity}>
                   Copy office public provisioning values
                 </Button>
@@ -466,7 +466,7 @@ export default function RemoteAccessSettings() {
                     <code className="min-w-0 flex-1 break-all rounded-lg bg-white px-3 py-2.5 text-xs text-slate-800 ring-1 ring-blue-200">
                       {hostedEnabled ? hostedUrl : (cloudUrl || 'Preparing secure address…')}
                     </code>
-                    {(hostedEnabled ? hostedUrl : cloudUrl) && <Button variant="secondary" onClick={async () => { try { await navigator.clipboard.writeText(hostedEnabled ? hostedUrl : cloudUrl); setMessage({ type: 'success', text: 'Connection address copied.' }); } catch { setMessage({ type: 'error', text: 'Copy the secure address manually.' }); } }}>Copy address</Button>}
+                    {(hostedEnabled ? hostedUrl : cloudUrl) && <Button variant="secondary" onClick={() => copyRemoteAddress(hostedEnabled ? hostedUrl : cloudUrl)}>Copy address</Button>}
                   </div>
                 </div>
               )}
