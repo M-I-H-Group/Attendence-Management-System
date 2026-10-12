@@ -63,6 +63,8 @@ class RemoteGatewayClient extends EventEmitter {
     this.reconnectTimer = null;
     this.lastError = null;
     this.gateways = [];
+    // Reconnection is never evidence that cached gateway grants remain valid.
+    this.gatewayListFresh = false;
     this.pending = new Map();
   }
 
@@ -79,6 +81,7 @@ class RemoteGatewayClient extends EventEmitter {
       client_id: this.identityStore.publicIdentity().installationId,
       last_error: this.lastError,
       gateways: this.gateways,
+      authorizations_fresh: this.gatewayListFresh,
     };
   }
 
@@ -108,6 +111,7 @@ class RemoteGatewayClient extends EventEmitter {
       return this.getStatus();
     }
     this.stopping = false;
+    this.gatewayListFresh = false;
     clearTimeout(this.reconnectTimer);
     await this._disconnect();
     this.reconnectAttempt = 0;
@@ -157,6 +161,7 @@ class RemoteGatewayClient extends EventEmitter {
 
   async stop() {
     this.stopping = true;
+    this.gatewayListFresh = false;
     clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     await this._disconnect();
@@ -184,6 +189,7 @@ class RemoteGatewayClient extends EventEmitter {
     ws.on('close', (code, reason) => {
       if (this.ws !== ws) return;
       this.ws = null;
+      this.gatewayListFresh = false;
       if (this.stopping) return;
       const message = transportError || friendlyRelayCloseError(code, reason);
       this._rejectPending(new Error(message));
@@ -308,6 +314,7 @@ class RemoteGatewayClient extends EventEmitter {
     try { message = JSON.parse(String(raw)); } catch (_) { return; }
 
     if (message.type === 'client.ready') {
+      this.gatewayListFresh = false;
       this.reconnectAttempt = 0;
       this._setState('connected');
       this.listGateways();
@@ -329,7 +336,18 @@ class RemoteGatewayClient extends EventEmitter {
     }
 
     if (message.type === 'gateway.list.result') {
-      this.gateways = Array.isArray(message.gateways) ? message.gateways : [];
+      // This is an authoritative refresh, unlike incremental presence events.
+      // It must arrive before staged office data can be imported after reconnect.
+      if (!Array.isArray(message.gateways)) {
+        this.gatewayListFresh = false;
+        return;
+      }
+      const gateways = message.gateways.filter((item) =>
+        item && /^inst_[A-Za-z0-9_-]{20,80}$/.test(String(item.gatewayId || ''))
+      ).map((item) => ({ gatewayId: String(item.gatewayId), online: item.online === true }));
+      this.gateways = gateways;
+      this.gatewayListFresh = true;
+      this.emit('gateway-authorizations-refreshed', gateways.map((item) => item.gatewayId));
       this.emit('gateways', this.gateways);
       this.emit('status', this.getStatus());
       return;
