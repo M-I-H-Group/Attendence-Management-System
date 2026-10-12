@@ -65,3 +65,23 @@ npm --prefix frontend run build
 ```
 
 Passing these checks on Node 24 is useful for development, but does not replace the supported Node 22 **Windows** installer build or actual remote WSS/K40 acceptance. Linux is excluded from the current release target.
+
+## Windows staging build without installing Node 22 locally
+
+The feature branch now includes `.github/workflows/ams-windows-staging.yml`. Pushes changing Desktop, frontend, backend, relay or shared code automatically start a **Windows 2022 / Node 22** staging job. It runs the full remote software check, builds the NSIS setup executable, validates its SHA-256 manifest and retains the installer as a GitHub Actions artifact for seven days. It **does not** create a GitHub Release, deploy to Railway, or contact production K40 hardware.
+
+To find the result: open GitHub repository → **Actions** → **AMS Windows Desktop Staging** → latest run → **Artifacts**. A workflow artifact is not a signed installer and may be accessible to users who have repository artifact access. Confirm the run's SHA and perform Windows SmartScreen/manual installer verification before distribution.
+
+For a shorter development gate using your existing Node 24 installation:
+
+```powershell
+cd E:\AMS-cloud-relay-test
+git pull --ff-only
+npm run verify:hosted:windows
+```
+
+The quick check includes relay, Desktop, frontend attendance/hosted UI regression tests, lint and frontend build; it is not a release certification.
+
+The office Desktop no longer connects both its Gateway and remote client with the same installation identity. WSS configuration, pairing, client listing and revocation are restricted to signed-in trusted Desktop renderer sessions. Hosted relay store writes use owner-only permissions and the runtime-mounted Railway volume is prepared by a short-lived root entrypoint before launching Node as an unprivileged user.
+
+**Production blockers remain:** deployment must be MIH Group-owned; the relay needs the office public provisioning ID and key; real Railway WSS and separate-network Windows/K40 verification must pass. No live company service was created in the connected personal Railway account.
