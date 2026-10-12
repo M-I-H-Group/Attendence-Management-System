@@ -2646,3 +2646,16 @@ Operator's sanitized `ams-audit-2026-10-11T17-01-42-974Z.json` on Node v22.23.3 
 ### 2026-10-12 — Cloud-only config assertion correction
 - User's post-Tailscale cleanup check: relay 9/9 passed; Desktop 23/24 passed, one failure in `desktop/test/gatewayIdentity.test.js` expecting deleted `private_relay_enabled` configuration. Desktop gate stopped before frontend lint/build.
 - Replaced legacy assertion with `cloud_relay_enabled`, `cloud_relay_url`, and absence of old field. Fix committed; local rerun pending. No runtime change and no public deployment.
+
+### 2026-10-12 — Phase 1 local gate and Phase 2 security design
+- User ran cleanup verification: Desktop check/tests 24/24 green, frontend build green, frontend lint zero errors and one unused-state warning. Relay 9/9 had passed in immediately prior test run. All on unsupported Node v24.19.0.
+- Removed unused `cloudEnabled` frontend state in commit `8f06b2e`; lint rerun is pending.
+- Phase 2 security plan (PUBLIC TUNNEL REMAINS CLOSED):
+  1. Establish trust boundary: relay reaches public internet via Cloudflare; TLS/WSS is transport confidentiality, not device authorization. First-connection self-registered public keys are not proof of an approved office installation.
+  2. Protect enrollment: require local gateway owner approval of remote client identity in addition to one-time pairing code. Separate gateway provisioning from remote-client enrollment; reject unapproved actor registration and impersonation.
+  3. Reduce privileges: remote operations default to read-only (`devices.list`, `device.status`, `device.info`, `attendance.pull`, `users.list`); reject device connection, disconnection, test, and `users.sync` unless individually reviewed and gated. Check backend executor and gateway enforce, not just relay UI.
+  4. Abuse prevention: frame/body limits, bounded connections and outstanding requests per actor/device, pairing-attempt throttles not reset by reconnect, signed-message replay checks and safe error responses.
+  5. Device safety: serialize physical terminal access; enforce reasonable command timeouts and cancellation; prevent duplicate imports and preserve immutable source metadata.
+  6. Revocation: invalidate authorization immediately for subsequent commands and terminate inflight operations where safe; verify offline/reconnect/restart behavior.
+  7. Test in separate gates: synthetic unauthorized/enrollment/replay/DoS tests first, then real two-network tunnel testing and K40 acceptance only in approved controlled environment.
+- No public Cloudflare hostname configured, no feature flag enabled for production, and no merge to master. Phase 2 is planned but not implemented.
