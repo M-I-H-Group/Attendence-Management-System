@@ -7,8 +7,10 @@ const os = require('node:os');
 const path = require('node:path');
 
 test('remote device operations have an explicit read-only allowlist', () => {
-  for (const action of ['devices.list','device.status','device.info','attendance.pull','users.list']) {
+  for (const action of ['devices.list','device.status','device.info','attendance.pull',
+    'attendance.export.open','attendance.export.page','attendance.export.close','users.list']) {
     assert.equal(protocol.assertReadOnlyRemoteAction(action), action);
+    assert.equal(protocol.assertAllowedRemoteAction(action), action);
   }
   for (const action of ['users.sync','device.connect','device.disconnect','device.test','unknown']) {
     assert.throws(() => protocol.assertReadOnlyRemoteAction(action), (error) => error.code === 'REMOTE_ACTION_FORBIDDEN');
