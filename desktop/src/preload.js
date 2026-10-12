@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('amsDesktop', Object.freeze({
   revokeGatewayClient: (clientId) => ipcRenderer.invoke('ams:gateway-revoke', clientId),
   pairRemoteGateway: (code) => ipcRenderer.invoke('ams:remote-pair', code),
   remoteGateways: () => ipcRenderer.invoke('ams:remote-gateways'),
+  trustOfficeKey: (request) => ipcRenderer.invoke('ams:office-key-trust', request),
   remoteCommand: (request) => ipcRenderer.invoke('ams:remote-command', request),
   receiveAttendance: (request) => ipcRenderer.invoke('ams:remote-attendance-receive', request),
   listPendingAttendance: (request) => ipcRenderer.invoke('ams:remote-attendance-pending', request),
