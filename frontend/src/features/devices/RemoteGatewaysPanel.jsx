@@ -166,7 +166,7 @@ export default function RemoteGatewaysPanel() {
       if (action === 'attendance.pull') {
         const summary = result?.result?.summary || {};
         const sync = result?.result?.sync || {};
-        successText = `${device.name}: pulled ${summary.totalRecords ?? sync.fetched ?? 0} record(s), imported ${sync.imported ?? 0}.`;
+        successText = `${device.name}: pulled ${summary.totalRecords ?? sync.fetched ?? 0} record(s), imported ${sync.imported ?? 0} into the office database. This remote PC's attendance was not changed.`;
       } else if (action === 'device.info') {
         const info = result?.info || {};
         successText = `${device.name}: ${info.device_name || info.name || info.model || 'device info received'}.`;
@@ -316,7 +316,7 @@ export default function RemoteGatewaysPanel() {
                           disabled={!!busy}
                           onClick={() => runAction('attendance.pull', device)}
                         >
-                          Pull Logs
+                          Pull to Office
                         </Button>
                         <Button
                           size="xs"
