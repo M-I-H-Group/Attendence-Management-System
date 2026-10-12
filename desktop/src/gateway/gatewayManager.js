@@ -362,6 +362,15 @@ class GatewayManager extends EventEmitter {
       };
     }
 
+    // Preserve the relay's 64 KiB inbound limit without dropping the connection
+    // when a biometric reader returns a large attendance or user record set.
+    if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > 48 * 1024) {
+      payload = {
+        ok: false,
+        error: 'Device returned too many records for one remote response. Narrow the request or use a paginated transfer.',
+        code: 'REMOTE_RESULT_TOO_LARGE',
+      };
+    }
     this._send(this._signed('command.response', {
       requestId,
       action,
