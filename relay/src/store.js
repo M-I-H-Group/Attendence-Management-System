@@ -82,7 +82,12 @@ class RelayStore {
   _save() {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     const temp = this.filePath + '.tmp';
-    fs.writeFileSync(temp, JSON.stringify(this.state, null, 2), 'utf8');
+    fs.writeFileSync(temp, JSON.stringify(this.state, null, 2), {
+      encoding: 'utf8', mode: 0o600,
+    });
+    // writeFileSync keeps permissions of a pre-existing .tmp file; never
+    // let a leftover file make persisted pairing identities world-readable.
+    fs.chmodSync(temp, 0o600);
     fs.renameSync(temp, this.filePath);
   }
 
