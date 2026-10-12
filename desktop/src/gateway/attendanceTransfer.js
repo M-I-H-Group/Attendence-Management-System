@@ -70,6 +70,33 @@ class AttendanceTransfer {
     }
   }
 
+  listReadyTransfers(gatewayId) {
+    const gateway = String(gatewayId || '');
+    this._requireAuthorized(gateway);
+    this._schema();
+    const transfers = this.db.prepare(
+      "SELECT id, device_id, total_records FROM remote_attendance_transfers WHERE gateway_id = ? AND status = 'ready' ORDER BY created_at DESC, id DESC LIMIT 10"
+    ).all(gateway);
+    const validCodes = new Set(this.db.prepare(
+      "SELECT employee_id FROM employees WHERE archived_at IS NULL GROUP BY employee_id HAVING COUNT(*) = 1"
+    ).all().map((row) => String(row.employee_id)));
+    return transfers.map((transfer) => {
+      const staged = this.db.prepare(
+        'SELECT employee_code FROM remote_attendance_staging WHERE transfer_id = ?'
+      ).all(transfer.id);
+      if (staged.length !== transfer.total_records) return null;
+      const matched = staged.filter((row) => validCodes.has(String(row.employee_code))).length;
+      return {
+        transfer_id: transfer.id,
+        gateway_id: gateway,
+        device_id: transfer.device_id,
+        records_ready: staged.length,
+        employee_code_matches: matched,
+        employee_code_unmatched: staged.length - matched,
+      };
+    }).filter(Boolean);
+  }
+
   discardUnconfirmedForGateway(gatewayId) {
     const gateway = String(gatewayId || '');
     this._schema();
@@ -171,7 +198,7 @@ class AttendanceTransfer {
         throw error;
       }
       const knownEmployees = new Set(
-        this.db.prepare("SELECT employee_id FROM employees WHERE archived_at IS NULL").all()
+        this.db.prepare("SELECT employee_id FROM employees WHERE archived_at IS NULL GROUP BY employee_id HAVING COUNT(*) = 1").all()
           .map((employee) => String(employee.employee_id))
       );
       const matched = records.filter((record) => knownEmployees.has(record.employee_code)).length;
