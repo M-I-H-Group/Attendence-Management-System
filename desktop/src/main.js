@@ -274,7 +274,7 @@ async function initializeRuntime() {
     WebSocketImpl: WebSocket,
     identityStore: installationIdentity,
     protocol: gatewayProtocol,
-    trustStore: new GatewayTrustStore(path.join(gatewayRoot, 'office-trust.json')),
+    trustStore: new GatewayTrustStore(path.join(gatewayRoot, 'office-trust.json'), gatewayProtocol),
   });
   remoteGatewayClient.configure({ relayUrl: gatewayConfig.relay_url });
   const { AttendanceTransfer } = require('./gateway/attendanceTransfer');
