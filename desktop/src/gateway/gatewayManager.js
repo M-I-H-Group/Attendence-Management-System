@@ -334,10 +334,15 @@ class GatewayManager extends EventEmitter {
     const deviceId = Number(message.deviceId);
     const reportProgress = (progress) => {
       try {
+        const safeProgress = progress || {};
+        if (Buffer.byteLength(JSON.stringify(safeProgress), 'utf8') > 16 * 1024) {
+          this.logger.warn?.('[Gateway] Oversized progress update omitted.');
+          return;
+        }
         this._send(this._signed('command.progress', {
           requestId,
           action,
-          payload: progress || {},
+          payload: safeProgress,
         }));
       } catch (error) {
         this.logger.warn?.('[Gateway] Unable to report command progress:', error.message);
