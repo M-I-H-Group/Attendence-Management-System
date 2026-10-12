@@ -260,11 +260,10 @@ async function importDeviceUsers(req, res) {
     const { deviceId } = req.params;
     const device = await assertDeviceAccess(req, res, deviceId);
     if (!device) return;
-    const result = await mappingService.importDeviceUsersAsEmployees(deviceId, null);
-    if (!result.success) {
-      return res.status(400).json({ error: result.error });
-    }
-    res.json(result);
+    return res.status(410).json({
+      code: 'BULK_PREVIEW_REQUIRED',
+      error: 'This legacy bulk-import route is disabled. Preview device users and confirm selected employees using /import-users/preview and /import-users/bulk.',
+    });
   } catch (error) {
     console.error('Import device users error:', error);
     res.status(500).json({ error: 'Internal server error' });
