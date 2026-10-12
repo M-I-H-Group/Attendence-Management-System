@@ -307,7 +307,7 @@ export default function RemoteGatewaysPanel() {
       const { imported, duplicate, unmatched } = response.result;
       setMessage({
         type: 'success',
-        text: `Local attendance import: ${imported} new, ${duplicate} already present, ${unmatched} without matching employee codes. No employee profiles were modified.${response.result.recalculation_warning ? ` Attendance recalculation needs review: ${response.result.recalculation_warning}` : ''}`,
+        text: `Local attendance import: ${imported} new, ${duplicate} already present, ${unmatched} without reviewed employee mappings. No employee profiles were modified.${response.result.recalculation_warning ? ` Attendance recalculation needs review: ${response.result.recalculation_warning}` : ''}`,
       });
       if (unmatched === 0) {
         setStagedTransfer(null);
@@ -518,10 +518,60 @@ export default function RemoteGatewaysPanel() {
                       && Number(stagedTransfer.device_id) === Number(device.id) && (
                       <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-3">
                         <p className="text-xs text-emerald-900">
-                          {stagedTransfer.records_ready} records verified and staged locally.
-                          {stagedTransfer.employee_code_matches} match unique active local employee codes.
-                          {stagedTransfer.employee_code_unmatched} remain unmatched.
+                          {stagedTransfer.records_ready} signed records staged locally.
+                          {employeeReview?.reviewed_employees || 0} of {employeeReview?.total_employees || 0}
+                          office employee identities have been reviewed. Unreviewed records will not import.
                         </p>
+                        {employeeReview?.transfer_id === stagedTransfer.transfer_id && (
+                          <div className="my-3 space-y-2 rounded-lg border border-emerald-200 bg-white p-3">
+                            <p className="text-xs font-semibold text-slate-900">
+                              Review the real employee identity for each office code
+                            </p>
+                            <p className="text-xs text-slate-600">
+                              Confirm each person independently against your office records. An identical
+                              code on two computers does not prove that the person is the same.
+                            </p>
+                            {employeeReview.mappings.map((mapping) => (
+                              <div key={mapping.source_employee_code}
+                                className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                                <div className="text-xs">
+                                  <span className="font-mono text-slate-800">{mapping.source_employee_code}</span>
+                                  <span className="ml-2 text-slate-600">
+                                    {mapping.local_employee_name || 'No unique active local employee'}
+                                  </span>
+                                </div>
+                                {mapping.reviewed ? (
+                                  <span className="text-xs font-medium text-emerald-700">Reviewed</span>
+                                ) : (
+                                  <Button size="xs" variant="secondary"
+                                    loading={busy === 'employee.approval'}
+                                    disabled={!!busy || !mapping.local_employee_id}
+                                    onClick={() => approveEmployeeIdentity(mapping.source_employee_code)}>
+                                    Review match
+                                  </Button>
+                                )}
+                              </div>
+                            ))}
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button size="xs" variant="ghost"
+                                disabled={employeeReview.mapping_offset === 0 || !!busy}
+                                onClick={() => loadEmployeeReview(stagedTransfer.transfer_id,
+                                  Math.max(0, employeeReview.mapping_offset - 20))}>
+                                Previous
+                              </Button>
+                              <span className="text-xs text-slate-600">
+                                {employeeReview.mapping_offset + 1}–{Math.min(employeeReview.mapping_offset + 20, employeeReview.total_employees)}
+                                {' '}of {employeeReview.total_employees}
+                              </span>
+                              <Button size="xs" variant="ghost"
+                                disabled={employeeReview.mapping_offset + 20 >= employeeReview.total_employees || !!busy}
+                                onClick={() => loadEmployeeReview(stagedTransfer.transfer_id,
+                                  employeeReview.mapping_offset + 20)}>
+                                Next
+                              </Button>
+                            </div>
+                          </div>
+                        )}
                         <Button
                           size="xs"
                           variant="secondary"
@@ -529,7 +579,7 @@ export default function RemoteGatewaysPanel() {
                           disabled={!!busy}
                           onClick={() => importStagedAttendance(device)}
                         >
-                          Confirm local import
+                          Import reviewed employees
                         </Button>
                       </div>
                     )}
