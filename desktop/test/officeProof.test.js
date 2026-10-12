@@ -111,6 +111,15 @@ test('remote attendance export requires office pin and rejects altered, forged o
       return running;
     }
     assert.deepEqual(await issueResponse({ result: { signed: true } }), { signed: true });
+
+    running = client.command(officeId, 'attendance.export.open', 7, {}, 2000);
+    const unsignedRequest = socket.sent.filter((m) => m.type === 'command.request').at(-1);
+    socket.receive({
+      type: 'command.result', requestId: unsignedRequest.requestId,
+      ok: true, result: { forged: true },
+    });
+    await assert.rejects(running,
+      (error) => error.code === 'OFFICE_RESULT_SIGNATURE_INVALID');
     await assert.rejects(issueResponse({ result: { value: 'tampered' }, signedResult: { value: 'original' } }),
       (error) => error.code === 'OFFICE_RESULT_SIGNATURE_INVALID');
     await assert.rejects(issueResponse({ result: { value: 'attacker' }, privateKeyPem: impostor.privateKeyPem }),
