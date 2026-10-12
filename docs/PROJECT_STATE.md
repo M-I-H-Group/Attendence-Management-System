@@ -2664,3 +2664,8 @@ Operator's sanitized `ams-audit-2026-10-11T17-01-42-974Z.json` on Node v22.23.3 
 - User confirmed frontend lint 0 warnings/0 errors; cleanup functional baseline green on unsupported Node v24.
 - Relay now refuses enrollment of a different office gateway if the persistent store already contains one and restricts initial gateway enrollment to a local socket address. This is an initial identity-pinning defense, NOT complete provisioning: Cloudflare Tunnel forwarding onto 127.0.0.1 makes remote clients appear local to the relay, so local-address checks alone do not prove office ownership. Public tunnel MUST remain closed while secure gateway pre-provisioning/owner approval is implemented.
 - Remote client self-enrollment and one-time pairing are unchanged; pairing request throttling and abuse limits still outstanding. No verified security test run for this change.
+
+### 2026-10-12 — Phase 2A identity provisioning implementation (verification pending)
+- CloudRelayManager now requires the Electron installation's public identity before local relay startup. RelayServer pre-registers this gateway in persistent state and refuses unexpected gateway IDs/keys. This closes the remote-first-registration race for the cloud mode (loopback address checks alone were insufficient behind Cloudflare forwarding).
+- Added gateway ownership persistence/takeover rejection tests and updated cloud lifecycle test fixtures. Existing non-cloud relay constructor retains legacy test behavior pending review; Cloud Relay always passes an approvedGatewayIdentity.
+- No public tunnel enabled, production usage not authorized, and tests after this change have not yet run. Pairing abuse limits, enrollment owner approval, revocation and command permissions remain for Phase 2A/2B.
