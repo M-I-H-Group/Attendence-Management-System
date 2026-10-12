@@ -140,13 +140,11 @@ On the connected office Desktop, **Devices → Device Users → Bulk import to A
 
 For what remains planned (hardware capabilities, historical transfer limits, Node22 packaging and real pilot), see [IoT device feature phases](docs/IOT_DEVICE_FEATURE_PHASES.md). The latest feature changes still require backend tests and frontend lint/build; Node22 release testing is deferred, not waived.
 
-## Hosted Windows-to-Windows remote K40 access (staging)
+## Windows remote K40 sharing with Cloudflare Tunnel
 
-The AMS relay now has a dedicated Railway-ready single-instance Docker deployment (`relay/Dockerfile`, `railway.json`). Hosted startup requires a real persistent volume and an explicitly preapproved office Ed25519 **public** identity; random internet clients cannot provision the office Gateway, and unauthorised client identities are not saved before office approval.
+On the office Windows AMS Desktop open **Devices → Remote Access → Share this office PC** and choose **Enable Remote Sharing**. The first time, paste your company-owned Cloudflare named Tunnel token and a `wss://` public hostname whose origin is `http://127.0.0.1:8787`. AMS starts a loopback-only signed relay and the outbound `cloudflared` connector, stores the token encrypted using Windows safeStorage, checks the public route, and shows a sharing address plus office-approved pairing controls when ready. The remote Windows PC uses the same WSS URL, its own identity and its own SQLite database.
 
-On the office Windows Desktop select **Devices → Remote Access → Share this office PC → Hosted relay**, copy the public provisioning settings to the MIH Group-owned host, and configure its `wss://` address. Remote Windows PCs use the same address and still require office pairing and identity review. No Cloudflare tunnel or public K40 port on the office network is required.
-
-**Code prepared, not deployed:** the connected Railway account currently has no MIH Group team workspace/service. See [Windows hosted relay deployment](docs/HOSTED_RELAY_WINDOWS.md) for required company ownership, secure variables, and two-PC acceptance. User-deferred items are audit logs, 10,000+ event transfers and Linux packaging.
+**No Railway hosting, Linux packaging or public K40 port needed.** The office PC must stay on and AMS Desktop must remain running. Existing signed attendance transfer limits and manual identity review remain in place. See [Cloudflare Tunnel — Windows setup](docs/CLOUDFLARE_TUNNEL_WINDOWS.md). The latest changes still need software tests, Windows installer build and a real two-network K40 pilot before production rollout.
 
 ## Experimental cloud relay pilot verification
 
@@ -157,7 +155,7 @@ node -v
 npm run verify:cloud-relay:pilot
 ```
 
-This runs relay, Desktop and backend tests, frontend lint/build, and validates staged Desktop runtime integrity. For real installers, separately run `npm run release:desktop` on Windows or `npm run release:linux` on Ubuntu x64. No public tunnel or remote WSS service is launched by the preflight command.
+This runs relay, Desktop and backend tests, frontend lint/build, and validates staged Desktop runtime integrity. For Windows installers, use the Windows-only GitHub Actions staging workflow or run `npm run release:desktop` on supported Node 22. No public tunnel or remote WSS service is launched by the preflight command.
 
 A real two-computer, two-network K40 pilot remains mandatory before deployment: [cloud relay pilot acceptance](docs/CLOUD_RELAY_PILOT_ACCEPTANCE.md). Do not merge this experimental branch into `master` or expose a public Cloudflare hostname just because software checks are green.
 
