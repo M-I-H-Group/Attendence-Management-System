@@ -93,14 +93,21 @@ export default function RemoteGatewaysPanel() {
       if (Array.isArray(status?.gateways)) onGateways(status.gateways);
     };
     const onCommandProgress = (progress) => setOperationProgress(progress || null);
+    const onOfficeRevoked = ({ gatewayId }) => {
+      if (!gatewayId) return;
+      setStagedTransfer((current) => current?.gateway_id === gatewayId ? null : current);
+      setMessage({ type: 'error', text: 'Office access was revoked. Unconfirmed attendance staging for that office has been cleared.' });
+    };
 
     socket.on('remote-gateway:list', onGateways);
     socket.on('remote-gateway:status', onStatus);
     socket.on('remote-command:progress', onCommandProgress);
+    socket.on('remote-attendance:revoked', onOfficeRevoked);
     return () => {
       socket.off('remote-gateway:list', onGateways);
       socket.off('remote-gateway:status', onStatus);
       socket.off('remote-command:progress', onCommandProgress);
+      socket.off('remote-attendance:revoked', onOfficeRevoked);
     };
   }, [desktop]);
 
