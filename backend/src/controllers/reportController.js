@@ -435,7 +435,13 @@ async function exportAttendance(req, res) {
     } = range;
 
     const rangeCheck = validateReportRange(effectiveStartDate, effectiveEndDate);
-    if (!rangeCheck.valid) return res.status(400).json({ error: rangeCheck.error });
+    if (!rangeCheck.valid) {
+      return res.status(400).json({
+        error: all === '1'
+          ? `All dates spans ${effectiveStartDate} to ${effectiveEndDate}. ${rangeCheck.error} Select a custom date range to export older history in parts.`
+          : rangeCheck.error,
+      });
+    }
     const volumeCheck = validateReportVolume(effectiveStartDate, effectiveEndDate, { department_id, employee_id });
     if (!volumeCheck.valid) return res.status(413).json({ error: volumeCheck.error });
 
