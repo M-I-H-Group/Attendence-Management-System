@@ -345,3 +345,77 @@ test('relay applies the action-specific deadline to forwarded commands', async (
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('revocation aborts in-flight office results even if the gateway finishes later', async () => {
+  const root = tempRoot();
+  const relay = new RelayServer({
+    host: '127.0.0.1', port: 0,
+    storePath: path.join(root, 'relay-store.json'),
+    logger: { warn() {} },
+  });
+  let gatewaySocket;
+  let clientSocket;
+  try {
+    const address = await relay.start();
+    const url = `ws://127.0.0.1:${address.port}`;
+    const gatewayId = 'inst_' + 'g'.repeat(24);
+    const clientId = 'inst_' + 'c'.repeat(24);
+    const gatewayKeys = keys();
+    const clientKeys = keys();
+    gatewaySocket = await openSocket(url);
+    const gatewayReady = nextMessage(gatewaySocket, (message) => message.type === 'gateway.ready');
+    gatewaySocket.send(JSON.stringify(signed(gatewayKeys.privateKeyPem,
+      'gateway.hello', gatewayId, { payload: { publicKey: gatewayKeys.publicKeyPem } })));
+    await gatewayReady;
+    clientSocket = await openSocket(url);
+    const clientReady = nextMessage(clientSocket, (message) => message.type === 'client.ready');
+    clientSocket.send(JSON.stringify(signed(clientKeys.privateKeyPem,
+      'client.hello', clientId, { payload: { publicKey: clientKeys.publicKeyPem } })));
+    await clientReady;
+    relay.store.authorize(gatewayId, clientId);
+
+    const requestId = crypto.randomUUID();
+    const forwarded = nextMessage(gatewaySocket,
+      (message) => message.type === 'command.forward' && message.requestId === requestId);
+    clientSocket.send(JSON.stringify(signed(clientKeys.privateKeyPem,
+      'command.request', clientId, {
+        gatewayId, requestId, action: 'attendance.export.page',
+        payload: { deviceId: 7, payload: { snapshot_id: 'sample', page_index: 0 } },
+      })));
+    await forwarded;
+    assert.equal(relay.pendingCommands.size, 1);
+
+    const canceled = nextMessage(clientSocket,
+      (message) => message.type === 'command.result'
+        && message.requestId === requestId
+        && message.code === 'GATEWAY_ACCESS_REVOKED');
+    const revoked = nextMessage(gatewaySocket,
+      (message) => message.type === 'pairing.revoked' && message.clientId === clientId);
+    gatewaySocket.send(JSON.stringify(signed(gatewayKeys.privateKeyPem,
+      'pairing.revoke', gatewayId, { payload: { clientId } })));
+    assert.equal((await revoked).revoked, true);
+    await canceled;
+    assert.equal(relay.pendingCommands.size, 0);
+    assert.equal(relay.store.isAuthorized(gatewayId, clientId), false);
+
+    let lateForwarded = false;
+    const countLate = (raw) => {
+      const message = JSON.parse(String(raw));
+      if (message.type === 'command.result' && message.requestId === requestId && message.ok) lateForwarded = true;
+    };
+    clientSocket.on('message', countLate);
+    gatewaySocket.send(JSON.stringify(signed(gatewayKeys.privateKeyPem,
+      'command.response', gatewayId, {
+        requestId, action: 'attendance.export.page',
+        payload: { ok: true, result: { shouldNotArrive: true } },
+      })));
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    clientSocket.off('message', countLate);
+    assert.equal(lateForwarded, false);
+  } finally {
+    try { gatewaySocket?.close(); } catch (_) {}
+    try { clientSocket?.close(); } catch (_) {}
+    await relay.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
