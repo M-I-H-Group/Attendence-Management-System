@@ -363,7 +363,7 @@ export default function RemoteAccessSettings() {
                   <p className="text-xs leading-5 text-slate-600">
                     One-time setup: install cloudflared on this Windows PC, then create a named tunnel in Cloudflare.
                     Set its published service to http://127.0.0.1:8787 and enter its public hostname and tunnel token below.
-                    You do not need Railway or an open K40 port.
+                    No separate hosting server or public K40 port is required.
                   </p>
                   <Input label="Public sharing address" value={cloudUrl}
                     placeholder="wss://attendance.example.com"
