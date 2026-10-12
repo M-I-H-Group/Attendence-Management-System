@@ -66,6 +66,20 @@ function stableStringify(value) {
   return JSON.stringify(stableValue(value));
 }
 
+// Display this SHA-256 fingerprint on the office PC and independently
+// compare it on the remote PC before trusting an untrusted relay key.
+function publicKeyFingerprint(publicKeyPem) {
+  const key = crypto.createPublicKey(publicKeyPem);
+  if (key.asymmetricKeyType !== 'ed25519') {
+    const error = new Error('Office key must use Ed25519.');
+    error.code = 'INVALID_OFFICE_KEY';
+    throw error;
+  }
+  return crypto.createHash('sha256')
+    .update(key.export({ format: 'der', type: 'spki' }))
+    .digest('hex').toUpperCase();
+}
+
 function hashPayload(payload) {
   return crypto.createHash('sha256')
     .update(stableStringify(payload ?? null))
@@ -175,6 +189,7 @@ module.exports = {
   DEFAULT_FUTURE_SKEW_MS,
   stableStringify,
   hashPayload,
+  publicKeyFingerprint,
   canonicalEnvelope,
   signEnvelope,
   verifyEnvelope,
