@@ -55,6 +55,7 @@ export default function RemoteGatewaysPanel() {
   const [message, setMessage] = useState(null);
   const [operationProgress, setOperationProgress] = useState(null);
   const [stagedTransfer, setStagedTransfer] = useState(null);
+  const [employeeReview, setEmployeeReview] = useState(null);
   const [officeKeys, setOfficeKeys] = useState({});
   const [officeFingerprint, setOfficeFingerprint] = useState('');
   const [trustBusy, setTrustBusy] = useState(false);
@@ -101,6 +102,7 @@ export default function RemoteGatewaysPanel() {
     const onOfficeRevoked = ({ gatewayId }) => {
       if (!gatewayId) return;
       setStagedTransfer((current) => current?.gateway_id === gatewayId ? null : current);
+      setEmployeeReview(null);
       setMessage({ type: 'error', text: 'Office access was revoked. Unconfirmed attendance staging for that office has been cleared.' });
     };
 
@@ -167,7 +169,10 @@ export default function RemoteGatewaysPanel() {
           .then((response) => {
             if (!response?.ok || !Array.isArray(response.transfers)) return;
             const recent = response.transfers[0];
-            if (recent) setStagedTransfer(recent);
+            if (recent) {
+              setStagedTransfer(recent);
+              loadEmployeeReview(recent.transfer_id);
+            }
           })
           .catch(() => {});
       }
@@ -232,10 +237,42 @@ export default function RemoteGatewaysPanel() {
     }
   }
 
+  async function loadEmployeeReview(transferId, offset = 0) {
+    if (!window.amsDesktop?.reviewReceivedAttendance) return;
+    const response = await window.amsDesktop.reviewReceivedAttendance({
+      transferId, offset,
+    });
+    if (!response?.ok) {
+      setMessage({ type: 'error', text: response?.error || 'Employee review failed.' });
+      return;
+    }
+    setEmployeeReview(response.preview);
+  }
+
+  async function approveEmployeeIdentity(sourceEmployeeCode) {
+    if (!stagedTransfer) return;
+    setBusy('employee.approval');
+    try {
+      const result = await window.amsDesktop.approveReceivedEmployee({
+        transferId: stagedTransfer.transfer_id,
+        sourceEmployeeCode,
+      });
+      if (result?.canceled) return;
+      if (!result?.ok) throw new Error(result?.error || 'Employee identity approval failed.');
+      await loadEmployeeReview(stagedTransfer.transfer_id, employeeReview?.mapping_offset || 0);
+      setMessage({ type: 'success', text: `Identity reviewed for office employee code ${sourceEmployeeCode}. Other employees must be reviewed separately.` });
+    } catch (error) {
+      setMessage({ type: 'error', text: error.message || 'Employee identity review failed.' });
+    } finally {
+      setBusy('');
+    }
+  }
+
   async function receiveOfficeAttendance(device) {
     setBusy(`attendance.receive:${device.id}`);
     setMessage(null);
     setStagedTransfer(null);
+    setEmployeeReview(null);
     try {
       const response = await window.amsDesktop.receiveAttendance({
         gatewayId: selectedGateway,
@@ -244,9 +281,10 @@ export default function RemoteGatewaysPanel() {
       if (!response?.ok) throw new Error(response?.error || 'Unable to receive office attendance.');
       const result = response.result;
       setStagedTransfer({ ...result, gateway_id: selectedGateway });
+      await loadEmployeeReview(result.transfer_id);
       setMessage({
         type: 'success',
-        text: `${result.records_ready} verified records staged in this computer's SQLite database. ${result.employee_code_matches} employee codes match locally; ${result.employee_code_unmatched} need matching employees before import. No attendance has been inserted yet.`,
+        text: `${result.records_ready} records staged. Review each office-to-local employee mapping below before importing any attendance. Matching employee codes alone are not proof of identity.`,
       });
     } catch (error) {
       setMessage({ type: 'error', text: error.message || 'Unable to receive attendance.' });
@@ -257,9 +295,7 @@ export default function RemoteGatewaysPanel() {
 
   async function importStagedAttendance(device) {
     if (!stagedTransfer || stagedTransfer.device_id !== device.id || stagedTransfer.gateway_id !== selectedGateway) return;
-    if (!window.confirm(
-      `Import verified attendance from ${device.name} into this PC's own database? Only exact local employee-code matches will be imported. Unmatched records will remain staged for review.`
-    )) return;
+    // Electron presents a second, native confirmation after checking the Desktop session.
     setBusy(`attendance.import:${device.id}`);
     setMessage(null);
     try {
@@ -273,7 +309,10 @@ export default function RemoteGatewaysPanel() {
         type: 'success',
         text: `Local attendance import: ${imported} new, ${duplicate} already present, ${unmatched} without matching employee codes. No employee profiles were modified.${response.result.recalculation_warning ? ` Attendance recalculation needs review: ${response.result.recalculation_warning}` : ''}`,
       });
-      if (unmatched === 0) setStagedTransfer(null);
+      if (unmatched === 0) {
+        setStagedTransfer(null);
+        setEmployeeReview(null);
+      }
     } catch (error) {
       setMessage({ type: 'error', text: error.message || 'Attendance import failed.' });
     } finally {
