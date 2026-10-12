@@ -2,6 +2,9 @@ name: AMS Ubuntu Desktop Package
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/ams-ubuntu-desktop
 
 permissions:
   contents: read
