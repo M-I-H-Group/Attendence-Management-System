@@ -97,6 +97,45 @@ class AttendanceTransfer {
     }).filter(Boolean);
   }
 
+  reconcileAuthorizations(authorizedGatewayIds) {
+    // Invoke only after receiving an authoritative gateway.list.result from
+    // the authenticated relay. An offline/stale client must not purge staging.
+    if (!Array.isArray(authorizedGatewayIds)) {
+      throw fail('INVALID_GATEWAY_GRANTS', 'The fresh office authorization list is required.');
+    }
+    const grants = new Set(authorizedGatewayIds);
+    this._schema();
+    const ready = this.db.prepare(
+      "SELECT DISTINCT gateway_id FROM remote_attendance_transfers WHERE status = 'ready'"
+    ).all();
+    const revokedGateways = ready
+      .map((item) => String(item.gateway_id))
+      .filter((id) => !grants.has(id));
+    if (!revokedGateways.length) return { revoked_gateways: [], discarded_transfers: 0 };
+
+    let discardedTransfers = 0;
+    this.db.exec('BEGIN');
+    try {
+      for (const gateway of revokedGateways) {
+        const pending = this.db.prepare(
+          "SELECT id FROM remote_attendance_transfers WHERE gateway_id = ? AND status = 'ready'"
+        ).all(gateway);
+        for (const entry of pending) {
+          this.db.prepare('DELETE FROM remote_attendance_staging WHERE transfer_id = ?')
+            .run(entry.id);
+          this.db.prepare('DELETE FROM remote_attendance_transfers WHERE id = ?')
+            .run(entry.id);
+          discardedTransfers++;
+        }
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return { revoked_gateways: revokedGateways, discarded_transfers: discardedTransfers };
+  }
+
   discardUnconfirmedForGateway(gatewayId) {
     const gateway = String(gatewayId || '');
     this._schema();
