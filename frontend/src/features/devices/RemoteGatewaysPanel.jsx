@@ -154,7 +154,18 @@ export default function RemoteGatewaysPanel() {
     setOperationProgress(null);
     setStagedTransfer(null);
     setMessage(null);
-    if (selected?.online) loadRemoteDevices();
+    if (selected?.online) {
+      loadRemoteDevices();
+      if (window.amsDesktop.listPendingAttendance) {
+        window.amsDesktop.listPendingAttendance({ gatewayId: selectedGateway })
+          .then((response) => {
+            if (!response?.ok || !Array.isArray(response.transfers)) return;
+            const recent = response.transfers[0];
+            if (recent) setStagedTransfer(recent);
+          })
+          .catch(() => {});
+      }
+    }
   }, [selectedGateway, selected?.online]);
 
   async function runAction(action, device) {
@@ -402,7 +413,8 @@ export default function RemoteGatewaysPanel() {
                       <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-3">
                         <p className="text-xs text-emerald-900">
                           {stagedTransfer.records_ready} records verified and staged locally.
-                          Only {stagedTransfer.employee_code_matches} currently match local employee codes.
+                          {stagedTransfer.employee_code_matches} match unique active local employee codes.
+                          {stagedTransfer.employee_code_unmatched} remain unmatched.
                         </p>
                         <Button
                           size="xs"
