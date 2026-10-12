@@ -163,22 +163,13 @@ export default function RemoteGatewaysPanel() {
     try {
       const result = await remoteCommand(action, device.id);
       let successText;
-      if (action === 'device.test') {
-        const test = result?.result || {};
-        successText = `${device.name}: handshake OK${test.latency_ms != null ? ` · ${test.latency_ms} ms` : ''}.`;
-      } else if (action === 'attendance.pull') {
+      if (action === 'attendance.pull') {
         const summary = result?.result?.summary || {};
         const sync = result?.result?.sync || {};
         successText = `${device.name}: pulled ${summary.totalRecords ?? sync.fetched ?? 0} record(s), imported ${sync.imported ?? 0}.`;
       } else if (action === 'device.info') {
         const info = result?.info || {};
         successText = `${device.name}: ${info.device_name || info.name || info.model || 'device info received'}.`;
-      } else if (action === 'users.sync') {
-        const rows = Array.isArray(result?.result) ? result.result : [];
-        const failures = rows.filter((item) => item.success === false);
-        successText = failures.length > 0
-          ? `${device.name}: synchronized ${rows.length - failures.length}/${rows.length} mapped employee(s); ${failures.length} failed.`
-          : `${device.name}: synchronized ${rows.length} mapped employee(s).`;
       } else {
         successText = `${device.name}: remote ${action.split('.')[1]} completed.`;
       }
@@ -210,22 +201,6 @@ export default function RemoteGatewaysPanel() {
       setMessage({ type: 'error', text: error.message || 'Unable to read office device users.' });
     } finally {
       setLoadingUsers(false);
-    }
-  }
-
-  async function syncMappedUsers(device) {
-    if (!window.confirm(`Synchronize every mapped AMS employee to ${device.name}?`)) return;
-    await runAction('users.sync', device);
-    if (Number(usersDeviceId) === Number(device.id)) {
-      setLoadingUsers(true);
-      try {
-        const result = await remoteCommand('users.list', device.id);
-        setRemoteUsers(result?.users || []);
-      } catch {
-        // The sync result remains authoritative even if the follow-up refresh fails.
-      } finally {
-        setLoadingUsers(false);
-      }
     }
   }
 
@@ -328,29 +303,11 @@ export default function RemoteGatewaysPanel() {
                         <Button
                           size="xs"
                           variant="secondary"
-                          loading={busy === `device.test:${device.id}`}
-                          disabled={!!busy}
-                          onClick={() => runAction('device.test', device)}
-                        >
-                          Test
-                        </Button>
-                        <Button
-                          size="xs"
-                          variant="secondary"
                           loading={busy === `device.info:${device.id}`}
                           disabled={!!busy}
                           onClick={() => runAction('device.info', device)}
                         >
                           Info
-                        </Button>
-                        <Button
-                          size="xs"
-                          variant="secondary"
-                          loading={busy === `device.connect:${device.id}`}
-                          disabled={!!busy}
-                          onClick={() => runAction('device.connect', device)}
-                        >
-                          Connect
                         </Button>
                         <Button
                           size="xs"
@@ -370,15 +327,6 @@ export default function RemoteGatewaysPanel() {
                         >
                           {Number(usersDeviceId) === Number(device.id) ? 'Hide Users' : 'Users'}
                         </Button>
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          loading={busy === `device.disconnect:${device.id}`}
-                          disabled={!!busy}
-                          onClick={() => runAction('device.disconnect', device)}
-                        >
-                          Disconnect
-                        </Button>
                       </div>
                     </div>
 
@@ -396,15 +344,6 @@ export default function RemoteGatewaysPanel() {
                             <p className="text-sm font-semibold text-slate-900">Device users</p>
                             <p className="mt-1 text-xs text-slate-500">Read-only terminal inventory from the office K40.</p>
                           </div>
-                          <Button
-                            size="xs"
-                            variant="secondary"
-                            loading={busy === `users.sync:${device.id}`}
-                            disabled={!!busy || loadingUsers}
-                            onClick={() => syncMappedUsers(device)}
-                          >
-                            Sync all mapped employees
-                          </Button>
                         </div>
 
                         {loadingUsers ? (
@@ -444,8 +383,7 @@ export default function RemoteGatewaysPanel() {
           )}
 
           <p className="text-xs leading-5 text-slate-500">
-            Remote Pull Logs executes on the office Gateway and updates that office AMS database.
-            It does not copy the office attendance database to this remote computer.
+            Remote Pull Logs updates attendance on the office PC. This remote PC keeps its own database; receiving a sync summary does not import those records locally.
           </p>
         </div>
       )}
