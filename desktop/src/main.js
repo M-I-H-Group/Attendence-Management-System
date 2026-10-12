@@ -27,6 +27,8 @@ let gatewayConfigStore = null;
 let gatewayManager = null;
 let remoteGatewayClient = null;
 let cloudRelayManager = null;
+let cloudflareTunnelManager = null;
+let tunnelTokenStore = null;
 let installationIdentity = null;
 let gatewayProtocol = null;
 let attendanceTransfer = null;
@@ -240,6 +242,8 @@ async function initializeRuntime() {
   const { GatewayTrustStore } = require('./gateway/gatewayTrustStore');
   const { RelayServer } = require(relaySrcPath('server.js'));
   const { CloudRelayManager } = require('./gateway/cloudRelayManager');
+  const { CloudflareTunnelManager } = require('./gateway/cloudflareTunnelManager');
+  const { TunnelTokenStore } = require('./gateway/tunnelTokenStore');
   const { executeRemoteDeviceCommand } = requireBackend('services', 'device', 'remoteCommandService');
   const WebSocket = require('ws');
 
@@ -303,6 +307,22 @@ async function initializeRuntime() {
     approvedGatewayIdentity: installationIdentity.publicIdentity(),
     relayStorePath: path.join(gatewayRoot, 'cloud-relay-store.json'),
   });
+  cloudflareTunnelManager = new CloudflareTunnelManager();
+  tunnelTokenStore = new TunnelTokenStore({
+    filePath: path.join(gatewayRoot, 'cloudflare-token.enc.json'),
+    protect: (value) => {
+      if (!safeStorage.isEncryptionAvailable()) {
+        throw new Error('Windows encrypted credential storage is unavailable.');
+      }
+      return safeStorage.encryptString(value);
+    },
+    unprotect: (encrypted) => {
+      if (!safeStorage.isEncryptionAvailable()) {
+        throw new Error('Windows encrypted credential storage is unavailable.');
+      }
+      return safeStorage.decryptString(encrypted);
+    },
+  });
 
   const forwardEvent = (event, data) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -339,6 +359,7 @@ async function initializeRuntime() {
     forwardEvent('remote-attendance:revoked', { gatewayId });
   });
   cloudRelayManager.on('status', (status) => forwardEvent('cloud-relay:status', status));
+  cloudflareTunnelManager.on('status', (status) => forwardEvent('cloudflare-tunnel:status', status));
 }
 
 async function applyGatewayRuntimeConfig(config) {
@@ -392,6 +413,8 @@ function registerIpc() {
     gateway: gatewayManager?.getStatus?.() || null,
     remote: remoteGatewayClient?.getStatus?.() || null,
     cloudRelay: cloudRelayManager?.getStatus?.() || null,
+    cloudflareTunnel: cloudflareTunnelManager?.getStatus?.() || null,
+    cloudflareTokenConfigured: tunnelTokenStore?.hasToken?.() === true,
   }));
 
   ipcMain.handle('ams:gateway-config', async (event, patch = {}) => {
@@ -424,55 +447,70 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('ams:cloud-relay-start', async (event, publicUrl) => {
-    if (!cloudRelayManager || !gatewayConfigStore) return { ok: false, error: 'Cloud relay unavailable.' };
+  ipcMain.handle('ams:cloud-relay-start', async (event, request = {}) => {
+    if (!cloudRelayManager || !gatewayConfigStore || !cloudflareTunnelManager || !tunnelTokenStore) {
+      return { ok: false, error: 'Cloudflare sharing is unavailable.' };
+    }
     const previous = gatewayConfigStore.read();
     let localStarted = false;
+    let tunnelStarted = false;
     try {
       requireAttendanceUser(event);
-      if (process.env.AMS_ENABLE_EXPERIMENTAL_CLOUD_RELAY !== '1') {
-        throw new Error('Cloud sharing is disabled until the public-relay security review is complete.');
-      }
-      const url = require('./gateway/configStore').sanitizeRelayUrl(publicUrl);
-      if (!url.startsWith('wss://')) throw new Error('Cloud relay requires a secure wss:// hostname.');
+      const { publicTunnelUrl } = require('./gateway/cloudflareTunnelManager');
+      const url = publicTunnelUrl(typeof request === 'string' ? request : request.publicUrl);
+      const newToken = typeof request === 'object' ? String(request.token || '').trim() : '';
       if (previous.gateway_enabled && !previous.cloud_relay_enabled) {
-        throw new Error('Turn off existing device sharing before switching modes.');
+        throw new Error('Turn off the other office-sharing mode before enabling Cloudflare.');
       }
-      const status = await cloudRelayManager.start();
+      if (newToken) tunnelTokenStore.save(newToken);
+      const token = tunnelTokenStore.read();
+      if (!token) throw new Error('Paste the tunnel token from Cloudflare to enable remote sharing.');
+      const local = await cloudRelayManager.start();
       localStarted = true;
+      await cloudflareTunnelManager.stop();
+      await cloudflareTunnelManager.start({ token, publicUrl: url });
+      tunnelStarted = true;
       const config = gatewayConfigStore.write({
         cloud_relay_enabled: true, cloud_relay_url: url,
-        gateway_enabled: true,
-        relay_url: status.local_url,
+        gateway_enabled: true, relay_url: local.local_url,
       });
       await applyGatewayRuntimeConfig(config);
-      return { ok: true, status, config, remote_url: url };
+      return {
+        ok: true, config, status: cloudRelayManager.getStatus(),
+        tunnel: cloudflareTunnelManager.getStatus(), remote_url: url,
+      };
     } catch (error) {
+      if (tunnelStarted || cloudflareTunnelManager?.child) {
+        try { await cloudflareTunnelManager.stop(); } catch (_) {}
+      }
       try {
         gatewayConfigStore.write(previous);
         await applyGatewayRuntimeConfig(previous);
       } catch (rollbackError) {
-        console.warn('[AMS Desktop] Cloud sharing rollback failed:', rollbackError.message);
+        console.warn('[AMS Desktop] Sharing rollback failed:', rollbackError.message);
       }
       if (localStarted && !previous.cloud_relay_enabled) {
-        try { await cloudRelayManager.stop(); } catch (stopError) {
-          console.warn('[AMS Desktop] Cloud relay cleanup failed:', stopError.message);
-        }
+        try { await cloudRelayManager.stop(); } catch (_) {}
       }
-      return { ok: false, error: error.message || 'Could not start cloud sharing.' };
+      return { ok: false, error: error.message || 'Unable to enable Cloudflare sharing.' };
     }
   });
 
   ipcMain.handle('ams:cloud-relay-stop', async (event) => {
-    if (!cloudRelayManager || !gatewayConfigStore) return { ok: false, error: 'Cloud relay unavailable.' };
+    if (!cloudRelayManager || !gatewayConfigStore || !cloudflareTunnelManager) {
+      return { ok: false, error: 'Cloudflare sharing unavailable.' };
+    }
     try {
       requireAttendanceUser(event);
-      const config = gatewayConfigStore.write({cloud_relay_enabled: false, gateway_enabled: false, relay_url: ''});
+      await cloudflareTunnelManager.stop();
+      const config = gatewayConfigStore.write({
+        cloud_relay_enabled: false, gateway_enabled: false, relay_url: '',
+      });
       await applyGatewayRuntimeConfig(config);
       const status = await cloudRelayManager.stop();
-      return { ok: true, status, config };
+      return { ok: true, status, config, tunnel: cloudflareTunnelManager.getStatus() };
     } catch (error) {
-      return { ok: false, error: error.message || 'Could not stop cloud sharing.' };
+      return { ok: false, error: error.message || 'Could not stop remote sharing.' };
     }
   });
 
@@ -736,17 +774,19 @@ function registerIpc() {
 async function startDesktopGatewayRuntime() {
   if (!gatewayConfigStore || !gatewayManager || !remoteGatewayClient) return;
   let config = gatewayConfigStore.read();
-  if (config.cloud_relay_enabled && process.env.AMS_ENABLE_EXPERIMENTAL_CLOUD_RELAY !== '1') {
-    console.warn('[AMS Desktop] Experimental cloud sharing disabled: startup requires explicit opt-in.');
-    return;
-  }
-
-  if (process.env.AMS_ENABLE_EXPERIMENTAL_CLOUD_RELAY === '1' && config.cloud_relay_enabled) {
+  if (config.cloud_relay_enabled) {
     try {
+      const { publicTunnelUrl } = require('./gateway/cloudflareTunnelManager');
+      const publicUrl = publicTunnelUrl(config.cloud_relay_url);
+      const token = tunnelTokenStore?.read();
+      if (!token) throw new Error('Encrypted Cloudflare token is missing.');
       const status = await cloudRelayManager.start();
-      config = gatewayConfigStore.write({ gateway_enabled: true, relay_url: status.local_url });
+      await cloudflareTunnelManager.start({ token, publicUrl });
+      config = { ...config, gateway_enabled: true, relay_url: status.local_url };
     } catch (error) {
-      console.warn('[AMS Desktop] Cloud relay startup failed:', error.message);
+      console.warn('[AMS Desktop] Cloudflare sharing did not start:', error.message);
+      try { await cloudflareTunnelManager?.stop?.(); } catch (_) {}
+      try { await cloudRelayManager?.stop?.(); } catch (_) {}
       return;
     }
   }
@@ -804,6 +844,9 @@ async function shutdownRuntime() {
   }
   try { await remoteGatewayClient?.stop?.(); } catch (error) {
     console.warn('[AMS Desktop] Remote client shutdown failed:', error.message);
+  }
+  try { await cloudflareTunnelManager?.stop?.(); } catch (error) {
+    console.warn('[AMS Desktop] Cloudflare tunnel shutdown failed:', error.message);
   }
   try { await cloudRelayManager?.stop?.(); } catch (error) {
     console.warn('[AMS Desktop] Cloud relay shutdown failed:', error.message);
