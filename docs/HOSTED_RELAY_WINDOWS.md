@@ -14,7 +14,7 @@ Hosted relay (Railway, TLS endpoint; stores only approved PUBLIC identities and 
 Remote Windows AMS Desktop (separate SQLite DB; manual employee review before importing)
 ```
 
-The relay **never** receives K40 network access, fingerprint templates, attendance DB files, private keys, or SQL credentials.
+The relay **never** receives K40 network access, fingerprint templates, attendance DB files, private keys, or SQL credentials. **Important:** it *does forward* attendance-event payloads in memory, so the hosting provider can potentially observe those payloads. WSS protects network transport; Ed25519 signatures authenticate office messages, but this design does **not** provide end-to-end encryption against the host itself. Use a trusted, MIH Group-controlled hosting account and review data-processing/privacy requirements before live use.
 
 ## Hosted setup (Railway team project)
 
