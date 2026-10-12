@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('amsDesktop', Object.freeze({
   getDeviceStatuses: () => ipcRenderer.invoke('ams:device-statuses'),
   gatewayStatus: () => ipcRenderer.invoke('ams:gateway-status'),
   updateGatewayConfig: (config) => ipcRenderer.invoke('ams:gateway-config', config),
+  cloudRelayStart: (publicUrl) => ipcRenderer.invoke('ams:cloud-relay-start', publicUrl),
+  cloudRelayStop: () => ipcRenderer.invoke('ams:cloud-relay-stop'),
   privateRelayStatus: () => ipcRenderer.invoke('ams:private-relay-status'),
   startPrivateRelay: () => ipcRenderer.invoke('ams:private-relay-start'),
   stopPrivateRelay: () => ipcRenderer.invoke('ams:private-relay-stop'),
