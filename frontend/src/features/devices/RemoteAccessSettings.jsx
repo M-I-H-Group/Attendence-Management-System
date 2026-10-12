@@ -397,7 +397,20 @@ export default function RemoteAccessSettings() {
                     )}
                   </div>
 
-                  {pairing?.code && (
+                  {gateway?.public_key_fingerprint && (
+                     <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
+                       <p className="text-xs font-semibold text-blue-950">Office identity fingerprint</p>
+                       <p className="mt-1 break-all font-mono text-xs text-blue-950 select-all">
+                         {gateway.public_key_fingerprint}
+                       </p>
+                       <p className="mt-1 text-xs text-blue-800">
+                         Give this fingerprint directly to the person at the remote computer.
+                         They must verify it before importing attendance.
+                       </p>
+                     </div>
+                   )}
+
+                   {pairing?.code && (
                     <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-4">
                       <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Pairing code</p>
                       <p className="mt-1 font-mono text-2xl font-bold tracking-[0.2em] text-blue-950">{pairing.code}</p>
