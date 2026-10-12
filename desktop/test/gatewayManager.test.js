@@ -214,3 +214,27 @@ test('gateway drops oversized progress without interrupting the final command re
     await manager.stop();
   }
 });
+
+test('office reconnect clears approvals and codes belonging to the closed socket', async () => {
+  FakeWebSocket.instances = [];
+  const manager = new GatewayManager({
+    WebSocketImpl: FakeWebSocket, identityStore: identityStore(), protocol,
+    logger: { warn() {} }, async executor() { return {}; },
+  });
+  manager.configure({ gateway_enabled: true, relay_url: 'wss://relay.example.com' });
+  try {
+    await manager.start();
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.receive({ type: 'gateway.ready' });
+    socket.receive({ type: 'pairing.approval-request', clientId: 'inst_' + 'c'.repeat(24) });
+    socket.receive({ type: 'pairing.code', code: '12345678', expiresAt: new Date().toISOString() });
+    await waitFor(() => manager.getStatus().pending_pairings.length === 1);
+    assert.ok(manager.getStatus().pairing);
+    socket.emit('close');
+    assert.equal(manager.getStatus().pending_pairings.length, 0);
+    assert.equal(manager.getStatus().pairing, null);
+  } finally {
+    await manager.stop();
+  }
+});
