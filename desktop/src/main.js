@@ -521,6 +521,10 @@ function registerIpc() {
 async function startDesktopGatewayRuntime() {
   if (!gatewayConfigStore || !gatewayManager || !remoteGatewayClient) return;
   let config = gatewayConfigStore.read();
+  if (config.cloud_relay_enabled && process.env.AMS_ENABLE_EXPERIMENTAL_CLOUD_RELAY !== '1') {
+    console.warn('[AMS Desktop] Experimental cloud sharing disabled: startup requires explicit opt-in.');
+    return;
+  }
 
   if (process.env.AMS_ENABLE_EXPERIMENTAL_CLOUD_RELAY === '1' && config.cloud_relay_enabled) {
     try {
