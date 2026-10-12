@@ -166,6 +166,8 @@ test('office access revocation blocks local import and removes unconfirmed stage
   });
   const received = await transfer.receive(gatewayId, 7);
   assert.equal(received.records_ready, 2);
+  transfer.approveMatchingEmployee(received.transfer_id, 'KNOWN', 1);
+  assert.equal(transfer.previewImport(received.transfer_id).reviewed_employees, 1);
   authorized = false;
   assert.throws(() => transfer.importConfirmed(received.transfer_id),
     (error) => error.code === 'GATEWAY_ACCESS_REVOKED');
