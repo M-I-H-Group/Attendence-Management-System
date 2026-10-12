@@ -32,10 +32,39 @@ Write-Host ('Role: ' + $Side)
 Write-Host ('Disposable database: ' + $db)
 Write-Host 'Close the other AMS backend before switching Source/Destination.' -ForegroundColor Yellow
 Write-Host 'Start the separate Vite frontend from this worktree using npm.cmd --prefix frontend run dev.' -ForegroundColor Yellow
+Write-Host 'A temporary test admin will be bootstrapped only if this database has no auth user.' -ForegroundColor Yellow
+Write-Host 'If this database already has an admin, entering a new bootstrap password does NOT reset it.' -ForegroundColor Yellow
+
+# Capture a fresh, synthetic acceptance password at the terminal. Do NOT read
+# backend/.env, reuse a real office credential or place a password in CLI args.
+# dotenv does not overwrite existing process.env values. This child-only scope
+# takes precedence over any existing backend/.env bootstrap identity.
+$securePassword = Read-Host -Prompt ('Temporary ' + $Side + ' admin password (8-256 characters; not echoed)') -AsSecureString
+if ($null -eq $securePassword) { throw 'Password entry required.' }
+$ptr = [IntPtr]::Zero
+try {
+  $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($securePassword)
+  $plainPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
+  if ($plainPassword.Length -lt 8 -or $plainPassword.Length -gt 256) {
+    throw 'Temporary password must be 8-256 characters. No backend started.'
+  }
+  $priorAdminPassword = [Environment]::GetEnvironmentVariable('AUTH_ADMIN_PASSWORD', 'Process')
+  $priorAdminUsername = [Environment]::GetEnvironmentVariable('AUTH_ADMIN_USERNAME', 'Process')
+  $env:AUTH_ADMIN_PASSWORD = $plainPassword
+  $env:AUTH_ADMIN_USERNAME = 'admin'
+  $plainPassword = $null
+} finally {
+  if ($ptr -ne [IntPtr]::Zero) {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+  }
+  $securePassword.Dispose()
+}
 Push-Location $repo
 try {
   npm.cmd --prefix backend start
   if ($LASTEXITCODE -ne 0) { throw 'Backend exited unexpectedly.' }
 } finally {
   Pop-Location
+  [Environment]::SetEnvironmentVariable('AUTH_ADMIN_PASSWORD', $priorAdminPassword, 'Process')
+  [Environment]::SetEnvironmentVariable('AUTH_ADMIN_USERNAME', $priorAdminUsername, 'Process')
 }
