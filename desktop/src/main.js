@@ -284,6 +284,7 @@ async function initializeRuntime() {
     command: (gatewayId, action, deviceId, payload = {}) =>
       remoteGatewayClient.command(gatewayId, action, deviceId, payload),
     duplicateGapMs: () => getDuplicatePunchGapMs(getCachedSettings()),
+    localTimezone: () => getCachedSettings().timezone,
     // Fail closed during disconnects; a cached staged snapshot is not proof of
     // continuing office authorization.
     isAuthorizedGateway: (gatewayId) => {
