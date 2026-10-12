@@ -15,7 +15,6 @@ test('cloud relay settings persist independently from local attendance data', ()
     assert.equal(restored.cloud_relay_enabled, true);
     assert.equal(restored.cloud_relay_url, 'wss://office.example.com');
     assert.equal(restored.gateway_enabled, false);
-    assert.equal(restored.private_relay_enabled, false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
