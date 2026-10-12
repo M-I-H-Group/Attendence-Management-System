@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const { findNearDuplicate } = require('./attendanceDuplicatePolicy');
 
 const MAX_RECORDS = 10000;
 const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
@@ -53,7 +54,7 @@ function verifyPage(page, meta, index) {
 }
 
 class AttendanceTransfer {
-  constructor({ db, command, isAuthorizedGateway } = {}) {
+  constructor({ db, command, isAuthorizedGateway, duplicateGapMs = () => 0 } = {}) {
     if (!db?.exec || !db?.prepare || typeof command !== 'function'
       || typeof isAuthorizedGateway !== 'function') {
       throw new Error('Local SQLite, remote command client, and gateway authorization check are required.');
@@ -61,6 +62,8 @@ class AttendanceTransfer {
     this.db = db;
     this.command = command;
     this.isAuthorizedGateway = isAuthorizedGateway;
+    if (typeof duplicateGapMs !== 'function') throw new Error('Local duplicate interval provider is required.');
+    this.duplicateGapMs = duplicateGapMs;
     this.schemaReady = false;
   }
 
@@ -414,11 +417,18 @@ class AttendanceTransfer {
             outcome = 'unmatched';
           } else {
             const localEmployeeId = approved.id;
-            const existing = this.db.prepare(`SELECT id FROM attendance_records
+            const exact = this.db.prepare(`SELECT id FROM attendance_records
               WHERE employee_id = ? AND check_time = ? AND check_type = ? AND is_overtime = ? LIMIT 1`
             ).get(localEmployeeId, record.check_time, record.check_type, record.is_overtime);
-            if (existing) {
-              attendanceId = existing.id;
+            // Use the destination AMS duplicate-punch configuration, just as
+            // local device synchronization does. Never rely on the PC's OS timezone.
+            const gapMs = this.duplicateGapMs();
+            const near = exact ? null : findNearDuplicate(this.db, {
+              employeeId: localEmployeeId, checkTime: record.check_time,
+              checkType: record.check_type, gapMs,
+            });
+            if (exact || near) {
+              attendanceId = (exact || near).id;
               outcome = 'duplicate';
             } else {
               const remoteIngestKey = digest(['ams-remote-v1', transfer.gateway_id, record.source_event_key]);
