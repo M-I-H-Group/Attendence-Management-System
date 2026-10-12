@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { createRuntimeManifest, checkRuntimeManifest } = require('./runtimeIntegrity');
 
 const desktopRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(desktopRoot, '..');
@@ -61,7 +62,9 @@ const manifest = {
   relay_source: 'relay/src',
   contains_database: false,
   contains_env: false,
+  ...createRuntimeManifest(runtimeRoot, desktopRoot),
 };
+checkRuntimeManifest(runtimeRoot, manifest);
 fs.writeFileSync(
   path.join(runtimeRoot, 'runtime-manifest.json'),
   JSON.stringify(manifest, null, 2) + '\n',
