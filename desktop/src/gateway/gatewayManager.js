@@ -50,6 +50,8 @@ class GatewayManager extends EventEmitter {
       relay_url: this.config.relay_url,
       gateway_id: identity?.installationId || null,
       public_key: identity?.publicKeyPem || null,
+      public_key_fingerprint: identity?.publicKeyPem
+        ? this.protocol.publicKeyFingerprint(identity.publicKeyPem) : null,
       reconnect_attempt: this.reconnectAttempt,
       last_connected_at: this.lastConnectedAt,
       last_activity_at: this.lastActivityAt,
