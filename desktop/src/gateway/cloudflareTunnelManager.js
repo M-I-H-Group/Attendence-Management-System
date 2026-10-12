@@ -22,7 +22,7 @@ function probeHealth(url, timeoutMs = 4000) {
     const uri = publicTunnelUrl(url).replace(/^wss:/, 'https:') + '/health';
     const req = https.get(uri, { timeout: timeoutMs }, (response) => {
       let body = '';
-      response.on('data', (chunk) => { body += chunk.toString().slice(0, 512); });
+      response.on('data', (chunk) => { body = (body + chunk.toString()).slice(0, 512); });
       response.on('end', () => {
         try {
           const data = JSON.parse(body);
@@ -99,6 +99,9 @@ class CloudflareTunnelManager extends EventEmitter {
       // A process existing is not proof the Cloudflare hostname works.
       // Test the public route until it reports the AMS local relay.
       await this.check();
+      if (!this.child || this.state === 'error') {
+        throw new Error(this.error || 'Cloudflare Tunnel could not be started.');
+      }
       if (this.child) {
         this.poll = setInterval(() => this.check().catch(() => {}), 10000);
         this.poll.unref?.();
@@ -110,7 +113,7 @@ class CloudflareTunnelManager extends EventEmitter {
         this.child = null;
         child.kill();
       }
-      this._state('error', 'Could not launch Cloudflare Tunnel.');
+      this._state('error', error.message || 'Could not launch Cloudflare Tunnel.');
       throw error;
     }
   }
