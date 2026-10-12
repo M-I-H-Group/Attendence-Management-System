@@ -1,4 +1,6 @@
 const deviceRepository = require('../../repositories/deviceRepository');
+const { AttendanceExportService } = require('./attendanceExportService');
+const attendanceExports = new AttendanceExportService();
 const connectionManager = require('./connectionManager');
 const syncService = require('./syncService');
 const deviceMapping = require('./deviceMapping');
@@ -24,7 +26,11 @@ function requireDevice(deviceId) {
   return { id, device };
 }
 
-async function executeRemoteDeviceCommand({ action, deviceId, payload = {}, onProgress } = {}) {
+async function executeRemoteDeviceCommand({ action, deviceId, payload = {}, clientId, onProgress } = {}) {
+  if (['attendance.export.open', 'attendance.export.page', 'attendance.export.close'].includes(action)) {
+    const { id } = requireDevice(deviceId);
+    return attendanceExports.execute({ action, deviceId: id, clientId, payload });
+  }
   if (action === 'devices.list') {
     const devices = deviceRepository.list().map((device) => ({
       ...device,
