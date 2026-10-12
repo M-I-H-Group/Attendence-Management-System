@@ -591,6 +591,9 @@ class RelayServer {
         result: response.result ?? null,
         error: response.error || null,
         code: response.code || null,
+        // Preserve original signed gateway envelope. The relay cannot
+        // rewrite its bytes without breaking Ed25519 verification.
+        officeProof: message,
       });
       return;
     }
