@@ -29,6 +29,7 @@
     "relay:dev": "npm --prefix relay start",
     "verify:remote": "npm run verify:desktop && npm run relay:check",
     "verify:all": "npm run verify:remote && npm run bridge:check",
+    "verify:cloud-relay:pilot": "node scripts/verify-cloud-relay-pilot.mjs",
     "release:bridge": "npm run bridge:installer",
     "release:web": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-web-release.ps1",
     "release:relay": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-relay-release.ps1",
