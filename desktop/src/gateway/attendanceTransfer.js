@@ -397,6 +397,8 @@ class AttendanceTransfer {
     if (digest(verificationRows) !== transfer.snapshot_hash) {
       throw fail('TRANSFER_SNAPSHOT_MISMATCH', 'Staged attendance records failed the integrity check.');
     }
+    // Freeze the destination setting for this whole atomic import.
+    const gapMs = this.duplicateGapMs();
     const result = { imported: 0, duplicate: 0, unmatched: 0, affectedRecords: [] };
     this.db.exec('BEGIN');
     try {
@@ -422,7 +424,6 @@ class AttendanceTransfer {
             ).get(localEmployeeId, record.check_time, record.check_type, record.is_overtime);
             // Use the destination AMS duplicate-punch configuration, just as
             // local device synchronization does. Never rely on the PC's OS timezone.
-            const gapMs = this.duplicateGapMs();
             const near = exact ? null : findNearDuplicate(this.db, {
               employeeId: localEmployeeId, checkTime: record.check_time,
               checkType: record.check_type, gapMs,
