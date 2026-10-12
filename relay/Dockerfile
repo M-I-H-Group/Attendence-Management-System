@@ -1,4 +1,4 @@
-FROM node:22.16.0-alpine
+FROM node:22-alpine
 
 ENV NODE_ENV=production
 WORKDIR /srv/ams
