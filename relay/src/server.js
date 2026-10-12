@@ -655,38 +655,23 @@ class RelayServer {
 }
 
 if (require.main === module) {
-  let relay;
-  try {
-    const hosted = process.env.AMS_RELAY_MODE === 'hosted';
-    if (!hosted && process.env.AMS_RELAY_MODE && process.env.AMS_RELAY_MODE !== 'local') {
-      throw new Error('Unsupported AMS_RELAY_MODE.');
-    }
-    const config = hosted
-      ? require('./hostedConfig').hostedConfig()
-      : {
-        host: '127.0.0.1',
-        port: Number(process.env.PORT || 8787),
-        storePath: process.env.AMS_RELAY_STORE || path.resolve(__dirname, '../data/relay-store.json'),
-      };
-    // The local development/office relay cannot opt into an internet-facing
-    // bind through HOST alone. Only hostedConfig may select a public listener.
-    if (!hosted && process.env.HOST && !['127.0.0.1', 'localhost', '::1'].includes(process.env.HOST)) {
-      throw new Error('A non-loopback listener requires AMS_RELAY_MODE=hosted.');
-    }
-    relay = new RelayServer(config);
-    relay.start()
-      .then((address) => {
-        console.log(`AMS Device Relay ready on ${address.host}:${address.port} (${hosted ? 'hosted' : 'local'} mode)`);
-      })
-      .catch((error) => {
-        console.error('Relay startup failed:', error.message);
-        process.exitCode = 1;
-      });
-  } catch (error) {
-    console.error('Relay configuration rejected:', error.message);
+  // This standalone relay is local-only. Cloudflare publishes it through
+  // an outbound connector managed by the office AMS Desktop.
+  const host = '127.0.0.1';
+  if (process.env.HOST && !['127.0.0.1', 'localhost', '::1'].includes(process.env.HOST)) {
+    console.error('The AMS relay cannot listen on a public network interface.');
     process.exitCode = 1;
-  }
-  if (relay) {
+  } else {
+    const relay = new RelayServer({
+      host, port: Number(process.env.PORT || 8787),
+      storePath: process.env.AMS_RELAY_STORE || path.resolve(__dirname, '../data/relay-store.json'),
+    });
+    relay.start().then((address) => {
+      console.log(`AMS local relay listening at ws://127.0.0.1:${address.port}`);
+    }).catch((error) => {
+      console.error('Local relay failed:', error.message);
+      process.exitCode = 1;
+    });
     const shutdown = () => relay.stop().finally(() => process.exit(0));
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
