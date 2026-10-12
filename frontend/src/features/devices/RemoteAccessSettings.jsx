@@ -5,20 +5,7 @@ import Card from '../../components/ui/Card';
 import { Input } from '../../components/ui/Input';
 import { getSocket } from '../../services/socket';
 
-function privateRelayVariant(status, gatewayReady) {
-  if (status?.state === 'running' && gatewayReady) return 'green';
-  if (['starting', 'running', 'stopping'].includes(status?.state)) return 'yellow';
-  if (status?.state === 'error') return 'red';
-  return 'gray';
-}
 
-function privateRelayLabel(status, gatewayReady) {
-  if (status?.state === 'running') return gatewayReady ? 'Ready' : 'Connecting';
-  if (status?.state === 'starting') return 'Starting';
-  if (status?.state === 'stopping') return 'Stopping';
-  if (status?.state === 'error') return 'Needs attention';
-  return 'Off';
-}
 
 function shortId(value) {
   const text = String(value || '');
@@ -56,9 +43,9 @@ export default function RemoteAccessSettings() {
   const [cloudBusy, setCloudBusy] = useState(false);
   const [cloudUrl, setCloudUrl] = useState('');
   const [cloudRelay, setCloudRelay] = useState(null);
-  const [hostedUrl, setHostedUrl] = useState('');
-  const [hostedEnabled, setHostedEnabled] = useState(false);
-  const [hostedBusy, setHostedBusy] = useState(false);
+  const [cloudflareTunnel, setCloudflareTunnel] = useState(null);
+  const [cloudflareTokenConfigured, setCloudflareTokenConfigured] = useState(false);
+  const [cloudflareToken, setCloudflareToken] = useState('');
   const [setupMode, setSetupMode] = useState(null);
   const [relayUrl, setRelayUrl] = useState('');
   const [gateway, setGateway] = useState(null);
@@ -75,8 +62,8 @@ export default function RemoteAccessSettings() {
       setRelayUrl(config.cloud_relay_enabled ? '' : (config.relay_url || ''));
       setCloudUrl(config.cloud_relay_url || '');
       setCloudRelay(result?.cloudRelay || null);
-      setHostedEnabled(config.gateway_enabled === true && config.cloud_relay_enabled !== true && !!config.relay_url);
-      setHostedUrl(config.gateway_enabled === true && config.cloud_relay_enabled !== true ? (config.relay_url || '') : '');
+      setCloudflareTunnel(result?.cloudflareTunnel || null);
+      setCloudflareTokenConfigured(result?.cloudflareTokenConfigured === true);
       setGateway(result?.gateway || null);
       setRemote(result?.remote || null);
       setSetupMode((current) => {
@@ -110,12 +97,14 @@ export default function RemoteAccessSettings() {
       setRemote((previous) => ({ ...previous, gateways: gateways || [] }));
     };
     const onCloudRelay = (status) => setCloudRelay(status || null);
+    const onCloudflareTunnel = (status) => setCloudflareTunnel(status || null);
 
     socket.on('gateway:status', onGateway);
     socket.on('gateway:pairing', onPairing);
     socket.on('remote-gateway:status', onRemote);
     socket.on('remote-gateway:list', onGateways);
     socket.on('cloud-relay:status', onCloudRelay);
+    socket.on('cloudflare-tunnel:status', onCloudflareTunnel);
 
     return () => {
       socket.off('gateway:status', onGateway);
@@ -123,13 +112,16 @@ export default function RemoteAccessSettings() {
       socket.off('remote-gateway:status', onRemote);
       socket.off('remote-gateway:list', onGateways);
       socket.off('cloud-relay:status', onCloudRelay);
+      socket.off('cloudflare-tunnel:status', onCloudflareTunnel);
     };
   }, [desktop]);
 
   if (!desktop) return null;
 
   const relayRunning = cloudRelay?.running === true;
-  const officeSharingActive = relayRunning || hostedEnabled;
+  const officeSharingActive = relayRunning;
+  const tunnelReady = cloudflareTunnel?.running === true;
+  const sharingReady = relayRunning && tunnelReady && gateway?.connected === true;
   const gatewayReady = gateway?.connected === true;
   const remoteConnected = remote?.connected === true;
   const remoteConnecting = ['connecting', 'reconnecting'].includes(remote?.state);
@@ -194,72 +186,19 @@ export default function RemoteAccessSettings() {
     }
   }
 
-  async function copyHostedPublicIdentity() {
-    if (!gateway?.gateway_id || !gateway?.public_key) {
-      setMessage({ type: 'error', text: 'Office public identity is unavailable.' });
-      return;
-    }
-    try {
-      // Public key only: the encrypted office private key never leaves Desktop.
-      const lines = [
-        `AMS_RELAY_GATEWAY_ID=${gateway.gateway_id}`,
-        `AMS_RELAY_GATEWAY_PUBLIC_KEY_B64=${btoa(gateway.public_key)}`,
-      ];
-      await navigator.clipboard.writeText(lines.join('\n'));
-      setMessage({ type: 'success', text: 'Office public provisioning values copied. Configure them as private host environment variables; never copy a private key.' });
-    } catch {
-      setMessage({ type: 'error', text: 'Clipboard failed. Copy the office installation ID and public key through a trusted channel.' });
-    }
-  }
-
-  async function connectHostedRelay() {
-    if (!/^wss:\/\//i.test(hostedUrl.trim())) {
-      setMessage({ type: 'error', text: 'A hosted relay must use a secure wss:// address.' });
-      return;
-    }
-    setHostedBusy(true);
-    setMessage(null);
-    try {
-      const result = await window.amsDesktop.updateGatewayConfig({
-        gateway_enabled: true,
-        relay_url: hostedUrl.trim(),
-        cloud_relay_enabled: false,
-      });
-      if (!result?.ok) throw new Error(result?.error || 'Could not configure hosted office sharing.');
-      setHostedEnabled(true);
-      setMessage({ type: 'success', text: 'Hosted relay configured. Office Gateway is connecting; pairing becomes available once it is online.' });
-      await loadStatus();
-    } catch (error) {
-      setMessage({ type: 'error', text: error.message || 'Hosted relay setup failed.' });
-    } finally { setHostedBusy(false); }
-  }
-
-  async function disconnectHostedRelay() {
-    if (!window.confirm('Turn off hosted office sharing?')) return;
-    setHostedBusy(true);
-    try {
-      const result = await window.amsDesktop.updateGatewayConfig({
-        gateway_enabled: false, relay_url: '', cloud_relay_enabled: false,
-      });
-      if (!result?.ok) throw new Error(result?.error || 'Could not disconnect hosted sharing.');
-      setHostedEnabled(false);
-      setMessage({ type: 'success', text: 'Office disconnected from hosted relay. Existing host-side approvals remain until revoked.' });
-      await loadStatus();
-    } catch (error) {
-      setMessage({ type: 'error', text: error.message || 'Could not disconnect.' });
-    } finally { setHostedBusy(false); }
-  }
-
   async function startCloudRelay() {
     setCloudBusy(true);
     setMessage(null);
     try {
-      const result = await window.amsDesktop.cloudRelayStart(cloudUrl.trim());
+      const result = await window.amsDesktop.cloudRelayStart({ publicUrl: cloudUrl.trim(), token: cloudflareToken.trim() });
       if (!result?.ok) throw new Error(result?.error || 'Could not start cloud relay.');
       setCloudRelay(result.status || null);
+      setCloudflareTunnel(result.tunnel || null);
       setCloudUrl(result.remote_url || cloudUrl);
+      setCloudflareToken('');
+      setCloudflareTokenConfigured(true);
       await loadStatus();
-      setMessage({ type: 'success', text: 'Local relay started. Confirm your separately configured tunnel points to localhost:8787 before connecting remotely.' });
+      setMessage({ type: 'success', text: 'Remote sharing enabled. AMS is connecting to your Cloudflare hostname; the pairing code becomes available when it is ready.' });
     } catch (error) {
       setMessage({ type: 'error', text: error.message || 'Could not start cloud relay.' });
     } finally { setCloudBusy(false); }
@@ -272,17 +211,18 @@ export default function RemoteAccessSettings() {
       const result = await window.amsDesktop.cloudRelayStop();
       if (!result?.ok) throw new Error(result?.error || 'Could not stop cloud relay.');
       setCloudRelay(result.status || null);
+      setCloudflareTunnel(result.tunnel || null);
       setPairing(null);
       await loadStatus();
-      setMessage({ type: 'success', text: 'Cloud sharing stopped.' });
+      setMessage({ type: 'success', text: 'Remote sharing stopped. Your encrypted tunnel token is saved for next time.' });
     } catch (error) {
       setMessage({ type: 'error', text: error.message || 'Could not stop cloud relay.' });
     } finally { setCloudBusy(false); }
   }
 
-  async function copyRemoteAddress(address = cloudUrl) {
+  async function copyRemoteAddress() {
     try {
-      await navigator.clipboard.writeText(address);
+      await navigator.clipboard.writeText(cloudUrl);
       setMessage({ type: 'success', text: 'Connection address copied.' });
     } catch {
       setMessage({ type: 'error', text: 'Unable to copy automatically. Select and copy the address below.' });
@@ -404,116 +344,104 @@ export default function RemoteAccessSettings() {
 
           {setupMode === 'office' && (
             <section className="space-y-4" aria-labelledby="office-setup-title">
-              <div className="flex flex-col gap-3 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-4">
                 <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 id="office-setup-title" className="text-sm font-semibold text-slate-900">Office sharing</h3>
-                    <Badge variant={hostedEnabled ? (gatewayReady ? 'green' : 'yellow') : privateRelayVariant(cloudRelay, gatewayReady)} dot={officeSharingActive && gatewayReady}>
-                      {hostedEnabled ? (gatewayReady ? 'Hosted online' : 'Connecting to host') : privateRelayLabel(cloudRelay, gatewayReady)}
-                    </Badge>
-                  </div>
-                  <p className="mt-1 text-xs leading-5 text-slate-500">
-                    {hostedEnabled
-                      ? 'Hosted sharing: AMS connects outbound to your separate secure WSS relay; no office tunnel required.'
-                      : relayRunning
-                        ? 'Local relay mode: keep AMS and the existing tunnel running.'
-                        : 'Connect this office to a preapproved hosted relay.'}
+                  <h3 id="office-setup-title" className="text-sm font-semibold text-slate-900">Remote sharing from this office</h3>
+                  <p className="mt-1 text-xs leading-5 text-slate-600">
+                    AMS keeps your K40 on the office network and uses a secure Cloudflare Tunnel for remote PCs.
                   </p>
                 </div>
-                {relayRunning && (
-                  <Button variant="secondary" onClick={stopCloudRelay} loading={cloudBusy}>
-                    Turn off sharing
-                  </Button>
-                )}
+                <Badge variant={sharingReady ? 'green' : relayRunning ? 'yellow' : 'gray'}
+                  dot={sharingReady}>
+                  {sharingReady ? 'Ready to share' : relayRunning ? 'Connecting' : 'Off'}
+                </Badge>
               </div>
 
-              <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 space-y-3">
-                <p className="text-sm font-semibold text-slate-900">Hosted relay (recommended)</p>
-                <p className="text-xs text-slate-600">Use a separately deployed WSS relay with persistent storage. No Cloudflare tunnel or open K40 port is needed on this PC. Provision the host using this office's public identity before connecting.</p>
-                <Button variant="secondary" size="sm" onClick={copyHostedPublicIdentity}>
-                  Copy office public provisioning values
-                </Button>
-                <Input label="Hosted WSS address" value={hostedUrl}
-                  placeholder="wss://your-relay.up.railway.app"
-                  onChange={(event) => setHostedUrl(event.target.value)} />
-                {hostedEnabled ? (
-                  <div className="flex flex-wrap gap-2 items-center">
-                    <Badge variant={gatewayReady ? 'green' : 'yellow'} dot>{gatewayReady ? 'Office connected' : 'Connecting to host'}</Badge>
-                    <Button size="sm" variant="secondary" loading={hostedBusy} onClick={disconnectHostedRelay}>Disconnect hosted sharing</Button>
-                  </div>
-                ) : (
-                  <Button size="sm" loading={hostedBusy} disabled={relayRunning} onClick={connectHostedRelay}>
-                    Connect this office to hosted relay
-                  </Button>
-                )}
-                {gateway?.last_error && hostedEnabled && (
-                  <p role="status" className="text-xs text-amber-800">{gateway.last_error}</p>
-                )}
-              </div>
-
-              {!officeSharingActive && (
-                <div className="rounded-xl border border-slate-200 p-4 space-y-3">
-                  <p className="text-sm font-semibold text-slate-900">Cloud sharing (experimental)</p>
-                  <p className="text-xs leading-5 text-slate-600">Requires an existing named Cloudflare Tunnel with a stable WSS hostname forwarding to http://127.0.0.1:8787. AMS does not install or manage that tunnel. Public access is disabled until security hardening is complete.</p>
-                  <Input label="Secure sharing address" value={cloudUrl} placeholder="wss://devices.example.com" onChange={(event) => setCloudUrl(event.target.value)} />
-                  <Button variant="secondary" loading={cloudBusy} onClick={startCloudRelay}>Start experimental cloud relay</Button>
-                </div>
-              )}
-              {officeSharingActive && (
-                <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4">
-                  <p className="text-sm font-semibold text-slate-900">1. Send this connection address to the remote user</p>
-                  <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-                    <code className="min-w-0 flex-1 break-all rounded-lg bg-white px-3 py-2.5 text-xs text-slate-800 ring-1 ring-blue-200">
-                      {hostedEnabled ? hostedUrl : (cloudUrl || 'Preparing secure address…')}
-                    </code>
-                    {(hostedEnabled ? hostedUrl : cloudUrl) && <Button variant="secondary" onClick={() => copyRemoteAddress(hostedEnabled ? hostedUrl : cloudUrl)}>Copy address</Button>}
+              {!relayRunning ? (
+                <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/40 p-4">
+                  <p className="text-sm font-semibold text-slate-900">Enable Remote Sharing</p>
+                  <p className="text-xs leading-5 text-slate-600">
+                    One-time setup: install cloudflared on this Windows PC, then create a named tunnel in Cloudflare.
+                    Set its published service to http://127.0.0.1:8787 and enter its public hostname and tunnel token below.
+                    You do not need Railway or an open K40 port.
+                  </p>
+                  <Input label="Public sharing address" value={cloudUrl}
+                    placeholder="wss://attendance.example.com"
+                    onChange={(event) => setCloudUrl(event.target.value)} />
+                  <Input label={cloudflareTokenConfigured ? 'Change tunnel token (optional)' : 'Cloudflare Tunnel token'}
+                    type="password" revealable autoComplete="off"
+                    value={cloudflareToken}
+                    onChange={(event) => setCloudflareToken(event.target.value)}
+                    hint={cloudflareTokenConfigured
+                      ? 'Your previous token is encrypted on this PC. Leave blank to reuse it.'
+                      : 'Paste only the token from Cloudflare, not the cloudflared install command. AMS encrypts it locally.'} />
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Button loading={cloudBusy} disabled={!cloudUrl.trim() || (!cloudflareTokenConfigured && !cloudflareToken.trim())}
+                      onClick={startCloudRelay}>Enable Remote Sharing</Button>
+                    <a className="text-xs font-medium text-blue-700 underline"
+                      href="https://developers.cloudflare.com/tunnel/get-started/"
+                      target="_blank" rel="noreferrer">Cloudflare tunnel setup instructions</a>
                   </div>
                 </div>
-              )}
-
-              {officeSharingActive && (
-                <div className="rounded-xl border border-slate-200 p-4">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <p className="text-sm font-semibold text-slate-900">2. Create a pairing code</p>
-                      <p className="mt-1 text-xs leading-5 text-slate-500">The remote user enters this one-time code after connecting.</p>
-                    </div>
-                    {gatewayReady ? (
-                      <Button onClick={createPairingCode} loading={pairingBusy}>Create pairing code</Button>
-                    ) : (
-                      <Badge variant="yellow" dot>Finishing secure connection</Badge>
-                    )}
+              ) : (
+                <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/50 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm font-semibold text-slate-900">Remote sharing enabled</p>
+                    <Button variant="secondary" onClick={stopCloudRelay} loading={cloudBusy}>Disable Remote Sharing</Button>
                   </div>
-
-                  {gateway?.public_key_fingerprint && (
-                     <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
-                       <p className="text-xs font-semibold text-blue-950">Office identity fingerprint</p>
-                       <p className="mt-1 break-all font-mono text-xs text-blue-950 select-all">
-                         {gateway.public_key_fingerprint}
-                       </p>
-                       <p className="mt-1 text-xs text-blue-800">
-                         Give this fingerprint directly to the person at the remote computer.
-                         They must verify it before importing attendance.
-                       </p>
-                     </div>
-                   )}
-
-                   {pairing?.code && (
-                    <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-4">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Pairing code</p>
-                      <p className="mt-1 font-mono text-2xl font-bold tracking-[0.2em] text-blue-950">{pairing.code}</p>
-                      <p className="mt-1 text-xs text-blue-700">
-                        Expires {pairing.expires_at ? new Date(pairing.expires_at).toLocaleString() : 'soon'}.
-                      </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Badge variant="green">Local relay running</Badge>
+                    <Badge variant={tunnelReady ? 'green' : 'yellow'}>
+                      {tunnelReady ? 'Cloudflare route reachable' : 'Cloudflare tunnel connecting'}
+                    </Badge>
+                    <Badge variant={gatewayReady ? 'green' : 'yellow'}>
+                      {gatewayReady ? 'Office connected' : 'Office gateway connecting'}
+                    </Badge>
+                  </div>
+                  {cloudflareTunnel?.error && !tunnelReady && (
+                    <p role="status" className="text-xs text-amber-800">{cloudflareTunnel.error}</p>
+                  )}
+                  {sharingReady && (
+                    <div className="space-y-2 rounded-lg border border-blue-200 bg-white p-3">
+                      <p className="text-xs font-semibold text-slate-900">Give this address to the remote Windows PC</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <code className="min-w-0 flex-1 break-all text-xs text-slate-800">{cloudUrl}</code>
+                        <Button variant="secondary" size="sm" onClick={copyRemoteAddress}>Copy address</Button>
+                      </div>
                     </div>
                   )}
+                </div>
+              )}
 
+              {sharingReady && (
+                <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">Pair a remote computer</p>
+                      <p className="mt-1 text-xs text-slate-500">Create a short-lived code and approve the person at the office before allowing access.</p>
+                    </div>
+                    <Button onClick={createPairingCode} loading={pairingBusy}>Create pairing code</Button>
+                  </div>
+                  {gateway?.public_key_fingerprint && (
+                    <div className="rounded-lg bg-blue-50 p-3">
+                      <p className="text-xs font-semibold text-blue-950">Office identity fingerprint</p>
+                      <p className="mt-1 break-all font-mono text-xs text-blue-900">{gateway.public_key_fingerprint}</p>
+                      <p className="mt-1 text-xs text-blue-700">Verify this fingerprint independently on the remote PC before importing attendance.</p>
+                    </div>
+                  )}
+                  {pairing?.code && (
+                    <div className="rounded-lg bg-blue-50 p-3">
+                      <p className="text-xs font-semibold text-blue-900">One-time pairing code</p>
+                      <p className="mt-1 font-mono text-2xl font-bold tracking-widest text-blue-950">{pairing.code}</p>
+                      <p className="text-xs text-blue-700">Expires {pairing.expires_at ? new Date(pairing.expires_at).toLocaleString() : 'soon'}.</p>
+                    </div>
+                  )}
                   {pendingPairings.length > 0 && (
-                    <div className="mt-4 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
-                      <p className="text-sm font-semibold text-amber-950">Computers awaiting your approval</p>
+                    <div className="space-y-2">
+                      <p className="text-xs font-semibold text-slate-900">Waiting for office approval</p>
                       {pendingPairings.map((clientId) => (
-                        <div key={clientId} className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-mono text-xs text-amber-900">{shortId(clientId)}</span>
+                        <div key={clientId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-2">
+                          <code className="text-xs">{shortId(clientId)}</code>
                           <div className="flex gap-2">
                             <Button size="xs" onClick={() => decidePairing(clientId, true)}>Approve</Button>
                             <Button size="xs" variant="secondary" onClick={() => decidePairing(clientId, false)}>Decline</Button>
@@ -522,32 +450,16 @@ export default function RemoteAccessSettings() {
                       ))}
                     </div>
                   )}
-                  {authorizedClients.length === 0 ? (
-                    <p className="mt-4 text-xs text-slate-500">No remote PCs have been paired yet.</p>
-                  ) : (
-                    <div className="mt-4 space-y-2">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Paired remote PCs</p>
-                      {authorizedClients.map((client) => (
-                        <div key={client.clientId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span className="font-mono text-xs text-slate-600">{shortId(client.clientId)}</span>
-                            <Badge variant={client.online ? 'green' : 'gray'} dot={client.online}>
-                              {client.online ? 'Online' : 'Offline'}
-                            </Badge>
-                          </div>
-                          <Button
-                            size="xs"
-                            variant="danger"
-                            loading={revokingClient === client.clientId}
-                            disabled={!!revokingClient}
-                            onClick={() => revokeClient(client.clientId)}
-                          >
-                            Remove access
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  <div>
+                    <p className="mb-2 text-xs font-semibold text-slate-900">Authorized remote PCs</p>
+                    {authorizedClients.length === 0 ? <p className="text-xs text-slate-500">No remote computers paired.</p> : authorizedClients.map((client) => (
+                      <div key={client.clientId} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 p-2">
+                        <span className="font-mono text-xs text-slate-600">{shortId(client.clientId)}</span>
+                        <Button variant="secondary" size="xs" loading={revokingClient === client.clientId}
+                          onClick={() => revokeClient(client.clientId)}>Revoke access</Button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </section>
