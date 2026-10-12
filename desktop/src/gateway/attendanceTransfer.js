@@ -72,8 +72,8 @@ class AttendanceTransfer {
       );
       CREATE TABLE IF NOT EXISTS remote_attendance_staging (
         transfer_id TEXT NOT NULL, gateway_id TEXT NOT NULL,
-        source_event_key TEXT NOT NULL, employee_code TEXT NOT NULL,
-        check_time TEXT NOT NULL, check_type TEXT NOT NULL,
+        source_event_key TEXT NOT NULL, record_index INTEGER NOT NULL,
+        employee_code TEXT NOT NULL, check_time TEXT NOT NULL, check_type TEXT NOT NULL,
         is_overtime INTEGER NOT NULL, import_status TEXT NOT NULL DEFAULT 'pending',
         PRIMARY KEY (transfer_id, source_event_key)
       );
@@ -127,12 +127,12 @@ class AttendanceTransfer {
           VALUES (?, ?, ?, ?, ?, 'ready')`
         ).run(transferId, gateway, device, meta.snapshot_hash, records.length);
         const insert = this.db.prepare(`INSERT INTO remote_attendance_staging
-          (transfer_id, gateway_id, source_event_key, employee_code, check_time, check_type, is_overtime)
-          VALUES (?, ?, ?, ?, ?, ?, ?)`);
-        for (const record of records) {
-          insert.run(transferId, gateway, record.source_event_key, record.employee_code,
+          (transfer_id, gateway_id, source_event_key, record_index, employee_code, check_time, check_type, is_overtime)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+        records.forEach((record, index) => {
+          insert.run(transferId, gateway, record.source_event_key, index, record.employee_code,
             record.check_time, record.check_type, record.is_overtime);
-        }
+        });
         this.db.exec('COMMIT');
       } catch (error) {
         this.db.exec('ROLLBACK');
@@ -153,10 +153,17 @@ class AttendanceTransfer {
     ).get(String(transferId || ''));
     if (!transfer) throw fail('TRANSFER_NOT_READY', 'No complete verified attendance transfer is available.');
     const records = this.db.prepare(
-      'SELECT * FROM remote_attendance_staging WHERE transfer_id = ? ORDER BY source_event_key'
+      'SELECT * FROM remote_attendance_staging WHERE transfer_id = ? ORDER BY record_index'
     ).all(transfer.id);
     if (records.length !== transfer.total_records) {
       throw fail('TRANSFER_INCOMPLETE', 'Attendance staging is incomplete.');
+    }
+    const verificationRows = records.map((record, index) => {
+      if (record.record_index !== index) throw fail('TRANSFER_INCOMPLETE', 'Attendance row sequence was modified.');
+      return validateRecord(record);
+    });
+    if (digest(verificationRows) !== transfer.snapshot_hash) {
+      throw fail('TRANSFER_SNAPSHOT_MISMATCH', 'Staged attendance records failed the integrity check.');
     }
     const result = { imported: 0, duplicate: 0, unmatched: 0 };
     this.db.exec('BEGIN');
