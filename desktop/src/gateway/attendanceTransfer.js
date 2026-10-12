@@ -108,9 +108,12 @@ class AttendanceTransfer {
     const ready = this.db.prepare(
       "SELECT DISTINCT gateway_id FROM remote_attendance_transfers WHERE status = 'ready'"
     ).all();
-    const revokedGateways = ready
-      .map((item) => String(item.gateway_id))
-      .filter((id) => !grants.has(id));
+    const mapped = this.db.prepare(
+      'SELECT DISTINCT gateway_id FROM remote_attendance_employee_approvals'
+    ).all();
+    const revokedGateways = [...new Set(
+      [...ready, ...mapped].map((item) => String(item.gateway_id))
+    )].filter((id) => !grants.has(id));
     if (!revokedGateways.length) return { revoked_gateways: [], discarded_transfers: 0 };
 
     let discardedTransfers = 0;
@@ -127,6 +130,9 @@ class AttendanceTransfer {
             .run(entry.id);
           discardedTransfers++;
         }
+        this.db.prepare(
+          'DELETE FROM remote_attendance_employee_approvals WHERE gateway_id = ?'
+        ).run(gateway);
       }
       this.db.exec('COMMIT');
     } catch (error) {
@@ -145,6 +151,8 @@ class AttendanceTransfer {
         SELECT id FROM remote_attendance_transfers WHERE gateway_id = ? AND status = 'ready'
       )`).run(gateway);
       this.db.prepare("DELETE FROM remote_attendance_transfers WHERE gateway_id = ? AND status = 'ready'")
+        .run(gateway);
+      this.db.prepare('DELETE FROM remote_attendance_employee_approvals WHERE gateway_id = ?')
         .run(gateway);
       this.db.exec('COMMIT');
     } catch (error) {
