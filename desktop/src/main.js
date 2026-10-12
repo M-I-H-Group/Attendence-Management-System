@@ -237,6 +237,7 @@ async function initializeRuntime() {
   const { GatewayConfigStore } = require('./gateway/configStore');
   const { GatewayManager } = require('./gateway/gatewayManager');
   const { RemoteGatewayClient } = require('./gateway/remoteClient');
+  const { GatewayTrustStore } = require('./gateway/gatewayTrustStore');
   const { RelayServer } = require(relaySrcPath('server.js'));
   const { CloudRelayManager } = require('./gateway/cloudRelayManager');
   const { executeRemoteDeviceCommand } = requireBackend('services', 'device', 'remoteCommandService');
@@ -273,6 +274,7 @@ async function initializeRuntime() {
     WebSocketImpl: WebSocket,
     identityStore: installationIdentity,
     protocol: gatewayProtocol,
+    trustStore: new GatewayTrustStore(path.join(gatewayRoot, 'office-trust.json')),
   });
   remoteGatewayClient.configure({ relayUrl: gatewayConfig.relay_url });
   const { AttendanceTransfer } = require('./gateway/attendanceTransfer');
@@ -506,6 +508,22 @@ function registerIpc() {
     ok: true,
     gateways: remoteGatewayClient?.getStatus?.().gateways || [],
   }));
+
+  ipcMain.handle('ams:office-key-trust', async (_event, request = {}) => {
+    try {
+      const office = remoteGatewayClient.trustOffice(
+        String(request.gatewayId || ''),
+        String(request.independentlyVerifiedFingerprint || '')
+      );
+      return { ok: true, office };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error.message || 'Office identity verification failed.',
+        code: error.code || 'OFFICE_TRUST_FAILED',
+      };
+    }
+  });
 
   ipcMain.handle('ams:remote-command', async (_event, request = {}) => {
     try {
