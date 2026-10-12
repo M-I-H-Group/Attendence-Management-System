@@ -419,3 +419,68 @@ test('revocation aborts in-flight office results even if the gateway finishes la
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('reconnected remote desktop receives fresh empty grants after revocation while offline', async () => {
+  const root = tempRoot();
+  const relay = new RelayServer({
+    host: '127.0.0.1', port: 0, storePath: path.join(root, 'relay-store.json'),
+    logger: { warn() {} },
+  });
+  let office;
+  let firstClient;
+  let reconnectedClient;
+  try {
+    const address = await relay.start();
+    const url = `ws://127.0.0.1:${address.port}`;
+    const gatewayId = 'inst_' + 'g'.repeat(24);
+    const clientId = 'inst_' + 'c'.repeat(24);
+    const gatewayKeys = keys();
+    const clientKeys = keys();
+
+    office = await openSocket(url);
+    const officeReady = nextMessage(office, (message) => message.type === 'gateway.ready');
+    office.send(JSON.stringify(signed(gatewayKeys.privateKeyPem, 'gateway.hello',
+      gatewayId, { payload: { publicKey: gatewayKeys.publicKeyPem } })));
+    await officeReady;
+
+    firstClient = await openSocket(url);
+    const firstReady = nextMessage(firstClient, (message) => message.type === 'client.ready');
+    firstClient.send(JSON.stringify(signed(clientKeys.privateKeyPem, 'client.hello',
+      clientId, { payload: { publicKey: clientKeys.publicKeyPem } })));
+    await firstReady;
+    relay.store.authorize(gatewayId, clientId);
+
+    const firstList = nextMessage(firstClient,
+      (message) => message.type === 'gateway.list.result');
+    firstClient.send(JSON.stringify(signed(clientKeys.privateKeyPem, 'gateway.list', clientId)));
+    assert.deepEqual((await firstList).gateways, [{ gatewayId, online: true }]);
+
+    // The remote computer disconnects and cannot receive gateway.revoked.
+    const clientClosed = new Promise((resolve) => firstClient.once('close', resolve));
+    firstClient.close();
+    await clientClosed;
+
+    const revokeResult = nextMessage(office,
+      (message) => message.type === 'pairing.revoked' && message.clientId === clientId);
+    office.send(JSON.stringify(signed(gatewayKeys.privateKeyPem, 'pairing.revoke',
+      gatewayId, { payload: { clientId } })));
+    assert.equal((await revokeResult).revoked, true);
+
+    reconnectedClient = await openSocket(url);
+    const ready = nextMessage(reconnectedClient, (message) => message.type === 'client.ready');
+    reconnectedClient.send(JSON.stringify(signed(clientKeys.privateKeyPem,
+      'client.hello', clientId, { payload: { publicKey: clientKeys.publicKeyPem } })));
+    await ready;
+    const freshGrants = nextMessage(reconnectedClient,
+      (message) => message.type === 'gateway.list.result');
+    reconnectedClient.send(JSON.stringify(signed(clientKeys.privateKeyPem, 'gateway.list', clientId)));
+    assert.deepEqual((await freshGrants).gateways, []);
+    assert.equal(relay.store.isAuthorized(gatewayId, clientId), false);
+  } finally {
+    try { office?.close(); } catch (_) {}
+    try { firstClient?.close(); } catch (_) {}
+    try { reconnectedClient?.close(); } catch (_) {}
+    await relay.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
