@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld('amsDesktop', Object.freeze({
   remoteCommand: (request) => ipcRenderer.invoke('ams:remote-command', request),
   receiveAttendance: (request) => ipcRenderer.invoke('ams:remote-attendance-receive', request),
   listPendingAttendance: (request) => ipcRenderer.invoke('ams:remote-attendance-pending', request),
+  reviewReceivedAttendance: (request) => ipcRenderer.invoke('ams:remote-attendance-review', request),
+  approveReceivedEmployee: (request) => ipcRenderer.invoke('ams:remote-attendance-approve-employee', request),
   importReceivedAttendance: (request) => ipcRenderer.invoke('ams:remote-attendance-import', request),
   importExistingDatabase: () => ipcRenderer.invoke('ams:import-database'),
   onEvent: (listener) => {
