@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../services/api';
+import { downloadExcelResponse, excelExportError } from '../utils/downloadExcel';
 import { useDateSystem } from '../context/DateSystemContext';
 import { daysInBsMonth, bsToAd, adToBs } from '../utils/bikramSambat';
 import DateRangeSelector from '../components/ui/DateRangeSelector';
@@ -128,31 +129,23 @@ export default function MonthlySummary() {
   useEffect(() => { loadDepts(); }, []);
   useEffect(() => { load(); }, [exportDateFrom, exportDateTo, filterDept, isBs]);
 
-  async function handleExport(format) {
+  async function handleExport() {
     setExporting(true);
     try {
-      const params = { year, month, format, data: exportData };
+      const params = { year, month, format: 'xlsx', data: exportData };
       if (exportDateFrom) params.startDate = exportDateFrom;
       if (exportDateTo) params.endDate = exportDateTo;
       if (filterDept) params.department_id = filterDept;
-      const res = await api.get('/reports/export-monthly', { params, responseType: 'blob' });
-      const blob = new Blob([res.data], { type: format === 'csv' ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = exportDateFrom && exportDateTo
-        ? `attendance_${exportDateFrom}_to_${exportDateTo}.${format === 'csv' ? 'csv' : 'xlsx'}`
-        : `monthly_summary_${year}_${month}.${format === 'csv' ? 'csv' : 'xlsx'}`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      toast.success(`${format.toUpperCase()} monthly summary downloaded.`);
-    } catch (err) {
-      console.error('Export failed', err);
-      toast.error('Monthly summary export failed. Please try again.');
-    }
-    finally { setExporting(false); }
+      const response = await api.get('/reports/export-monthly', { params, responseType: 'blob' });
+      const filename = exportDateFrom && exportDateTo
+        ? `attendance_${exportDateFrom}_to_${exportDateTo}.xlsx`
+        : `monthly_summary_${year}_${month}.xlsx`;
+      await downloadExcelResponse(response, filename);
+      toast.success('Excel monthly summary downloaded.');
+    } catch (error) {
+      console.error('Monthly Excel export failed', error);
+      toast.error(await excelExportError(error, 'Monthly summary Excel export failed.'));
+    } finally { setExporting(false); }
   }
 
   const monthList = isBs ? bsMonthNames : monthNames;
@@ -188,14 +181,11 @@ export default function MonthlySummary() {
                 <option value="raw">Raw</option>
               </select>
             </label>
-            <Button variant="success" onClick={() => handleExport('xlsx')} loading={exporting}>
+            <Button variant="success" onClick={handleExport} loading={exporting}>
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
               Export Excel
             </Button>
-            <Button variant="secondary" onClick={() => handleExport('csv')} loading={exporting}>
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-              CSV
-            </Button>
+
           </>
         }
       />
