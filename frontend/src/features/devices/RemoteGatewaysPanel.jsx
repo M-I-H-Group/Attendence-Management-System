@@ -54,6 +54,7 @@ export default function RemoteGatewaysPanel() {
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState(null);
   const [operationProgress, setOperationProgress] = useState(null);
+  const [stagedTransfer, setStagedTransfer] = useState(null);
   const [usersDeviceId, setUsersDeviceId] = useState(null);
   const [remoteUsers, setRemoteUsers] = useState([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
@@ -144,6 +145,7 @@ export default function RemoteGatewaysPanel() {
     setUsersDeviceId(null);
     setRemoteUsers([]);
     setOperationProgress(null);
+    setStagedTransfer(null);
     setMessage(null);
     if (selected?.online) loadRemoteDevices();
   }, [selectedGateway, selected?.online]);
@@ -180,6 +182,55 @@ export default function RemoteGatewaysPanel() {
     } finally {
       setBusy('');
       if (action === 'attendance.pull') setOperationProgress(null);
+    }
+  }
+
+  async function receiveOfficeAttendance(device) {
+    setBusy(`attendance.receive:${device.id}`);
+    setMessage(null);
+    setStagedTransfer(null);
+    try {
+      const response = await window.amsDesktop.receiveAttendance({
+        gatewayId: selectedGateway,
+        deviceId: device.id,
+      });
+      if (!response?.ok) throw new Error(response?.error || 'Unable to receive office attendance.');
+      const result = response.result;
+      setStagedTransfer({ ...result, gateway_id: selectedGateway });
+      setMessage({
+        type: 'success',
+        text: `${result.records_ready} verified records staged in this computer's SQLite database. ${result.employee_code_matches} employee codes match locally; ${result.employee_code_unmatched} need matching employees before import. No attendance has been inserted yet.`,
+      });
+    } catch (error) {
+      setMessage({ type: 'error', text: error.message || 'Unable to receive attendance.' });
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function importStagedAttendance(device) {
+    if (!stagedTransfer || stagedTransfer.device_id !== device.id || stagedTransfer.gateway_id !== selectedGateway) return;
+    if (!window.confirm(
+      `Import verified attendance from ${device.name} into this PC's own database? Only exact local employee-code matches will be imported. Unmatched records will remain staged for review.`
+    )) return;
+    setBusy(`attendance.import:${device.id}`);
+    setMessage(null);
+    try {
+      const response = await window.amsDesktop.importReceivedAttendance({
+        transferId: stagedTransfer.transfer_id,
+        confirmed: true,
+      });
+      if (!response?.ok) throw new Error(response?.error || 'Attendance import failed.');
+      const { imported, duplicate, unmatched } = response.result;
+      setMessage({
+        type: 'success',
+        text: `Local attendance import: ${imported} new, ${duplicate} already present, ${unmatched} without matching employee codes. No employee profiles were modified.`,
+      });
+      if (unmatched === 0) setStagedTransfer(null);
+    } catch (error) {
+      setMessage({ type: 'error', text: error.message || 'Attendance import failed.' });
+    } finally {
+      setBusy('');
     }
   }
 
@@ -321,6 +372,15 @@ export default function RemoteGatewaysPanel() {
                         <Button
                           size="xs"
                           variant="secondary"
+                          loading={busy === `attendance.receive:${device.id}`}
+                          disabled={!!busy}
+                          onClick={() => receiveOfficeAttendance(device)}
+                        >
+                          Receive records
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="secondary"
                           loading={loadingUsers && Number(usersDeviceId) === Number(device.id)}
                           disabled={!!busy || loadingUsers}
                           onClick={() => toggleRemoteUsers(device)}
@@ -329,6 +389,25 @@ export default function RemoteGatewaysPanel() {
                         </Button>
                       </div>
                     </div>
+
+                    {stagedTransfer?.gateway_id === selectedGateway
+                      && Number(stagedTransfer.device_id) === Number(device.id) && (
+                      <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-3">
+                        <p className="text-xs text-emerald-900">
+                          {stagedTransfer.records_ready} records verified and staged locally.
+                          Only {stagedTransfer.employee_code_matches} currently match local employee codes.
+                        </p>
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          loading={busy === `attendance.import:${device.id}`}
+                          disabled={!!busy}
+                          onClick={() => importStagedAttendance(device)}
+                        >
+                          Confirm local import
+                        </Button>
+                      </div>
+                    )}
 
                     {operationProgress?.gatewayId === selectedGateway
                       && Number(operationProgress?.deviceId) === Number(device.id) && (
@@ -383,7 +462,7 @@ export default function RemoteGatewaysPanel() {
           )}
 
           <p className="text-xs leading-5 text-slate-500">
-            Remote Pull Logs updates attendance on the office PC. This remote PC keeps its own database; receiving a sync summary does not import those records locally.
+            Pull to Office updates only the office database. Receive records transfers a verified snapshot into this PC's staging area; Confirm local import adds records only for exact local employee-code matches. Unmatched events stay staged.
           </p>
         </div>
       )}
