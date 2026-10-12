@@ -242,7 +242,7 @@ export default function RemoteGatewaysPanel() {
       const { imported, duplicate, unmatched } = response.result;
       setMessage({
         type: 'success',
-        text: `Local attendance import: ${imported} new, ${duplicate} already present, ${unmatched} without matching employee codes. No employee profiles were modified.`,
+        text: `Local attendance import: ${imported} new, ${duplicate} already present, ${unmatched} without matching employee codes. No employee profiles were modified.${response.result.recalculation_warning ? ` Attendance recalculation needs review: ${response.result.recalculation_warning}` : ''}`,
       });
       if (unmatched === 0) setStagedTransfer(null);
     } catch (error) {
