@@ -2630,3 +2630,7 @@ Operator's sanitized `ams-audit-2026-10-11T17-01-42-974Z.json` on Node v22.23.3 
 - User ran relay and Desktop tests on Node v24.19.0 (unsupported). Relay 8/9 passed, Desktop 30/31 passed; frontend lint and build passed. Both failed suites imported `desktop/src/gateway/remoteClient.js`, which had an accidental unescaped apostrophe in a string literal introduced by transport-neutral error text.
 - Corrected the syntax regression in commit `01af609`. It still requires local retesting. Use `node --check desktop/src/gateway/remoteClient.js` as a fast preflight, then rerun relay/Desktop tests on supported Node 22; rerun full gate before public exposure.
 - Do not open a public tunnel: the cloud relay remains experimental and identity enrollment, authorization, request limits, and command permissions still require Phase 2 hardening.
+
+### 2026-10-12 verification follow-up: stale Tailscale assertion
+- User reported relay suite 9/9 passing, Desktop suite 33/34; frontend lint/build had already passed. Remaining failed Desktop test expected the old `same Tailscale network` phrase after error text was intentionally made provider-neutral.
+- Updated `desktop/test/remoteGatewayClient.test.js` to assert helpful transport-neutral DNS failure guidance, without changing runtime functionality. Local rerun pending; do not mark phase green until rerun on supported Node 22.
