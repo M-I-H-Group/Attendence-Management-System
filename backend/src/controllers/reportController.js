@@ -1,4 +1,5 @@
 const { getDb } = require('../config/database');
+const { ExcelJS, safeExcelCell, requireExcelFormat, sendExcelWorkbook } = require('../services/excelExport');
 function db() { return getDb(); }
 const employeeRepository = require('../repositories/employeeRepository');
 const { getCachedSettings, getShiftStartHour, getShiftStartMinute, isWeekend, getEmployeeShift, getPunchSessionPolicy, getDuplicatePunchGapMs, isBs, getSandwichPolicy, todayInTimezone } = require('../services/settings');
@@ -365,7 +366,7 @@ function addDataRow(ws, rowNum, data, colWidths) {
   const row = ws.getRow(rowNum);
   data.forEach((val, i) => {
     const cell = row.getCell(i + 1);
-    cell.value = val != null ? val : '';
+    cell.value = safeExcelCell(val);
     cell.font = { size: 10, name: 'Calibri' };
     cell.alignment = { vertical: 'middle', horizontal: typeof val === 'number' ? 'right' : 'left', wrapText: true };
     cell.border = {
@@ -392,7 +393,7 @@ function setColWidths(ws, widths) {
 async function exportAttendance(req, res) {
   try {
     const { date, from, to, startDate, endDate, employee_id, department_id, format, data } = req.query;
-    const exportFormat = format === 'csv' ? 'csv' : 'xlsx';
+    requireExcelFormat(format);
     const exportData = data === 'raw' ? 'raw' : data === 'organized' ? 'organized' : 'both';
 
     const range = resolveExportRange({ date, from, to, startDate, endDate });
@@ -609,7 +610,7 @@ async function exportAttendance(req, res) {
       const time = new Date(rec.check_time);
       const fix = repairByKey[`${rec.employee_id}|${time.getTime()}`];
       return {
-        'Date': exportDateTime(rec.check_time, globalSettings),
+        'Date': exportDate(rec.check_time, globalSettings),
         'Employee ID': rec.emp_code,
         'Name': rec.emp_name,
         'Department': rec.department_name || '',
@@ -631,32 +632,7 @@ async function exportAttendance(req, res) {
     const fnDate = effectiveStartDate;
     const fnDateEnd = effectiveEndDate;
 
-    if (exportFormat === 'csv') {
-      // Summary CSV
-      const sHeaders = ['Date', 'Employee ID', 'Name', 'Department', 'Designation', 'Shift Start', 'Shift End', 'Check In', 'Check Out', 'Check In 2', 'Check Out 2', 'OT Check In', 'OT Check Out', 'Regular Hours', 'OT Hours', 'Total Hours', 'Status', 'Late'];
-      const rawHeaders = ['Date', 'Employee ID', 'Name', 'Department', 'Designation', 'Punch Time', 'Type', 'Fixed', 'Source', 'Device ID', 'Device IP', 'Device Model', 'Device Serial', 'Notes'];
-      const exportHeaders = exportData === 'raw' ? rawHeaders : sHeaders;
-      const exportRows = exportData === 'raw' ? punchDetailData : summaryData;
-      const toCsv = (headers, rows) => {
-        const lines = [headers.join(',')];
-        for (const row of rows) {
-          if (row == null) { lines.push(''); continue; }
-          lines.push(headers.map(h => {
-            const val = String(row[h] || '').replace(/"/g, '""');
-            return `"${val}"`;
-          }).join(','));
-        }
-        return lines.join('\r\n');
-      };
-      const csv = '\uFEFF' + toCsv(exportHeaders, exportRows);
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename=attendance_${fnDate}_to_${fnDateEnd}.csv`);
-      res.send(csv);
-      return;
-    }
-
     // ── Excel Export ──
-    const ExcelJS = require('exceljs');
     const wb = new ExcelJS.Workbook();
     wb.creator = 'AMS';
     wb.created = new Date();
@@ -714,13 +690,10 @@ async function exportAttendance(req, res) {
       };
     }
 
-    const buffer = await wb.xlsx.writeBuffer();
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename=attendance_${fnDate}_to_${fnDateEnd}.xlsx`);
-    res.send(Buffer.from(buffer));
+    await sendExcelWorkbook(res, wb, `attendance_${fnDate}_to_${fnDateEnd}`);
   } catch (error) {
     console.error('Export error:', error);
-    res.status(500).json({ error: 'Export failed' });
+    res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Export failed' });
   }
 }
 
@@ -736,7 +709,7 @@ async function exportFormattedAttendance(req, res) {
       sort_dir,
     } = req.query;
 
-    const exportFormat = format === 'csv' ? 'csv' : 'xlsx';
+    requireExcelFormat(format);
     const payload = getFormattedAttendance({
       from: startDate,
       to: endDate,
@@ -751,21 +724,6 @@ async function exportFormattedAttendance(req, res) {
 
     const filename = `attendance_table_${startDate}_to_${endDate}`;
 
-    if (exportFormat === 'csv') {
-      const lines = [headers.join(',')];
-      for (const row of rows) {
-        lines.push(headers.map((header) => {
-          const value = String(row[header] ?? '').replace(/"/g, '""');
-          return '"' + value + '"';
-        }).join(','));
-      }
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename=' + filename + '.csv');
-      res.send('\uFEFF' + lines.join('\r\n'));
-      return;
-    }
-
-    const ExcelJS = require('exceljs');
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'AMS';
     workbook.created = new Date();
@@ -809,13 +767,10 @@ async function exportFormattedAttendance(req, res) {
       to: { row: 1, column: headers.length },
     };
 
-    const buffer = await workbook.xlsx.writeBuffer();
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', 'attachment; filename=' + filename + '.xlsx');
-    res.send(Buffer.from(buffer));
+    await sendExcelWorkbook(res, workbook, filename);
   } catch (error) {
     console.error('Formatted attendance export error:', error);
-    res.status(error.statusCode || 500).json({ error: error.message || 'Export failed' });
+    res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Export failed' });
   }
 }
 
@@ -831,7 +786,7 @@ async function exportMonthlySummary(req, res) {
       endDate: queryEndDate,
     } = req.query;
 
-    const exportFormat = format === 'csv' ? 'csv' : 'xlsx';
+    requireExcelFormat(format);
     const exportData = data === 'raw' ? 'raw' : data === 'organized' ? 'organized' : 'both';
     const settings = getCachedSettings();
 
@@ -965,17 +920,6 @@ async function exportMonthlySummary(req, res) {
       return output.join('\r\n');
     };
 
-    if (exportFormat === 'csv') {
-      const headers = exportData === 'raw' ? rawHeaders : summaryHeaders;
-      const rows = exportData === 'raw' ? rawLogData : summaryData;
-      const csv = '\uFEFF' + toCsv(headers, rows);
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename=' + filename + '.csv');
-      res.send(csv);
-      return;
-    }
-
-    const ExcelJS = require('exceljs');
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'AMS';
     workbook.created = new Date();
@@ -1029,13 +973,10 @@ async function exportMonthlySummary(req, res) {
       };
     }
 
-    const buffer = await workbook.xlsx.writeBuffer();
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', 'attachment; filename=' + filename + '.xlsx');
-    res.send(Buffer.from(buffer));
+    await sendExcelWorkbook(res, workbook, filename);
   } catch (error) {
     console.error('Export monthly error:', error);
-    res.status(500).json({ error: 'Export failed' });
+    res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Export failed' });
   }
 }
 
