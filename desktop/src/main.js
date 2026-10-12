@@ -261,7 +261,9 @@ async function initializeRuntime() {
     },
   });
 
+  const { relayRoles } = require('./gateway/relayRoles');
   const gatewayConfig = gatewayConfigStore.read();
+  const gatewayRoles = relayRoles(gatewayConfig);
   gatewayManager = new GatewayManager({
     WebSocketImpl: WebSocket,
     identityStore: installationIdentity,
@@ -276,7 +278,7 @@ async function initializeRuntime() {
     protocol: gatewayProtocol,
     trustStore: new GatewayTrustStore(path.join(gatewayRoot, 'office-trust.json'), gatewayProtocol),
   });
-  remoteGatewayClient.configure({ relayUrl: gatewayConfig.relay_url });
+  remoteGatewayClient.configure({ relayUrl: gatewayRoles.remoteRelayUrl });
   const { AttendanceTransfer } = require('./gateway/attendanceTransfer');
   const { getCachedSettings, getDuplicatePunchGapMs } = requireBackend('services', 'settings');
   attendanceTransfer = new AttendanceTransfer({
@@ -340,10 +342,16 @@ async function initializeRuntime() {
 }
 
 async function applyGatewayRuntimeConfig(config) {
-  gatewayManager.configure(config);
-  remoteGatewayClient.configure({ relayUrl: config.relay_url });
-  await gatewayManager.restart(config);
-  await remoteGatewayClient.restart({ relayUrl: config.relay_url });
+  const { relayRoles } = require('./gateway/relayRoles');
+  const roles = relayRoles(config);
+  // Stop the obsolete role first to avoid using the same installation
+  // identity as both a remote client and an office on a hosted relay.
+  if (roles.office) await remoteGatewayClient.restart({ relayUrl: '' });
+  if (roles.remote) await gatewayManager.restart({ ...config, gateway_enabled: false });
+  if (roles.office) await gatewayManager.restart(config);
+  else await gatewayManager.restart({ ...config, gateway_enabled: false });
+  if (roles.remote) await remoteGatewayClient.restart({ relayUrl: roles.remoteRelayUrl });
+  else await remoteGatewayClient.restart({ relayUrl: '' });
 }
 
 function requireAttendanceUser(event) {
@@ -734,14 +742,15 @@ async function startDesktopGatewayRuntime() {
     }
   }
 
-  if (config.relay_url) {
-    remoteGatewayClient.configure({ relayUrl: config.relay_url });
+  const { relayRoles } = require('./gateway/relayRoles');
+  const roles = relayRoles(config);
+  if (roles.remote) {
+    remoteGatewayClient.configure({ relayUrl: roles.remoteRelayUrl });
     remoteGatewayClient.start().catch((error) => {
       console.warn('[AMS Desktop] Remote relay client startup failed:', error.message);
     });
   }
-
-  if (config.gateway_enabled) {
+  if (roles.office) {
     gatewayManager.configure(config);
     gatewayManager.start().catch((error) => {
       console.warn('[AMS Desktop] Office Gateway startup failed:', error.message);
