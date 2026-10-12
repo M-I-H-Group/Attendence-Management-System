@@ -2683,3 +2683,9 @@ Operator's sanitized `ams-audit-2026-10-11T17-01-42-974Z.json` on Node v22.23.3 
 - NOTE: existing non-cloud RelayServer constructor retains legacy auto-accept semantics for tests. Never deploy such a relay on the internet. Production Cloud Relay requires preprovisioned identity.
 - Remaining Phase 2A blockers: robust pairing-attempt abuse mitigation across throwaway identities and inbound connections, pending request timeout/pruning, replay and disconnect stress testing, approvals after reconnect, UI visual acceptance. Phase 2B device read-only permission enforcement and DoS limits also remain. Public tunnel stays CLOSED.
 - This batch has not been tested locally. Run relay/Desktop tests plus frontend lint/build before marking gate complete, ideally supported Node 22.
+
+### 2026-10-12 — Phase 2A pairing-abuse bounds (unverified)
+- User verified preceding office-approval gate: Relay 13/13, Desktop 24/24, frontend lint zero warnings and successful production build. Tests were run using Node v24, outside declared Node 22 support.
+- Added a 40-failed-attempt/10-minute global relay budget in addition to per-installation throttles; invalid claims from throwaway client IDs now count toward shared budget. At the threshold, all claims, including legitimate claims, are temporarily refused (availability tradeoff). The budget is in-memory and resets with relay restart.
+- Capped pending office approvals at 10 entries and opportunistically pruned expired/disconnected approval requests; added rotating-identity attempt accounting test.
+- Important: this does NOT complete public security review. Global budget is subject to denial-of-service, pending approval timeout notification is still incomplete, and socket/JSON request sizes and command privileges remain unbounded. Cloudflare Tunnel remains disabled. Verify relay and Desktop suites after this commit.
