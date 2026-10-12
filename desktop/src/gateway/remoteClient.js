@@ -8,9 +8,6 @@ function friendlyRelayConnectionError(error) {
   const code = String(error?.code || '').toUpperCase();
   const message = String(error?.message || error || '').trim();
 
-  if (code === 'TAILSCALE_PEER_NOT_FOUND') {
-    return 'The shared office PC is not visible in Tailscale on this computer. Open the sharing invitation with the same Tailscale account used by this PC, accept it, then reconnect.';
-  }
   if (['ENOTFOUND', 'EAI_AGAIN'].includes(code) || /getaddrinfo|name.*not.*resolved/i.test(message)) {
     return 'The office PC address could not be reached. Check the office sharing address and the internet connections on both computers, then try again.';
   }
