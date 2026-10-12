@@ -10,7 +10,12 @@ router.get('/devices/:deviceId/unmapped-employees', ctrl.getUnmappedEmployees);
 router.get('/devices/:deviceId/device-users', ctrl.getDeviceUsers);
 router.post('/devices/:deviceId/users', ctrl.createDeviceUser);
 router.put('/devices/:deviceId/users/:deviceUserId', ctrl.updateDeviceUser);
-router.delete('/devices/:deviceId/users/:deviceUserId', ctrl.deleteDeviceUser);
+// This workflow intentionally permits editing the K40 user roster but not
+// deleting physical users or rewriting their attendance/history.
+router.delete('/devices/:deviceId/users/:deviceUserId', (_req, res) => res.status(405).json({
+  code: 'DEVICE_USER_DELETE_DISABLED',
+  error: 'Deleting physical K40 users is disabled in this device-management workflow.',
+}));
 router.post('/devices/:deviceId/users/:deviceUserId/link', ctrl.linkDeviceUser);
 router.delete('/devices/:deviceId/users/:deviceUserId/link', ctrl.unlinkDeviceUser);
 router.post('/devices/:deviceId/users/:deviceUserId/import', ctrl.importSingleDeviceUser);
