@@ -180,7 +180,7 @@ class AttendanceTransfer {
     if (digest(verificationRows) !== transfer.snapshot_hash) {
       throw fail('TRANSFER_SNAPSHOT_MISMATCH', 'Staged attendance records failed the integrity check.');
     }
-    const result = { imported: 0, duplicate: 0, unmatched: 0 };
+    const result = { imported: 0, duplicate: 0, unmatched: 0, affectedRecords: [] };
     this.db.exec('BEGIN');
     try {
       for (const record of records) {
@@ -214,6 +214,7 @@ class AttendanceTransfer {
               ).run(localEmployeeId, record.check_time, record.check_type, record.is_overtime, remoteIngestKey);
               attendanceId = inserted.lastInsertRowid;
               outcome = 'imported';
+              result.affectedRecords.push({ employee_id: localEmployeeId, check_time: record.check_time });
             }
             this.db.prepare(`INSERT INTO remote_attendance_import_ledger
               (gateway_id, source_event_key, attendance_record_id) VALUES (?, ?, ?)`
