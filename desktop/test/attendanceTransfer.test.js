@@ -189,3 +189,40 @@ test('staged attendance survives service restart and is only discoverable while 
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_import_ledger').get().n, 1);
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_staging').get().n, 0);
 });
+
+test('offline revocation reconciliation purges only unauthorized unconfirmed staging across process restarts', async () => {
+  const { remote, command } = await fixture(2);
+  const otherGatewayId = 'inst_' + 'h'.repeat(24);
+  let authorized = new Set([gatewayId, otherGatewayId]);
+  const options = {
+    db: remote, command, isAuthorizedGateway: (id) => authorized.has(id),
+  };
+  const initial = new AttendanceTransfer(options);
+  const kept = await initial.receive(gatewayId, 7);
+  const revoked = await initial.receive(otherGatewayId, 7);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_transfers').get().n, 2);
+
+  // A new process has no in-memory history of the revoked gateway, but the
+  // persisted unconfirmed transfers still need to be reconciled.
+  const restarted = new AttendanceTransfer(options);
+  authorized = new Set([gatewayId]);
+  assert.throws(() => restarted.listReadyTransfers(otherGatewayId),
+    (error) => error.code === 'GATEWAY_ACCESS_REVOKED');
+  assert.throws(() => restarted.reconcileAuthorizations(null),
+    (error) => error.code === 'INVALID_GATEWAY_GRANTS');
+  const reconciled = restarted.reconcileAuthorizations([gatewayId]);
+  assert.deepEqual(reconciled.revoked_gateways, [otherGatewayId]);
+  assert.equal(reconciled.discarded_transfers, 1);
+  const remaining = restarted.listReadyTransfers(gatewayId);
+  assert.deepEqual(remaining.map((item) => item.transfer_id), [kept.transfer_id]);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_staging WHERE transfer_id = ?').get(revoked.transfer_id).n, 0);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_staging WHERE transfer_id = ?').get(kept.transfer_id).n, 2);
+
+  const imported = restarted.importConfirmed(kept.transfer_id);
+  assert.equal(imported.imported, 1);
+  const again = restarted.reconcileAuthorizations([]);
+  assert.deepEqual(again.revoked_gateways, [gatewayId]);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_transfers WHERE status = ?').get('ready').n, 0);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 1);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_import_ledger').get().n, 1);
+});
