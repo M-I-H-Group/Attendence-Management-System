@@ -85,7 +85,7 @@ test('cloud pairing stays pending until the office gateway approves and revocati
     identityStore: clientIdentity,
     protocol,
     logger,
-    trustStore: new GatewayTrustStore(path.join(root, 'office-trust.json')),
+    trustStore: new GatewayTrustStore(path.join(root, 'office-trust.json'), protocol),
   });
 
   try {
