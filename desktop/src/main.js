@@ -278,10 +278,12 @@ async function initializeRuntime() {
   });
   remoteGatewayClient.configure({ relayUrl: gatewayConfig.relay_url });
   const { AttendanceTransfer } = require('./gateway/attendanceTransfer');
+  const { getCachedSettings, getDuplicatePunchGapMs } = requireBackend('services', 'settings');
   attendanceTransfer = new AttendanceTransfer({
     db: getDb(),
     command: (gatewayId, action, deviceId, payload = {}) =>
       remoteGatewayClient.command(gatewayId, action, deviceId, payload),
+    duplicateGapMs: () => getDuplicatePunchGapMs(getCachedSettings()),
     // Fail closed during disconnects; a cached staged snapshot is not proof of
     // continuing office authorization.
     isAuthorizedGateway: (gatewayId) => {
