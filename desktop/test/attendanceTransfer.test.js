@@ -110,6 +110,7 @@ test('tampered pages and interrupted transport leave remote attendance unchanged
   let pageCount = 0;
   const interrupted = new AttendanceTransfer({
     db: remote,
+    isAuthorizedGateway: () => true,
     command: async (gateway, action, device, payload = {}) => {
       if (action === 'attendance.export.page' && ++pageCount === 2) throw new Error('Connection lost');
       return command(gateway, action, device, payload);
@@ -121,7 +122,7 @@ test('tampered pages and interrupted transport leave remote attendance unchanged
 
 test('locally tampered staged data is rejected before attendance import', async () => {
   const { remote, command } = await fixture(2);
-  const transfer = new AttendanceTransfer({ db: remote, command });
+  const transfer = new AttendanceTransfer({ db: remote, command, isAuthorizedGateway: () => true });
   const received = await transfer.receive(gatewayId, 7);
   remote.prepare('UPDATE remote_attendance_staging SET employee_code = ? WHERE transfer_id = ? AND record_index = ?')
     .run('ATTACKER', received.transfer_id, 0);
