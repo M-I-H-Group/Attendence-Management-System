@@ -2669,3 +2669,9 @@ Operator's sanitized `ams-audit-2026-10-11T17-01-42-974Z.json` on Node v22.23.3 
 - CloudRelayManager now requires the Electron installation's public identity before local relay startup. RelayServer pre-registers this gateway in persistent state and refuses unexpected gateway IDs/keys. This closes the remote-first-registration race for the cloud mode (loopback address checks alone were insufficient behind Cloudflare forwarding).
 - Added gateway ownership persistence/takeover rejection tests and updated cloud lifecycle test fixtures. Existing non-cloud relay constructor retains legacy test behavior pending review; Cloud Relay always passes an approvedGatewayIdentity.
 - No public tunnel enabled, production usage not authorized, and tests after this change have not yet run. Pairing abuse limits, enrollment owner approval, revocation and command permissions remain for Phase 2A/2B.
+
+### 2026-10-12 — Phase 2A pairing lifecycle hardening (local tests pending)
+- User verified earlier gateway provisioning baseline: relay 10/10 and Desktop 24/24 passed. Frontend lint already 0 warnings.
+- Pairing invitation lifecycle now invalidates earlier invitations from the same gateway, limits concurrent outstanding invitation codes to three across this single-office relay, rejects a claim when the gateway is offline, and clears gateway invitations after disconnect. Added focused pairing safety tests.
+- Note: this is defense-in-depth, NOT completed owner approval. Remote identity self-registration remains enabled for clients and invalid-code throttles still use client identity; attackers may create new identities. Do not expose public tunnel. Phase 2A still requires explicit gateway-side approval and admission control; Phase 2B still requires read-only permission enforcement and command limits.
+- Changes are committed to the feature branch but have not yet passed the post-change local gate. Node 22 acceptance pending.
