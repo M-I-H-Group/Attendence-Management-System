@@ -77,6 +77,8 @@ test('Windows release requires supported Node 22 instead of only warning', () =>
   );
   assert.ok(script.includes(String.raw`^v22\.(\d+)\.`),
     'Windows release needs the real Node22 semver regex, not doubled backslashes');
+  assert.ok(script.includes('$nodeVersionMatch = [regex]::Match('));
+  assert.ok(!script.includes('$Matches[1]'), 'Do not rely on PowerShell match side effects');
   assert.ok(script.includes('throw "Desktop release requires Node >=22.12.0 and <23;'));
   assert.ok(!script.includes('Write-Warning "Desktop release is being built on'));
 });
