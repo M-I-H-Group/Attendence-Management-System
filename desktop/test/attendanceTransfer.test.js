@@ -1,0 +1,127 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const initSqlJs = require('sql.js');
+const { AttendanceExportService } = require('../../backend/src/services/device/attendanceExportService');
+const { AttendanceTransfer } = require('../src/gateway/attendanceTransfer');
+
+const gatewayId = 'inst_' + 'g'.repeat(24);
+const clientId = 'inst_' + 'c'.repeat(24);
+
+function wrap(sqlDb) {
+  return {
+    exec(sql) { sqlDb.run(sql); },
+    prepare(sql) {
+      function all(...params) {
+        const stmt = sqlDb.prepare(sql);
+        if (params.length) stmt.bind(params);
+        const rows = [];
+        while (stmt.step()) rows.push(stmt.getAsObject());
+        stmt.free();
+        return rows;
+      }
+      return {
+        all,
+        get(...params) { return all(...params)[0]; },
+        run(...params) {
+          sqlDb.run(sql, params);
+          return { lastInsertRowid: sqlDb.exec('SELECT last_insert_rowid() AS id')[0]?.values?.[0]?.[0] || 0 };
+        },
+      };
+    },
+  };
+}
+
+function events(n) {
+  return Array.from({ length: n }, (_, index) => ({
+    source_event_key: (index + 1).toString(16).padStart(64, '0'),
+    employee_code: index === 0 ? 'KNOWN' : 'UNMATCHED-' + index,
+    check_time: '2026-10-12 09:00:00',
+    check_type: 'check_in',
+    is_overtime: 0,
+  }));
+}
+
+async function fixture(count = 51) {
+  const SQL = await initSqlJs();
+  const office = wrap(new SQL.Database());
+  const remote = wrap(new SQL.Database());
+  office.exec('CREATE TABLE office_events (source_event_key TEXT, employee_code TEXT, check_time TEXT, check_type TEXT, is_overtime INTEGER)');
+  remote.exec(`CREATE TABLE employees (id INTEGER PRIMARY KEY, employee_id TEXT NOT NULL, archived_at TEXT);
+    CREATE TABLE attendance_records (id INTEGER PRIMARY KEY, employee_id INTEGER NOT NULL,
+      check_time TEXT NOT NULL, check_type TEXT NOT NULL, is_overtime INTEGER NOT NULL,
+      ingest_key TEXT UNIQUE, source TEXT)`);
+  remote.prepare('INSERT INTO employees (id, employee_id) VALUES (?, ?)').run(99, 'KNOWN');
+  const insert = office.prepare(`INSERT INTO office_events
+    (source_event_key, employee_code, check_time, check_type, is_overtime)
+    VALUES (?, ?, ?, ?, ?)`);
+  for (const record of events(count)) {
+    insert.run(record.source_event_key, record.employee_code, record.check_time, record.check_type, record.is_overtime);
+  }
+  const exporter = new AttendanceExportService({
+    readEvents: () => office.prepare('SELECT * FROM office_events ORDER BY rowid ASC').all(),
+  });
+  const command = async (_gatewayId, action, deviceId, payload = {}) =>
+    exporter.execute({ action, deviceId, clientId, payload });
+  return { office, remote, exporter, command };
+}
+
+test('two independent SQLite databases transfer pages, require confirmation, map employee codes and deduplicate on retry', async () => {
+  const { remote, command } = await fixture();
+  const transfer = new AttendanceTransfer({ db: remote, command });
+  const received = await transfer.receive(gatewayId, 7);
+  assert.equal(received.records_ready, 51);
+  assert.equal(received.employee_code_matches, 1);
+  assert.equal(received.employee_code_unmatched, 50);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
+  const imported = transfer.importConfirmed(received.transfer_id);
+  assert.deepEqual(imported, { imported: 1, duplicate: 0, unmatched: 50 });
+  const local = remote.prepare('SELECT * FROM attendance_records').all();
+  assert.equal(local.length, 1);
+  assert.equal(local[0].employee_id, 99);
+  assert.equal(local[0].source, 'remote_gateway');
+  const retried = transfer.importConfirmed(received.transfer_id);
+  assert.deepEqual(retried, { imported: 0, duplicate: 1, unmatched: 50 });
+  const again = await transfer.receive(gatewayId, 7);
+  const repeat = transfer.importConfirmed(again.transfer_id);
+  assert.deepEqual(repeat, { imported: 0, duplicate: 1, unmatched: 50 });
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 1);
+  remote.prepare('INSERT INTO employees (id, employee_id) VALUES (?, ?)').run(100, 'UNMATCHED-1');
+  const recovered = transfer.importConfirmed(received.transfer_id);
+  assert.deepEqual(recovered, { imported: 1, duplicate: 1, unmatched: 49 });
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 2);
+});
+
+test('tampered pages and interrupted transport leave remote attendance unchanged', async () => {
+  const { remote, command } = await fixture(30);
+  const tampering = new AttendanceTransfer({
+    db: remote,
+    command: async (gateway, action, device, payload = {}) => {
+      const result = await command(gateway, action, device, payload);
+      if (action === 'attendance.export.page') result.records[0].employee_code = 'ATTACKER';
+      return result;
+    },
+  });
+  await assert.rejects(() => tampering.receive(gatewayId, 7), (error) => error.code === 'TRANSFER_PAGE_CORRUPT');
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
+
+  let pageCount = 0;
+  const interrupted = new AttendanceTransfer({
+    db: remote,
+    command: async (gateway, action, device, payload = {}) => {
+      if (action === 'attendance.export.page' && ++pageCount === 2) throw new Error('Connection lost');
+      return command(gateway, action, device, payload);
+    },
+  });
+  await assert.rejects(() => interrupted.receive(gatewayId, 7), /Connection lost/);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
+});
+
+test('locally tampered staged data is rejected before attendance import', async () => {
+  const { remote, command } = await fixture(2);
+  const transfer = new AttendanceTransfer({ db: remote, command });
+  const received = await transfer.receive(gatewayId, 7);
+  remote.prepare('UPDATE remote_attendance_staging SET employee_code = ? WHERE transfer_id = ? AND record_index = ?')
+    .run('ATTACKER', received.transfer_id, 0);
+  assert.throws(() => transfer.importConfirmed(received.transfer_id), (error) => error.code === 'TRANSFER_SNAPSHOT_MISMATCH');
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
+});
