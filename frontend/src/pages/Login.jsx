@@ -99,6 +99,7 @@ export default function Login() {
               label="Password"
               name="password"
               type="password"
+              revealable
               autoComplete={setupRequired ? 'new-password' : 'current-password'}
               required
               value={password}
@@ -110,6 +111,7 @@ export default function Login() {
                 label="Confirm password"
                 name="confirm_password"
                 type="password"
+              revealable
                 autoComplete="new-password"
                 required
                 value={confirmPassword}
