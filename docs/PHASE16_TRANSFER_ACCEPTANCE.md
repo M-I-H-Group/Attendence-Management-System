@@ -215,6 +215,19 @@ Run the following **from E:\AMS-phase16 only**. Both databases are in a newly ge
 ignored `.local\acceptance\<RunId>` subfolder; there is no defaulting to
 `backend\data\ams.db`.
 
+**Disposable authentication bootstrap (Phase 16 acceptance only):** The
+backend requires `AUTH_ADMIN_PASSWORD` on the first startup for a fresh
+database. The acceptance launcher now prompts securely for a new, temporary
+admin password (8–256 chars) for *each* source/destination process and forces
+test username `admin`. It sets the variable only in the temporary
+PowerShell/backend process; it never writes `backend/.env` or echoes the
+password. Do **not** use an existing office/installed AMS admin password.
+A previous startup that failed at "Authentication setup required" may have
+already created an empty disposable database. Reuse its printed `RunId`
+with `-Side Source -RunId <value>` rather than generating another database.
+The bootstrap is **create-once**: a new password typed for an existing
+database does not reset its existing admin account.
+
 **Terminal A — source backend**
 
 ```powershell
@@ -231,8 +244,8 @@ cd E:\AMS-phase16
 npm.cmd --prefix frontend run dev
 ```
 
-Open `http://localhost:5174`. Sign up or sign in to the disposable **source**
-installation using a temporary strong test password; do not reuse office credentials.
+Open `http://localhost:5174`. Sign in as `admin` to the disposable **source** installation using the temporary
+strong test password entered in Terminal A; do not reuse office credentials.
 
 1. Create two *synthetic* employees, e.g. `ACC-SOURCE-01` and `ACC-SOURCE-02`,
    in the same department, and add 2–4 synthetic punches on one date (2026-10-08
