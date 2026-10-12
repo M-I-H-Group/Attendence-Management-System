@@ -8,6 +8,24 @@ const MAX_ACTIVE_EXPORTS = 4;
 const EXPORT_TTL_MS = 30 * 60 * 1000;
 const ALLOWED_TYPES = new Set(['check_in', 'check_out']);
 
+function officeTimezone() {
+  const { getCachedSettings } = require('../settings');
+  return getCachedSettings().timezone;
+}
+
+function requireIanaTimezone(value) {
+  const zone = String(value || '');
+  if (zone.length > 100 || !/^[A-Za-z0-9_+\\-]+(?:\\/[A-Za-z0-9_+\\-]+)*$/.test(zone)) {
+    throw error('INVALID_EXPORT_TIMEZONE', 'Office IANA timezone is missing or invalid.');
+  }
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+  } catch (_) {
+    throw error('INVALID_EXPORT_TIMEZONE', 'Office IANA timezone is missing or invalid.');
+  }
+  return zone;
+}
+
 function error(code, message) {
   return Object.assign(new Error(message), { code });
 }
@@ -69,8 +87,9 @@ function buildPages(events) {
 }
 
 class AttendanceExportService {
-  constructor({ readEvents = readOfficeEvents, now = Date.now } = {}) {
+  constructor({ readEvents = readOfficeEvents, readTimezone = officeTimezone, now = Date.now } = {}) {
     this.readEvents = readEvents;
+    this.readTimezone = readTimezone;
     this.now = now;
     this.sessions = new Map();
   }
@@ -99,6 +118,7 @@ class AttendanceExportService {
         }
         return {
           snapshot_id: id, snapshot_hash: session.snapshotHash,
+          source_timezone: session.sourceTimezone,
           device_id: session.deviceId, total_records: session.totalRecords,
           total_pages: session.pages.length,
           expires_at: new Date(session.expiresAt).toISOString(),
@@ -107,6 +127,7 @@ class AttendanceExportService {
       if (this.sessions.size >= MAX_ACTIVE_EXPORTS) {
         throw error('EXPORT_CAPACITY', 'Too many active attendance exports.');
       }
+      const sourceTimezone = requireIanaTimezone(this.readTimezone());
       const sourceRows = this.readEvents(officeDeviceId);
       if (!Array.isArray(sourceRows) || sourceRows.length > MAX_EVENTS) {
         throw error('EXPORT_TOO_LARGE', 'Office attendance history exceeds the bounded export limit.');
@@ -121,11 +142,13 @@ class AttendanceExportService {
       const expiresAt = this.now() + EXPORT_TTL_MS;
       this.sessions.set(snapshotId, {
         clientId: actor, deviceId: officeDeviceId, pages, snapshotHash,
+        sourceTimezone,
         totalRecords: events.length, expiresAt,
       });
       return {
         snapshot_id: snapshotId,
         snapshot_hash: snapshotHash,
+        source_timezone: sourceTimezone,
         device_id: officeDeviceId,
         total_records: events.length,
         total_pages: pages.length,
@@ -156,10 +179,12 @@ class AttendanceExportService {
     return {
       snapshot_id: snapshotId,
       snapshot_hash: session.snapshotHash,
+      source_timezone: session.sourceTimezone,
       page_index: pageIndex,
       total_pages: session.pages.length,
       records,
-      page_hash: digest({ snapshot_id: snapshotId, page_index: pageIndex, records }),
+      page_hash: digest({ snapshot_id: snapshotId, source_timezone: session.sourceTimezone,
+        page_index: pageIndex, records }),
     };
   }
 }
