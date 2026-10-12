@@ -5,7 +5,7 @@ async function errorFromBlob(blob, fallback) {
     const text = (await blob.text()).slice(0, 2048);
     const json = JSON.parse(text);
     if (typeof json?.error === 'string' && json.error.trim()) return json.error;
-  } catch (_) {
+  } catch {
     // A backend/proxy HTML error is not an Excel workbook.
   }
   return fallback;
