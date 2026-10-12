@@ -1,0 +1,85 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { buildBulkPreview, selectBulkRows } = require('../src/services/device/deviceBulkImport');
+const { validateDeviceUserPayload, sanitizeDeviceUser } = require('../src/services/device/deviceUserContract');
+
+const users = [
+  { device_user_id: '20', name: 'Asha Rai', mapping_status: 'device_only' },
+  { device_user_id: '5', name: 'Bikash Lama', mapping_status: 'device_only' },
+  { device_user_id: '6', name: 'Already Linked', mapping_status: 'mapped' },
+  { device_user_id: '10', name: 'Conflict Person', mapping_status: 'device_only' },
+];
+
+test('bulk import previews local employee creation without modifying attendance or a physical K40 user', () => {
+  const employees = [
+    { employee_id: 'EMP001', device_enroll_id: '10' },
+    { employee_id: 'EMP005', device_enroll_id: '70' },
+  ];
+  const preview = buildBulkPreview(7, users, employees);
+  assert.equal(preview.total, 4);
+  assert.equal(preview.eligible, 2);
+  assert.equal(preview.skipped, 2);
+  assert.deepEqual(preview.rows.filter((x) => x.status === 'eligible')
+    .map((x) => [x.device_user_id, x.employee_id]),
+    [['5', 'EMP006'], ['20', 'EMP007']]);
+  assert.equal(preview.rows.find((x) => x.device_user_id === '10')
+    .reasons.includes('enrollment_id_conflict'), true);
+  assert.equal(preview.rows.find((x) => x.device_user_id === '6')
+    .reasons.includes('already_mapped'), true);
+  const selected = selectBulkRows(preview, preview.preview_token, ['5', '20']);
+  assert.deepEqual(selected.map((x) => x.device_user_id), ['5', '20']);
+});
+
+test('bulk preview is stable regardless of device response order and fails on source changes', () => {
+  const first = buildBulkPreview(4, users, []);
+  const reversed = buildBulkPreview(4, [...users].reverse(), []);
+  assert.equal(first.preview_token, reversed.preview_token);
+  assert.throws(() => selectBulkRows(first, '0'.repeat(64), ['5']),
+    (error) => error.code === 'BULK_PREVIEW_CHANGED');
+  const changed = buildBulkPreview(4,
+    users.map((u) => u.device_user_id === '5' ? { ...u, name: 'Different person' } : u), []);
+  assert.notEqual(first.preview_token, changed.preview_token);
+  assert.throws(() => selectBulkRows(changed, first.preview_token, ['5']),
+    (error) => error.code === 'BULK_PREVIEW_CHANGED');
+});
+
+test('bulk selection prevents importing mapped users, duplicates and invented device identities', () => {
+  const preview = buildBulkPreview(7, users, []);
+  assert.throws(() => selectBulkRows(preview, preview.preview_token, ['6']),
+    (error) => error.code === 'BULK_IMPORT_CONFLICT');
+  assert.throws(() => selectBulkRows(preview, preview.preview_token, ['5', '5']),
+    (error) => error.code === 'INVALID_BULK_SELECTION');
+  assert.throws(() => selectBulkRows(preview, preview.preview_token, ['999']),
+    (error) => error.code === 'BULK_IMPORT_CONFLICT');
+  assert.throws(() => selectBulkRows(preview, preview.preview_token, []),
+    (error) => error.code === 'INVALID_BULK_SELECTION');
+});
+
+test('bulk K40 import limits physical user count and skips conflicting enrollment IDs', () => {
+  assert.throws(() => buildBulkPreview(7, Array.from({ length: 501 }, (_, i) => ({
+    device_user_id: String(i + 1), name: 'Person', mapping_status: 'device_only',
+  })), []), (error) => error.code === 'BULK_IMPORT_LIMIT');
+  const preview = buildBulkPreview(7, [
+    { device_user_id: '1', name: 'One', mapping_status: 'device_only' },
+    { device_user_id: '1', name: 'Copy', mapping_status: 'device_only' },
+    { device_user_id: '0', name: 'Invalid', mapping_status: 'device_only' },
+  ], []);
+  assert.equal(preview.eligible, 0);
+  assert.equal(preview.skipped, 3);
+});
+
+test('write-only device PIN validation accepts numeric updates but never sends password in a device user DTO', () => {
+  const valid = validateDeviceUserPayload({ new_password: '001234' }, { partial: true });
+  assert.equal(valid.valid, true);
+  assert.equal(valid.value.new_password, '001234');
+  assert.equal(validateDeviceUserPayload({ new_password: 'abc123' }, { partial: true }).valid, false);
+  assert.equal(validateDeviceUserPayload({ new_password: '123456789' }, { partial: true }).valid, false);
+  const untouched = validateDeviceUserPayload({ new_password: '' }, { partial: true });
+  assert.equal(untouched.valid, true);
+  assert.equal('new_password' in untouched.value, false);
+  const dto = sanitizeDeviceUser({
+    userId: 1, uid: 1, name: 'User', role: 0, cardno: 0, password: 'secret',
+  });
+  assert.equal('password' in dto, false);
+  assert.equal('new_password' in dto, false);
+});
