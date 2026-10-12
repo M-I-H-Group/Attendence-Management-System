@@ -193,6 +193,21 @@ class RelayServer {
     }
 
     this._verifySignedMessage(role, actorId, message, publicKey);
+    // A publicly reachable socket must never be able to claim a new office owner.
+    // The single office gateway is bootstrapped through the loopback-only relay.
+    if (role === 'gateway' && !this.store.publicKey('gateway', actorId)) {
+      const existingGateways = Object.keys(this.store.state.gateways);
+      if (existingGateways.length > 0) {
+        const error = new Error('A different office gateway is already registered.');
+        error.code = 'GATEWAY_IDENTITY_NOT_APPROVED';
+        throw error;
+      }
+      if (ws._socket?.remoteAddress && !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ws._socket.remoteAddress)) {
+        const error = new Error('Office gateway enrollment must originate from this computer.');
+        error.code = 'GATEWAY_LOCAL_ENROLLMENT_REQUIRED';
+        throw error;
+      }
+    }
     this.store.registerIdentity(role, actorId, publicKey);
     context.role = role;
     context.id = actorId;
