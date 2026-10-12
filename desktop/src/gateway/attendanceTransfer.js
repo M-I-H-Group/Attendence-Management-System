@@ -1,5 +1,6 @@
 const crypto = require('node:crypto');
 const { findNearDuplicate } = require('./attendanceDuplicatePolicy');
+const { assertMatchingTimezone } = require('./attendanceTimezone');
 
 const MAX_RECORDS = 10000;
 const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
@@ -38,12 +39,14 @@ function validateRecord(record) {
 function verifyPage(page, meta, index) {
   if (!page || page.snapshot_id !== meta.snapshot_id
     || page.snapshot_hash !== meta.snapshot_hash
+    || page.source_timezone !== meta.source_timezone
     || page.page_index !== index || page.total_pages !== meta.total_pages
     || !Array.isArray(page.records) || page.records.length > 25) {
     throw fail('TRANSFER_PAGE_INVALID', 'Attendance export page does not match the approved snapshot.');
   }
   const actualHash = digest({
     snapshot_id: page.snapshot_id,
+    source_timezone: page.source_timezone,
     page_index: page.page_index,
     records: page.records,
   });
@@ -54,7 +57,7 @@ function verifyPage(page, meta, index) {
 }
 
 class AttendanceTransfer {
-  constructor({ db, command, isAuthorizedGateway, duplicateGapMs = () => 0 } = {}) {
+  constructor({ db, command, isAuthorizedGateway, duplicateGapMs = () => 0, localTimezone = () => 'Asia/Kathmandu' } = {}) {
     if (!db?.exec || !db?.prepare || typeof command !== 'function'
       || typeof isAuthorizedGateway !== 'function') {
       throw new Error('Local SQLite, remote command client, and gateway authorization check are required.');
@@ -64,6 +67,8 @@ class AttendanceTransfer {
     this.isAuthorizedGateway = isAuthorizedGateway;
     if (typeof duplicateGapMs !== 'function') throw new Error('Local duplicate interval provider is required.');
     this.duplicateGapMs = duplicateGapMs;
+    if (typeof localTimezone !== 'function') throw new Error('Local timezone provider is required.');
+    this.localTimezone = localTimezone;
     this.schemaReady = false;
   }
 
@@ -78,8 +83,8 @@ class AttendanceTransfer {
     this._requireAuthorized(gateway);
     this._schema();
     const transfers = this.db.prepare(
-      "SELECT id, device_id, total_records FROM remote_attendance_transfers WHERE gateway_id = ? AND status = 'ready' AND office_proof_verified = 1 ORDER BY created_at DESC, id DESC LIMIT 10"
-    ).all(gateway);
+      "SELECT id, device_id, total_records FROM remote_attendance_transfers WHERE gateway_id = ? AND status = 'ready' AND office_proof_verified = 1 AND source_timezone = ? ORDER BY created_at DESC, id DESC LIMIT 10"
+    ).all(gateway, this.localTimezone());
     const validCodes = new Set(this.db.prepare(
       "SELECT employee_id FROM employees WHERE archived_at IS NULL GROUP BY employee_id HAVING COUNT(*) = 1"
     ).all().map((row) => String(row.employee_id)));
@@ -171,7 +176,8 @@ class AttendanceTransfer {
         id TEXT PRIMARY KEY, gateway_id TEXT NOT NULL, device_id INTEGER NOT NULL,
         snapshot_hash TEXT NOT NULL, total_records INTEGER NOT NULL,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, status TEXT NOT NULL,
-        office_proof_verified INTEGER NOT NULL DEFAULT 0
+        office_proof_verified INTEGER NOT NULL DEFAULT 0,
+        source_timezone TEXT
       );
     `);
     this.db.exec(`
@@ -209,6 +215,9 @@ class AttendanceTransfer {
         'ALTER TABLE remote_attendance_transfers ADD COLUMN office_proof_verified INTEGER NOT NULL DEFAULT 0'
       );
     }
+    if (!transferColumns.some((column) => column.name === 'source_timezone')) {
+      this.db.exec('ALTER TABLE remote_attendance_transfers ADD COLUMN source_timezone TEXT');
+    }
     this.schemaReady = true;
   }
 
@@ -228,6 +237,7 @@ class AttendanceTransfer {
         || (meta.total_records === 0) !== (meta.total_pages === 0)) {
         throw fail('TRANSFER_INVALID_SNAPSHOT', 'Office returned invalid attendance export metadata.');
       }
+      assertMatchingTimezone(meta.source_timezone, this.localTimezone());
       const records = [];
       let totalBytes = 0;
       for (let pageIndex = 0; pageIndex < meta.total_pages; pageIndex++) {
@@ -247,14 +257,15 @@ class AttendanceTransfer {
         throw fail('TRANSFER_SNAPSHOT_MISMATCH', 'Attendance snapshot was incomplete or contained duplicate records.');
       }
       this._requireAuthorized(gateway);
+      assertMatchingTimezone(meta.source_timezone, this.localTimezone());
       this._schema();
       const transferId = crypto.randomUUID();
       this.db.exec('BEGIN');
       try {
         this.db.prepare(`INSERT INTO remote_attendance_transfers
-          (id, gateway_id, device_id, snapshot_hash, total_records, status, office_proof_verified)
-          VALUES (?, ?, ?, ?, ?, 'ready', 1)`
-        ).run(transferId, gateway, device, meta.snapshot_hash, records.length);
+          (id, gateway_id, device_id, snapshot_hash, total_records, status, office_proof_verified, source_timezone)
+          VALUES (?, ?, ?, ?, ?, 'ready', 1, ?)`
+        ).run(transferId, gateway, device, meta.snapshot_hash, records.length, meta.source_timezone);
         const insert = this.db.prepare(`INSERT INTO remote_attendance_staging
           (transfer_id, gateway_id, source_event_key, record_index, employee_code, check_time, check_type, is_overtime)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -305,6 +316,7 @@ class AttendanceTransfer {
     ).get(String(transferId || ''));
     if (!transfer) throw fail('TRANSFER_NOT_READY', 'Verified pending transfer not found.');
     this._requireAuthorized(transfer.gateway_id);
+    assertMatchingTimezone(transfer.source_timezone, this.localTimezone());
     const code = String(employeeCode || '');
     const reviewer = Number(reviewerId);
     if (!Number.isSafeInteger(reviewer) || reviewer <= 0) throw fail('AUTH_REQUIRED', 'Sign in first.');
@@ -333,6 +345,7 @@ class AttendanceTransfer {
     if (!row) throw fail('TRANSFER_NOT_READY', 'Verified transfer not found.');
     if (row.office_proof_verified !== 1) throw fail('TRANSFER_ORIGIN_UNVERIFIED', 'Office signature missing.');
     this._requireAuthorized(row.gateway_id);
+    assertMatchingTimezone(row.source_timezone, this.localTimezone());
     const totals = this.db.prepare(`SELECT COUNT(DISTINCT s.employee_code) AS total,
       COUNT(DISTINCT CASE WHEN a.local_employee_id = e.id THEN s.employee_code END) AS reviewed
       FROM remote_attendance_staging s
@@ -384,6 +397,7 @@ class AttendanceTransfer {
         'This attendance staging predates office signatures. Receive a new signed snapshot.');
     }
     this._requireAuthorized(transfer.gateway_id);
+    assertMatchingTimezone(transfer.source_timezone, this.localTimezone());
     const records = this.db.prepare(
       'SELECT * FROM remote_attendance_staging WHERE transfer_id = ? ORDER BY record_index'
     ).all(transfer.id);
