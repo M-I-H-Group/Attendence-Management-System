@@ -9,6 +9,7 @@ const protocol = require('../../shared/gatewayProtocol');
 const { RelayServer } = require('../src/server');
 const { GatewayManager } = require('../../desktop/src/gateway/gatewayManager');
 const { RemoteGatewayClient } = require('../../desktop/src/gateway/remoteClient');
+const { GatewayTrustStore } = require('../../desktop/src/gateway/gatewayTrustStore');
 
 function identityStore(marker) {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -84,6 +85,7 @@ test('cloud pairing stays pending until the office gateway approves and revocati
     identityStore: clientIdentity,
     protocol,
     logger,
+    trustStore: new GatewayTrustStore(path.join(root, 'office-trust.json')),
   });
 
   try {
@@ -118,6 +120,13 @@ test('cloud pairing stays pending until the office gateway approves and revocati
       gateways.some((item) => item.gatewayId === gatewayId && item.online)
     ));
     assert.equal(listed.length, 1);
+    // Fingerprint arrives through an independent office-side identity, not
+    // the relay's untrusted candidate key.
+    const officeFingerprint = protocol.publicKeyFingerprint(
+      gatewayIdentity.publicIdentity().publicKeyPem
+    );
+    const trustedOffice = client.trustOffice(gatewayId, officeFingerprint);
+    assert.equal(trustedOffice.fingerprint, officeFingerprint);
 
     const progress = [];
     client.on('command-progress', (value) => progress.push(value));
