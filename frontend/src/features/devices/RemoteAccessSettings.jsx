@@ -54,6 +54,10 @@ export default function RemoteAccessSettings() {
   const [claimBusy, setClaimBusy] = useState(false);
   const [revokingClient, setRevokingClient] = useState('');
   const [privateRelayBusy, setPrivateRelayBusy] = useState('');
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudUrl, setCloudUrl] = useState('');
+  const [cloudRelay, setCloudRelay] = useState(null);
+  const [cloudEnabled, setCloudEnabled] = useState(false);
   const [setupMode, setSetupMode] = useState(null);
   const [relayUrl, setRelayUrl] = useState('');
   const [gateway, setGateway] = useState(null);
@@ -72,6 +76,9 @@ export default function RemoteAccessSettings() {
       ]);
       const config = result?.config || {};
       setRelayUrl(config.relay_url || '');
+      setCloudUrl(config.cloud_relay_url || '');
+      setCloudEnabled(config.cloud_relay_enabled === true);
+      setCloudRelay(result?.cloudRelay || null);
       setGateway(result?.gateway || null);
       setRemote(result?.remote || null);
       setPrivateRelay(relayInspection?.status || result?.privateRelay || null);
@@ -106,12 +113,14 @@ export default function RemoteAccessSettings() {
       setRemote((previous) => ({ ...previous, gateways: gateways || [] }));
     };
     const onPrivateRelay = (status) => setPrivateRelay(status || null);
+    const onCloudRelay = (status) => setCloudRelay(status || null);
 
     socket.on('gateway:status', onGateway);
     socket.on('gateway:pairing', onPairing);
     socket.on('remote-gateway:status', onRemote);
     socket.on('remote-gateway:list', onGateways);
     socket.on('private-relay:status', onPrivateRelay);
+    socket.on('cloud-relay:status', onCloudRelay);
 
     return () => {
       socket.off('gateway:status', onGateway);
@@ -119,12 +128,13 @@ export default function RemoteAccessSettings() {
       socket.off('remote-gateway:status', onRemote);
       socket.off('remote-gateway:list', onGateways);
       socket.off('private-relay:status', onPrivateRelay);
+      socket.off('cloud-relay:status', onCloudRelay);
     };
   }, [desktop]);
 
   if (!desktop) return null;
 
-  const relayRunning = privateRelay?.state === 'running';
+  const relayRunning = privateRelay?.state === 'running' || cloudRelay?.running === true;
   const gatewayReady = gateway?.connected === true;
   const remoteConnected = remote?.connected === true;
   const remoteConnecting = ['connecting', 'reconnecting'].includes(remote?.state);
@@ -162,6 +172,7 @@ export default function RemoteAccessSettings() {
         gateway_enabled: false,
         relay_url: relayUrl.trim(),
         private_relay_enabled: false,
+        cloud_relay_enabled: false,
       });
       if (result?.config) setRelayUrl(result.config.relay_url || '');
       if (result?.gateway) setGateway(result.gateway);
@@ -183,6 +194,7 @@ export default function RemoteAccessSettings() {
         gateway_enabled: false,
         relay_url: '',
         private_relay_enabled: false,
+        cloud_relay_enabled: false,
       });
       if (!result?.ok) throw new Error(result?.error || 'Unable to change the office connection.');
       setGateway(result.gateway || null);
@@ -237,9 +249,41 @@ export default function RemoteAccessSettings() {
     }
   }
 
+  async function startCloudRelay() {
+    setCloudBusy(true);
+    setMessage(null);
+    try {
+      const result = await window.amsDesktop.cloudRelayStart(cloudUrl.trim());
+      if (!result?.ok) throw new Error(result?.error || 'Could not start cloud relay.');
+      setCloudEnabled(true);
+      setCloudRelay(result.status || null);
+      setCloudUrl(result.remote_url || cloudUrl);
+      await loadStatus();
+      setMessage({ type: 'success', text: 'Local relay started. Confirm your separately configured tunnel points to localhost:8787 before connecting remotely.' });
+    } catch (error) {
+      setMessage({ type: 'error', text: error.message || 'Could not start cloud relay.' });
+    } finally { setCloudBusy(false); }
+  }
+
+  async function stopCloudRelay() {
+    if (!window.confirm('Turn off cloud sharing on this computer?')) return;
+    setCloudBusy(true);
+    try {
+      const result = await window.amsDesktop.cloudRelayStop();
+      if (!result?.ok) throw new Error(result?.error || 'Could not stop cloud relay.');
+      setCloudEnabled(false);
+      setCloudRelay(result.status || null);
+      setPairing(null);
+      await loadStatus();
+      setMessage({ type: 'success', text: 'Cloud sharing stopped.' });
+    } catch (error) {
+      setMessage({ type: 'error', text: error.message || 'Could not stop cloud relay.' });
+    } finally { setCloudBusy(false); }
+  }
+
   async function copyRemoteAddress() {
     try {
-      await navigator.clipboard.writeText(privateRelay?.remote_url || '');
+      await navigator.clipboard.writeText(cloudEnabled ? cloudUrl : (privateRelay?.remote_url || ''));
       setMessage({ type: 'success', text: 'Connection address copied.' });
     } catch {
       setMessage({ type: 'error', text: 'Unable to copy automatically. Select and copy the address below.' });
@@ -394,17 +438,25 @@ export default function RemoteAccessSettings() {
                   </div>
                   <p className="mt-1 text-xs leading-5 text-slate-500">
                     {relayRunning
-                      ? 'Keep AMS and Tailscale running on this PC while the other person is using the devices.'
+                      ? (cloudEnabled ? 'Keep AMS and your separately configured Cloudflare Tunnel running.' : 'Keep AMS and Tailscale running on this PC while the other person is using the devices.')
                       : 'Turn this on once, then give the connection details to the remote user.'}
                   </p>
                 </div>
                 {relayRunning && (
-                  <Button variant="secondary" onClick={stopPrivateRelay} loading={privateRelayBusy === 'stop'}>
+                  <Button variant="secondary" onClick={cloudEnabled ? stopCloudRelay : stopPrivateRelay} loading={privateRelayBusy === 'stop' || cloudBusy}>
                     Turn off sharing
                   </Button>
                 )}
               </div>
 
+              {!relayRunning && (
+                <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+                  <p className="text-sm font-semibold text-slate-900">Cloud sharing (experimental)</p>
+                  <p className="text-xs leading-5 text-slate-600">Requires an existing named Cloudflare Tunnel with a stable WSS hostname forwarding to http://127.0.0.1:8787. AMS does not install or manage that tunnel. Public access is disabled until security hardening is complete.</p>
+                  <Input label="Secure sharing address" value={cloudUrl} placeholder="wss://devices.example.com" onChange={(event) => setCloudUrl(event.target.value)} />
+                  <Button variant="secondary" loading={cloudBusy} onClick={startCloudRelay}>Start experimental cloud relay</Button>
+                </div>
+              )}
               {!relayRunning && renderTailscaleStep()}
 
               {!relayRunning && tailscaleInstalled && tailscaleConnected && (
@@ -425,9 +477,9 @@ export default function RemoteAccessSettings() {
                   <p className="text-sm font-semibold text-slate-900">1. Send this connection address to the remote user</p>
                   <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
                     <code className="min-w-0 flex-1 break-all rounded-lg bg-white px-3 py-2.5 text-xs text-slate-800 ring-1 ring-blue-200">
-                      {privateRelay.remote_url || 'Preparing secure address…'}
+                      {(cloudEnabled ? cloudUrl : privateRelay?.remote_url) || 'Preparing secure address…'}
                     </code>
-                    {privateRelay.remote_url && <Button variant="secondary" onClick={copyRemoteAddress}>Copy address</Button>}
+                    {(cloudEnabled ? cloudUrl : privateRelay?.remote_url) && <Button variant="secondary" onClick={copyRemoteAddress}>Copy address</Button>}
                   </div>
                 </div>
               )}
@@ -503,15 +555,15 @@ export default function RemoteAccessSettings() {
                 )}
               </div>
 
-              {!remoteConnected && !tailscaleConnected && renderTailscaleStep()}
+              {!remoteConnected && !tailscaleConnected && !relayUrl.startsWith('wss://') && renderTailscaleStep()}
 
-              {tailscaleInstalled && tailscaleConnected && !remoteConnected && (
+              {!remoteConnected && (
                 <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4">
                   <Input
                     label="1. Paste the connection address"
                     hint="Copy it from the Remote Access screen on the office PC."
                     value={relayUrl}
-                    placeholder="wss://office-pc.example.ts.net/ams-relay"
+                    placeholder="wss://devices.example.com"
                     onChange={(event) => setRelayUrl(event.target.value)}
                   />
                   {remote?.last_error && <p className="mt-2 text-sm text-red-700" role="alert">{remote.last_error}</p>}
