@@ -398,7 +398,8 @@ class GatewayManager extends EventEmitter {
     this._send(this._signed('command.response', {
       requestId,
       action,
-      payload,
+      // The actor/device bindings are signed along with this result.
+      payload: { ...payload, clientId: String(message.clientId || ''), deviceId },
     }));
   }
 }
