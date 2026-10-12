@@ -91,6 +91,9 @@ class AttendanceExportService {
     }
 
     if (action === 'attendance.export.open') {
+      if ([...this.sessions.values()].some((session) => session.clientId === actor)) {
+        throw error('EXPORT_ALREADY_ACTIVE', 'This computer already has an active attendance export.');
+      }
       if (this.sessions.size >= MAX_ACTIVE_EXPORTS) {
         throw error('EXPORT_CAPACITY', 'Too many active attendance exports.');
       }
