@@ -276,6 +276,7 @@ async function initializeRuntime() {
 
   cloudRelayManager = new CloudRelayManager({
     RelayServerImpl: RelayServer,
+    approvedGatewayIdentity: installationIdentity.publicIdentity(),
     relayStorePath: path.join(gatewayRoot, 'cloud-relay-store.json'),
   });
 
