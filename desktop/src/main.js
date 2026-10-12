@@ -394,12 +394,13 @@ function registerIpc() {
     cloudRelay: cloudRelayManager?.getStatus?.() || null,
   }));
 
-  ipcMain.handle('ams:gateway-config', async (_event, patch = {}) => {
+  ipcMain.handle('ams:gateway-config', async (event, patch = {}) => {
     if (!gatewayConfigStore || !gatewayManager || !remoteGatewayClient) {
       return { ok: false, error: 'Remote Gateway runtime is unavailable.' };
     }
     let config = null;
     try {
+      requireAttendanceUser(event);
       config = gatewayConfigStore.write(patch);
       await applyGatewayRuntimeConfig(config);
       if (config.relay_url && config.gateway_enabled !== true) {
@@ -423,11 +424,12 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('ams:cloud-relay-start', async (_event, publicUrl) => {
+  ipcMain.handle('ams:cloud-relay-start', async (event, publicUrl) => {
     if (!cloudRelayManager || !gatewayConfigStore) return { ok: false, error: 'Cloud relay unavailable.' };
     const previous = gatewayConfigStore.read();
     let localStarted = false;
     try {
+      requireAttendanceUser(event);
       if (process.env.AMS_ENABLE_EXPERIMENTAL_CLOUD_RELAY !== '1') {
         throw new Error('Cloud sharing is disabled until the public-relay security review is complete.');
       }
@@ -461,9 +463,10 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('ams:cloud-relay-stop', async () => {
+  ipcMain.handle('ams:cloud-relay-stop', async (event) => {
     if (!cloudRelayManager || !gatewayConfigStore) return { ok: false, error: 'Cloud relay unavailable.' };
     try {
+      requireAttendanceUser(event);
       const config = gatewayConfigStore.write({cloud_relay_enabled: false, gateway_enabled: false, relay_url: ''});
       await applyGatewayRuntimeConfig(config);
       const status = await cloudRelayManager.stop();
@@ -473,8 +476,9 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('ams:pairing-decision', async (_event, request = {}) => {
+  ipcMain.handle('ams:pairing-decision', async (event, request = {}) => {
     try {
+      requireAttendanceUser(event);
       gatewayManager.decidePairing(request.clientId, request.approved);
       return { ok: true };
     } catch (error) {
@@ -482,8 +486,9 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('ams:gateway-clients', async () => {
+  ipcMain.handle('ams:gateway-clients', async (event) => {
     try {
+      requireAttendanceUser(event);
       const status = gatewayManager?.getStatus?.();
       const clients = status?.connected
         ? await gatewayManager.refreshAuthorizedClients()
@@ -494,8 +499,9 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('ams:gateway-revoke', async (_event, clientId) => {
+  ipcMain.handle('ams:gateway-revoke', async (event, clientId) => {
     try {
+      requireAttendanceUser(event);
       const result = await gatewayManager.revokeClient(String(clientId || ''));
       return { ok: true, ...result };
     } catch (error) {
@@ -503,8 +509,9 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('ams:gateway-pairing', async () => {
+  ipcMain.handle('ams:gateway-pairing', async (event) => {
     try {
+      requireAttendanceUser(event);
       const pairing = await gatewayManager.createPairingCode();
       return { ok: true, pairing };
     } catch (error) {
@@ -512,8 +519,9 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('ams:remote-pair', async (_event, code) => {
+  ipcMain.handle('ams:remote-pair', async (event, code) => {
     try {
+      requireAttendanceUser(event);
       const pairing = await remoteGatewayClient.claimPairingCode(code);
       return { ok: true, pairing };
     } catch (error) {
