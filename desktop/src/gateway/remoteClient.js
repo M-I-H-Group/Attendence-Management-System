@@ -48,11 +48,14 @@ class RemoteGatewayClient extends EventEmitter {
     protocol,
     logger = console,
     commandTimeoutMs,
+    trustStore = null,
   } = {}) {
     super();
     this.WebSocketImpl = WebSocketImpl;
     this.identityStore = identityStore;
     this.protocol = protocol;
+    this.trustStore = trustStore;
+    this.gatewayCandidates = new Map();
     this.logger = logger;
     this.commandTimeoutMs = commandTimeoutMs || protocol.remoteClientTimeoutMs;
     this.relayUrl = '';
@@ -82,7 +85,88 @@ class RemoteGatewayClient extends EventEmitter {
       last_error: this.lastError,
       gateways: this.gateways,
       authorizations_fresh: this.gatewayListFresh,
+      office_keys: Object.fromEntries(this.gateways.map(({ gatewayId }) => {
+        const candidate = this.gatewayCandidates.get(gatewayId);
+        const pinned = this.trustStore?.get(gatewayId) || null;
+        let candidateFingerprint = null;
+        try {
+          if (candidate) candidateFingerprint = this.protocol.publicKeyFingerprint(candidate);
+        } catch (_) {}
+        return [gatewayId, {
+          candidate_fingerprint: candidateFingerprint,
+          pinned_fingerprint: pinned?.fingerprint || null,
+          verified: !!pinned && candidateFingerprint === pinned.fingerprint,
+        }];
+      })),
     };
+  }
+
+  trustOffice(gatewayId, independentlyVerifiedFingerprint) {
+    const office = String(gatewayId || '');
+    if (!this.gatewayListFresh || !this.gateways.some((item) => item.gatewayId === office)) {
+      const error = new Error('Connect to the office and refresh its authorized identity first.');
+      error.code = 'OFFICE_GRANT_NOT_READY';
+      throw error;
+    }
+    if (!this.trustStore) {
+      const error = new Error('Office trust storage is unavailable.');
+      error.code = 'OFFICE_TRUST_UNAVAILABLE';
+      throw error;
+    }
+    const candidate = this.gatewayCandidates.get(office);
+    if (!candidate) {
+      const error = new Error('Office public key is unavailable. Refresh your connection.');
+      error.code = 'OFFICE_KEY_MISSING';
+      throw error;
+    }
+    const pinned = this.trustStore.pin(office, candidate, independentlyVerifiedFingerprint);
+    this.emit('status', this.getStatus());
+    return { gatewayId: office, fingerprint: pinned.fingerprint };
+  }
+
+  _trustedOfficeKey(gatewayId) {
+    const office = String(gatewayId || '');
+    const pinned = this.trustStore?.get(office);
+    if (!pinned) {
+      const error = new Error('Verify the office key fingerprint on both computers before transferring attendance.');
+      error.code = 'OFFICE_KEY_NOT_VERIFIED';
+      throw error;
+    }
+    const candidate = this.gatewayCandidates.get(office);
+    if (!this.gatewayListFresh || !candidate || !this.gateways.some((item) => item.gatewayId === office)) {
+      const error = new Error('A fresh office identity and authorization list is required.');
+      error.code = 'OFFICE_GRANT_NOT_READY';
+      throw error;
+    }
+    if (this.protocol.publicKeyFingerprint(candidate) !== pinned.fingerprint) {
+      const error = new Error('Office public key changed. Attendance export is blocked.');
+      error.code = 'OFFICE_KEY_CHANGED';
+      throw error;
+    }
+    return pinned.publicKeyPem;
+  }
+
+  _verifyOfficeResult(message, pending) {
+    const proof = message.officeProof;
+    const publicKey = this._trustedOfficeKey(pending.gatewayId);
+    const payload = proof?.payload;
+    const matches = proof?.type === 'command.response'
+      && proof.actorId === pending.gatewayId
+      && proof.gatewayId === pending.gatewayId
+      && proof.requestId === String(message.requestId || '')
+      && proof.action === pending.action
+      && payload?.clientId === this.identityStore.publicIdentity().installationId
+      && payload?.deviceId === pending.deviceId
+      && payload?.ok === message.ok
+      && this.protocol.hashPayload(payload?.result ?? null) === this.protocol.hashPayload(message.result ?? null)
+      && (payload?.code || null) === (message.code || null)
+      && (payload?.error || null) === (message.error || null);
+    if (!matches || !this.protocol.verifyEnvelope(publicKey, proof, proof?.signature)) {
+      const error = new Error('The office attendance response failed end-to-end signature verification.');
+      error.code = 'OFFICE_RESULT_SIGNATURE_INVALID';
+      throw error;
+    }
+    this.protocol.assertFreshEnvelope(proof);
   }
 
   _setState(state, error = null) {
@@ -112,6 +196,7 @@ class RemoteGatewayClient extends EventEmitter {
     }
     this.stopping = false;
     this.gatewayListFresh = false;
+    this.gatewayCandidates.clear();
     clearTimeout(this.reconnectTimer);
     await this._disconnect();
     this.reconnectAttempt = 0;
@@ -194,6 +279,7 @@ class RemoteGatewayClient extends EventEmitter {
       if (this.ws !== ws) return;
       this.ws = null;
       this.gatewayListFresh = false;
+      this.gatewayCandidates.clear();
       if (this.stopping) return;
       const message = transportError || friendlyRelayCloseError(code, reason);
       this._rejectPending(new Error(message));
@@ -279,6 +365,7 @@ class RemoteGatewayClient extends EventEmitter {
 
   command(gatewayId, action, deviceId, payload = {}, timeoutMs) {
     this.protocol.assertReadOnlyRemoteAction(action);
+    if (action.startsWith('attendance.export.')) this._trustedOfficeKey(gatewayId);
     const effectiveTimeoutMs = timeoutMs ?? this.commandTimeoutMs(action);
     const requestId = crypto.randomUUID();
     const message = this._signed('command.request', {
@@ -349,6 +436,10 @@ class RemoteGatewayClient extends EventEmitter {
       const gateways = message.gateways.filter((item) =>
         item && /^inst_[A-Za-z0-9_-]{20,80}$/.test(String(item.gatewayId || ''))
       ).map((item) => ({ gatewayId: String(item.gatewayId), online: item.online === true }));
+      this.gatewayCandidates = new Map(message.gateways
+        .filter((item) => item && gateways.some((g) => g.gatewayId === item.gatewayId)
+          && typeof item.publicKeyPem === 'string')
+        .map((item) => [String(item.gatewayId), item.publicKeyPem]));
       this.gateways = gateways;
       this.gatewayListFresh = true;
       this.emit('gateway-authorizations-refreshed', gateways.map((item) => item.gatewayId));
@@ -372,6 +463,7 @@ class RemoteGatewayClient extends EventEmitter {
 
     if (message.type === 'gateway.revoked') {
       const gatewayId = String(message.gatewayId || '');
+      this.gatewayCandidates.delete(gatewayId);
       const revokedError = new Error('Office access was revoked.');
       revokedError.code = 'GATEWAY_ACCESS_REVOKED';
       for (const [requestId, pending] of this.pending) {
@@ -406,10 +498,19 @@ class RemoteGatewayClient extends EventEmitter {
       if (!pending) return;
       clearTimeout(pending.timer);
       this.pending.delete(String(message.requestId));
-      if (message.ok) pending.resolve(message.result);
-      else {
-        const error = new Error(message.error || 'Remote device command failed.');
-        error.code = message.code || 'REMOTE_COMMAND_FAILED';
+      try {
+        // Relay-generated failures (offline, access revoked, timeout) do not
+        // have office signatures; they can fail safely but never fake success.
+        if (message.ok && pending.action.startsWith('attendance.export.')) {
+          this._verifyOfficeResult(message, pending);
+        }
+        if (message.ok) pending.resolve(message.result);
+        else {
+          const error = new Error(message.error || 'Remote device command failed.');
+          error.code = message.code || 'REMOTE_COMMAND_FAILED';
+          pending.reject(error);
+        }
+      } catch (error) {
         pending.reject(error);
       }
       return;
