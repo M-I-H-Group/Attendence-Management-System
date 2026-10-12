@@ -56,6 +56,9 @@ export default function RemoteAccessSettings() {
   const [cloudBusy, setCloudBusy] = useState(false);
   const [cloudUrl, setCloudUrl] = useState('');
   const [cloudRelay, setCloudRelay] = useState(null);
+  const [hostedUrl, setHostedUrl] = useState('');
+  const [hostedEnabled, setHostedEnabled] = useState(false);
+  const [hostedBusy, setHostedBusy] = useState(false);
   const [setupMode, setSetupMode] = useState(null);
   const [relayUrl, setRelayUrl] = useState('');
   const [gateway, setGateway] = useState(null);
@@ -72,6 +75,8 @@ export default function RemoteAccessSettings() {
       setRelayUrl(config.cloud_relay_enabled ? '' : (config.relay_url || ''));
       setCloudUrl(config.cloud_relay_url || '');
       setCloudRelay(result?.cloudRelay || null);
+      setHostedEnabled(config.gateway_enabled === true && config.cloud_relay_enabled !== true && !!config.relay_url);
+      setHostedUrl(config.gateway_enabled === true && config.cloud_relay_enabled !== true ? (config.relay_url || '') : '');
       setGateway(result?.gateway || null);
       setRemote(result?.remote || null);
       setSetupMode((current) => {
@@ -124,6 +129,7 @@ export default function RemoteAccessSettings() {
   if (!desktop) return null;
 
   const relayRunning = cloudRelay?.running === true;
+  const officeSharingActive = relayRunning || hostedEnabled;
   const gatewayReady = gateway?.connected === true;
   const remoteConnected = remote?.connected === true;
   const remoteConnecting = ['connecting', 'reconnecting'].includes(remote?.state);
@@ -132,7 +138,7 @@ export default function RemoteAccessSettings() {
   const pendingPairings = gateway?.pending_pairings || [];
 
   function chooseMode(mode) {
-    if (mode === 'remote' && relayRunning) {
+    if (mode === 'remote' && officeSharingActive) {
       setMessage({ type: 'error', text: 'Turn off sharing on this office PC before switching to remote-PC setup.' });
       return;
     }
@@ -186,6 +192,62 @@ export default function RemoteAccessSettings() {
     } finally {
       setSaving(false);
     }
+  }
+
+  async function copyHostedPublicIdentity() {
+    if (!gateway?.gateway_id || !gateway?.public_key) {
+      setMessage({ type: 'error', text: 'Office public identity is unavailable.' });
+      return;
+    }
+    try {
+      // Public key only: the encrypted office private key never leaves Desktop.
+      const lines = [
+        `AMS_RELAY_GATEWAY_ID=${gateway.gateway_id}`,
+        `AMS_RELAY_GATEWAY_PUBLIC_KEY_B64=${btoa(gateway.public_key)}`,
+      ];
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setMessage({ type: 'success', text: 'Office public provisioning values copied. Configure them as private host environment variables; never copy a private key.' });
+    } catch {
+      setMessage({ type: 'error', text: 'Clipboard failed. Copy the office installation ID and public key through a trusted channel.' });
+    }
+  }
+
+  async function connectHostedRelay() {
+    if (!/^wss:\/\//i.test(hostedUrl.trim())) {
+      setMessage({ type: 'error', text: 'A hosted relay must use a secure wss:// address.' });
+      return;
+    }
+    setHostedBusy(true);
+    setMessage(null);
+    try {
+      const result = await window.amsDesktop.updateGatewayConfig({
+        gateway_enabled: true,
+        relay_url: hostedUrl.trim(),
+        cloud_relay_enabled: false,
+      });
+      if (!result?.ok) throw new Error(result?.error || 'Could not configure hosted office sharing.');
+      setHostedEnabled(true);
+      setMessage({ type: 'success', text: 'Hosted relay configured. Office Gateway is connecting; pairing becomes available once it is online.' });
+      await loadStatus();
+    } catch (error) {
+      setMessage({ type: 'error', text: error.message || 'Hosted relay setup failed.' });
+    } finally { setHostedBusy(false); }
+  }
+
+  async function disconnectHostedRelay() {
+    if (!window.confirm('Turn off hosted office sharing?')) return;
+    setHostedBusy(true);
+    try {
+      const result = await window.amsDesktop.updateGatewayConfig({
+        gateway_enabled: false, relay_url: '', cloud_relay_enabled: false,
+      });
+      if (!result?.ok) throw new Error(result?.error || 'Could not disconnect hosted sharing.');
+      setHostedEnabled(false);
+      setMessage({ type: 'success', text: 'Office disconnected from hosted relay. Existing host-side approvals remain until revoked.' });
+      await loadStatus();
+    } catch (error) {
+      setMessage({ type: 'error', text: error.message || 'Could not disconnect.' });
+    } finally { setHostedBusy(false); }
   }
 
   async function startCloudRelay() {
@@ -351,9 +413,11 @@ export default function RemoteAccessSettings() {
                     </Badge>
                   </div>
                   <p className="mt-1 text-xs leading-5 text-slate-500">
-                    {relayRunning
-                      ? 'Keep AMS and your separately configured Cloudflare Tunnel running.'
-                      : 'Turn this on once, then give the connection details to the remote user.'}
+                    {hostedEnabled
+                      ? 'Hosted sharing: AMS connects outbound to your separate secure WSS relay; no office tunnel required.'
+                      : relayRunning
+                        ? 'Local relay mode: keep AMS and the existing tunnel running.'
+                        : 'Connect this office to a preapproved hosted relay.'}
                   </p>
                 </div>
                 {relayRunning && (
@@ -363,7 +427,31 @@ export default function RemoteAccessSettings() {
                 )}
               </div>
 
-              {!relayRunning && (
+              <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 space-y-3">
+                <p className="text-sm font-semibold text-slate-900">Hosted relay (recommended)</p>
+                <p className="text-xs text-slate-600">Use a separately deployed WSS relay with persistent storage. No Cloudflare tunnel or open K40 port is needed on this PC. Provision the host using this office's **public identity** before connecting.</p>
+                <Button variant="secondary" size="sm" onClick={copyHostedPublicIdentity}>
+                  Copy office public provisioning values
+                </Button>
+                <Input label="Hosted WSS address" value={hostedUrl}
+                  placeholder="wss://your-relay.up.railway.app"
+                  onChange={(event) => setHostedUrl(event.target.value)} />
+                {hostedEnabled ? (
+                  <div className="flex flex-wrap gap-2 items-center">
+                    <Badge variant={gatewayReady ? 'green' : 'yellow'} dot>{gatewayReady ? 'Office connected' : 'Connecting to host'}</Badge>
+                    <Button size="sm" variant="secondary" loading={hostedBusy} onClick={disconnectHostedRelay}>Disconnect hosted sharing</Button>
+                  </div>
+                ) : (
+                  <Button size="sm" loading={hostedBusy} disabled={relayRunning} onClick={connectHostedRelay}>
+                    Connect this office to hosted relay
+                  </Button>
+                )}
+                {gateway?.last_error && hostedEnabled && (
+                  <p role="status" className="text-xs text-amber-800">{gateway.last_error}</p>
+                )}
+              </div>
+
+              {!officeSharingActive && (
                 <div className="rounded-xl border border-slate-200 p-4 space-y-3">
                   <p className="text-sm font-semibold text-slate-900">Cloud sharing (experimental)</p>
                   <p className="text-xs leading-5 text-slate-600">Requires an existing named Cloudflare Tunnel with a stable WSS hostname forwarding to http://127.0.0.1:8787. AMS does not install or manage that tunnel. Public access is disabled until security hardening is complete.</p>
@@ -371,19 +459,19 @@ export default function RemoteAccessSettings() {
                   <Button variant="secondary" loading={cloudBusy} onClick={startCloudRelay}>Start experimental cloud relay</Button>
                 </div>
               )}
-              {relayRunning && (
+              {officeSharingActive && (
                 <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4">
                   <p className="text-sm font-semibold text-slate-900">1. Send this connection address to the remote user</p>
                   <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
                     <code className="min-w-0 flex-1 break-all rounded-lg bg-white px-3 py-2.5 text-xs text-slate-800 ring-1 ring-blue-200">
-                      {cloudUrl || 'Preparing secure address…'}
+                      {hostedEnabled ? hostedUrl : (cloudUrl || 'Preparing secure address…')}
                     </code>
-                    {cloudUrl && <Button variant="secondary" onClick={copyRemoteAddress}>Copy address</Button>}
+                    {(hostedEnabled ? hostedUrl : cloudUrl) && <Button variant="secondary" onClick={async () => { try { await navigator.clipboard.writeText(hostedEnabled ? hostedUrl : cloudUrl); setMessage({ type: 'success', text: 'Connection address copied.' }); } catch { setMessage({ type: 'error', text: 'Copy the secure address manually.' }); } }}>Copy address</Button>}
                   </div>
                 </div>
               )}
 
-              {relayRunning && (
+              {officeSharingActive && (
                 <div className="rounded-xl border border-slate-200 p-4">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
