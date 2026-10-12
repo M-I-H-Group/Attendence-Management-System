@@ -60,6 +60,25 @@ test('Cloudflare tunnel exit fails closed and cannot falsely report reachable pu
   await manager.stop();
 });
 
+test('missing cloudflared executable rejects enable with an actionable error', async () => {
+  const child = fakeChild();
+  const manager = new CloudflareTunnelManager({
+    spawnImpl() { return child; },
+    probeImpl: async () => {
+      const missing = new Error('spawn cloudflared ENOENT');
+      missing.code = 'ENOENT';
+      child.emit('error', missing);
+      return false;
+    },
+  });
+  await assert.rejects(
+    manager.start({ token: TOKEN, publicUrl: 'wss://attendance.example.com' }),
+    /cloudflared is not installed or not available in PATH/,
+  );
+  assert.equal(manager.getStatus().running, false);
+  assert.equal(manager.getStatus().state, 'error');
+});
+
 test('Cloudflare token is saved encrypted and never stored in plain config', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-cloudflare-secret-'));
   const filePath = path.join(dir, 'cloudflare-token.enc.json');
