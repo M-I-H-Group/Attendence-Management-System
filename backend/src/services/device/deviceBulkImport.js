@@ -99,4 +99,36 @@ function selectBulkRows(preview, expectedToken, selectedIds) {
   });
 }
 
-module.exports = { MAX_BULK_USERS, buildBulkPreview, selectBulkRows };
+function applyBulkRows(database, deviceId, selected) {
+  if (!database?.prepare || !database?.exec || !Array.isArray(selected)) {
+    throw fail('INVALID_BULK_COMMIT', 'A valid local AMS database and selected users are required.', 400);
+  }
+  const results = [];
+  database.exec('BEGIN');
+  try {
+    const insertEmployee = database.prepare(`INSERT INTO employees
+      (employee_id, first_name, last_name, device_enroll_id, device_display_name, is_active)
+      VALUES (?, ?, ?, ?, ?, 1)`);
+    const insertMapping = database.prepare(`INSERT INTO device_user_mapping
+      (device_id, employee_id, device_user_id, device_user_name, direction, sync_status)
+      VALUES (?, ?, ?, ?, 0, 'synced')`);
+    for (const item of selected) {
+      const created = insertEmployee.run(item.employee_id, item.first_name, item.last_name,
+        item.device_user_id, item.device_name.slice(0, 24));
+      insertMapping.run(deviceId, created.lastInsertRowid, item.device_user_id, item.device_name);
+      results.push({
+        device_user_id: item.device_user_id,
+        employee_id: item.employee_id,
+        employee_name: [item.first_name, item.last_name].join(' '),
+        status: 'created',
+      });
+    }
+    database.exec('COMMIT');
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+  return results;
+}
+
+module.exports = { MAX_BULK_USERS, buildBulkPreview, selectBulkRows, applyBulkRows };
