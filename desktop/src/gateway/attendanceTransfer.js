@@ -75,7 +75,7 @@ class AttendanceTransfer {
     this._requireAuthorized(gateway);
     this._schema();
     const transfers = this.db.prepare(
-      "SELECT id, device_id, total_records FROM remote_attendance_transfers WHERE gateway_id = ? AND status = 'ready' ORDER BY created_at DESC, id DESC LIMIT 10"
+      "SELECT id, device_id, total_records FROM remote_attendance_transfers WHERE gateway_id = ? AND status = 'ready' AND office_proof_verified = 1 ORDER BY created_at DESC, id DESC LIMIT 10"
     ).all(gateway);
     const validCodes = new Set(this.db.prepare(
       "SELECT employee_id FROM employees WHERE archived_at IS NULL GROUP BY employee_id HAVING COUNT(*) = 1"
@@ -159,7 +159,8 @@ class AttendanceTransfer {
       CREATE TABLE IF NOT EXISTS remote_attendance_transfers (
         id TEXT PRIMARY KEY, gateway_id TEXT NOT NULL, device_id INTEGER NOT NULL,
         snapshot_hash TEXT NOT NULL, total_records INTEGER NOT NULL,
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, status TEXT NOT NULL
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, status TEXT NOT NULL,
+        office_proof_verified INTEGER NOT NULL DEFAULT 0
       );
     `);
     this.db.exec(`
@@ -178,6 +179,17 @@ class AttendanceTransfer {
         PRIMARY KEY (gateway_id, source_event_key)
       );
     `);
+    // Previously staged snapshots relied on hashes only. They must never
+    // become importable merely because this Desktop is upgraded and a key is
+    // subsequently pinned. Legacy rows default to unverified and stay blocked.
+    const transferColumns = this.db.prepare(
+      'PRAGMA table_info(remote_attendance_transfers)'
+    ).all();
+    if (!transferColumns.some((column) => column.name === 'office_proof_verified')) {
+      this.db.exec(
+        'ALTER TABLE remote_attendance_transfers ADD COLUMN office_proof_verified INTEGER NOT NULL DEFAULT 0'
+      );
+    }
     this.schemaReady = true;
   }
 
@@ -221,8 +233,8 @@ class AttendanceTransfer {
       this.db.exec('BEGIN');
       try {
         this.db.prepare(`INSERT INTO remote_attendance_transfers
-          (id, gateway_id, device_id, snapshot_hash, total_records, status)
-          VALUES (?, ?, ?, ?, ?, 'ready')`
+          (id, gateway_id, device_id, snapshot_hash, total_records, status, office_proof_verified)
+          VALUES (?, ?, ?, ?, ?, 'ready', 1)`
         ).run(transferId, gateway, device, meta.snapshot_hash, records.length);
         const insert = this.db.prepare(`INSERT INTO remote_attendance_staging
           (transfer_id, gateway_id, source_event_key, record_index, employee_code, check_time, check_type, is_overtime)
@@ -261,6 +273,10 @@ class AttendanceTransfer {
       "SELECT * FROM remote_attendance_transfers WHERE id = ? AND status IN ('ready', 'completed')"
     ).get(String(transferId || ''));
     if (!transfer) throw fail('TRANSFER_NOT_READY', 'No complete verified attendance transfer is available.');
+    if (transfer.office_proof_verified !== 1) {
+      throw fail('TRANSFER_ORIGIN_UNVERIFIED',
+        'This attendance staging predates office signatures. Receive a new signed snapshot.');
+    }
     this._requireAuthorized(transfer.gateway_id);
     const records = this.db.prepare(
       'SELECT * FROM remote_attendance_staging WHERE transfer_id = ? ORDER BY record_index'
