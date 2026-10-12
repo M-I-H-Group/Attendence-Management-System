@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('amsDesktop', Object.freeze({
   pairRemoteGateway: (code) => ipcRenderer.invoke('ams:remote-pair', code),
   remoteGateways: () => ipcRenderer.invoke('ams:remote-gateways'),
   remoteCommand: (request) => ipcRenderer.invoke('ams:remote-command', request),
+  receiveAttendance: (request) => ipcRenderer.invoke('ams:remote-attendance-receive', request),
+  importReceivedAttendance: (request) => ipcRenderer.invoke('ams:remote-attendance-import', request),
   importExistingDatabase: () => ipcRenderer.invoke('ams:import-database'),
   onEvent: (listener) => {
     if (typeof listener !== 'function') return;
