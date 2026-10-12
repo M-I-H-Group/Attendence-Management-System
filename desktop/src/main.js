@@ -416,6 +416,15 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle('ams:pairing-decision', async (_event, request = {}) => {
+    try {
+      gatewayManager.decidePairing(request.clientId, request.approved);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not respond to pairing request.' };
+    }
+  });
+
   ipcMain.handle('ams:gateway-clients', async () => {
     try {
       const status = gatewayManager?.getStatus?.();
