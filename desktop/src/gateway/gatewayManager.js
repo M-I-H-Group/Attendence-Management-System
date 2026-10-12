@@ -29,6 +29,8 @@ class GatewayManager extends EventEmitter {
     this.pairing = null;
     this.authorizedClients = [];
     this.pendingPairings = [];
+    // Track real executor lifetime, not the relay's shorter request timeout.
+    this.activeDeviceCommands = new Set();
   }
 
   configure(config = {}) {
@@ -327,11 +329,9 @@ class GatewayManager extends EventEmitter {
 
     if (message.type !== 'command.forward') return;
 
-    const action = this.protocol.assertAllowedRemoteAction(message.action);
-    // Enforce on the office computer too: relay policy alone is not sufficient.
-    this.protocol.assertReadOnlyRemoteAction(action);
+    const action = String(message.action || '');
     const requestId = String(message.requestId || '');
-    const deviceId = Number(message.deviceId || 0);
+    const deviceId = Number(message.deviceId);
     const reportProgress = (progress) => {
       try {
         this._send(this._signed('command.progress', {
@@ -345,7 +345,17 @@ class GatewayManager extends EventEmitter {
     };
 
     let payload;
+    let lockHeld = false;
     try {
+      this.protocol.assertReadOnlyRemoteAction(action);
+      if (!Number.isSafeInteger(deviceId) || deviceId < 0) {
+        throw Object.assign(new Error('Invalid biometric device identifier.'), { code: 'INVALID_DEVICE_ID' });
+      }
+      if (this.activeDeviceCommands.has(deviceId)) {
+        throw Object.assign(new Error('This device already has an active operation.'), { code: 'REMOTE_DEVICE_BUSY' });
+      }
+      this.activeDeviceCommands.add(deviceId);
+      lockHeld = true;
       const result = await this.executor({
         action,
         deviceId,
@@ -360,6 +370,8 @@ class GatewayManager extends EventEmitter {
         error: error.message || 'Remote device command failed.',
         code: error.code || 'REMOTE_COMMAND_FAILED',
       };
+    } finally {
+      if (lockHeld) this.activeDeviceCommands.delete(deviceId);
     }
 
     // Preserve the relay's 64 KiB inbound limit without dropping the connection
