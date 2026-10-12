@@ -6,10 +6,14 @@ const DEFAULT_PORT = 8787;
 // Cloudflared runs separately and forwards a named public hostname to this
 // loopback-only WebSocket service. Never bind the relay to a public interface.
 class CloudRelayManager extends EventEmitter {
-  constructor({ RelayServerImpl, relayStorePath, port = DEFAULT_PORT, logger = console } = {}) {
+  constructor({ RelayServerImpl, relayStorePath, approvedGatewayIdentity, port = DEFAULT_PORT, logger = console } = {}) {
     super();
     if (typeof RelayServerImpl !== 'function') throw new Error('RelayServer implementation is required.');
     if (!relayStorePath) throw new Error('Persistent relay store path is required.');
+    if (!approvedGatewayIdentity?.installationId || !approvedGatewayIdentity?.publicKeyPem) {
+      throw new Error('Approved office gateway identity is required before cloud relay can start.');
+    }
+    this.approvedGatewayIdentity = approvedGatewayIdentity;
     this.RelayServerImpl = RelayServerImpl;
     this.relayStorePath = relayStorePath;
     this.port = port;
@@ -43,6 +47,7 @@ class CloudRelayManager extends EventEmitter {
         host: LOCAL_HOST,
         port: this.port,
         storePath: this.relayStorePath,
+        approvedGatewayIdentity: this.approvedGatewayIdentity,
         logger: this.logger,
       });
       await relay.start();
