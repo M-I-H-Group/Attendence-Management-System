@@ -453,7 +453,11 @@ test('reconnected remote desktop receives fresh empty grants after revocation wh
     const firstList = nextMessage(firstClient,
       (message) => message.type === 'gateway.list.result');
     firstClient.send(JSON.stringify(signed(clientKeys.privateKeyPem, 'gateway.list', clientId)));
-    assert.deepEqual((await firstList).gateways, [{ gatewayId, online: true }]);
+    const authorizedOffices = (await firstList).gateways;
+    assert.equal(authorizedOffices.length, 1);
+    assert.equal(authorizedOffices[0].gatewayId, gatewayId);
+    assert.equal(authorizedOffices[0].online, true);
+    assert.equal(authorizedOffices[0].publicKeyPem, gatewayKeys.publicKeyPem);
 
     // The remote computer disconnects and cannot receive gateway.revoked.
     const clientClosed = new Promise((resolve) => firstClient.once('close', resolve));
