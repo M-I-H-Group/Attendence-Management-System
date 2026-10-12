@@ -86,3 +86,23 @@ test('relay store rejects authorization relationships with missing identities', 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('persistent relay identity and grants are owner-only after repeated writes', () => {
+  const root = tempRoot();
+  const storePath = path.join(root, 'relay-store.json');
+  try {
+    const store = new RelayStore(storePath);
+    store.registerIdentity('gateway', 'gateway-1', 'gateway-public-key');
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(storePath).mode & 0o777, 0o600);
+    }
+    store.registerIdentity('client', 'client-1', 'client-public-key');
+    store.authorize('gateway-1', 'client-1');
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(storePath).mode & 0o777, 0o600);
+    }
+    assert.equal(fs.existsSync(storePath + '.tmp'), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
