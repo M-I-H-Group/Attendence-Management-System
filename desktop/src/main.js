@@ -584,6 +584,53 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle('ams:remote-attendance-review', async (event, request = {}) => {
+    try {
+      requireAttendanceUser(event);
+      const preview = attendanceTransfer.previewImport(request.transferId, request.offset || 0);
+      return { ok: true, preview };
+    } catch (error) {
+      return { ok: false, code: error.code || 'EMPLOYEE_REVIEW_FAILED', error: error.message };
+    }
+  });
+
+  ipcMain.handle('ams:remote-attendance-approve-employee', async (event, request = {}) => {
+    try {
+      const session = requireAttendanceUser(event);
+      const preview = attendanceTransfer.previewImport(request.transferId);
+      const code = String(request.sourceEmployeeCode || '');
+      const people = attendanceTransfer.db.prepare(
+        'SELECT id, employee_id, first_name, last_name FROM employees WHERE employee_id = ? AND archived_at IS NULL AND is_active = 1 LIMIT 2'
+      ).all(code);
+      const local = people.length === 1 ? people[0] : null;
+      if (!local || !attendanceTransfer.db.prepare(
+        'SELECT source_event_key FROM remote_attendance_staging WHERE transfer_id = ? AND employee_code = ? LIMIT 1'
+      ).get(preview.transfer_id, code)) {
+        return { ok: false, code: 'EMPLOYEE_IDENTITY_UNMATCHED',
+          error: 'No matching active local employee exists in the staged office records.' };
+      }
+      const choice = await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        buttons: ['Cancel', 'Approve identity'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        title: 'Review office employee identity',
+        message: 'Are these actually the same person?',
+        detail: `Office gateway: ${preview.gateway_id}\nOffice employee code: ${code}\nLocal employee: ${local.first_name} ${local.last_name} (${local.employee_id})\n\nMatching codes alone do not establish identity. Verify this person's identity independently before approving.`,
+      });
+      if (choice.response !== 1) return { ok: false, code: 'MAPPING_CANCELED', canceled: true };
+      const { assertSameDesktopSession } = require('./gateway/importAuthorization');
+      assertSameDesktopSession(desktopApi, session);
+      const mapping = attendanceTransfer.approveMatchingEmployee(
+        request.transferId, code, session.user.id
+      );
+      return { ok: true, mapping };
+    } catch (error) {
+      return { ok: false, code: error.code || 'EMPLOYEE_REVIEW_FAILED', error: error.message };
+    }
+  });
+
   ipcMain.handle('ams:remote-attendance-import', async (event, request = {}) => {
     try {
       const session = requireAttendanceUser(event);
