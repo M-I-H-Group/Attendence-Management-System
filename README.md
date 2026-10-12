@@ -140,6 +140,14 @@ On the connected office Desktop, **Devices → Device Users → Bulk import to A
 
 For what remains planned (hardware capabilities, historical transfer limits, Node22 packaging and real pilot), see [IoT device feature phases](docs/IOT_DEVICE_FEATURE_PHASES.md). The latest feature changes still require backend tests and frontend lint/build; Node22 release testing is deferred, not waived.
 
+## Hosted Windows-to-Windows remote K40 access (staging)
+
+The AMS relay now has a dedicated Railway-ready single-instance Docker deployment (`relay/Dockerfile`, `railway.json`). Hosted startup requires a real persistent volume and an explicitly preapproved office Ed25519 **public** identity; random internet clients cannot provision the office Gateway, and unauthorised client identities are not saved before office approval.
+
+On the office Windows Desktop select **Devices → Remote Access → Share this office PC → Hosted relay**, copy the public provisioning settings to the MIH Group-owned host, and configure its `wss://` address. Remote Windows PCs use the same address and still require office pairing and identity review. No Cloudflare tunnel or public K40 port on the office network is required.
+
+**Code prepared, not deployed:** the connected Railway account currently has no MIH Group team workspace/service. See [Windows hosted relay deployment](docs/HOSTED_RELAY_WINDOWS.md) for required company ownership, secure variables, and two-PC acceptance. User-deferred items are audit logs, 10,000+ event transfers and Linux packaging.
+
 ## Experimental cloud relay pilot verification
 
 For the cloud relay Desktop feature, after installing dependencies using the package lockfiles, use **Node.js >=22.12.0, <23** and run:
