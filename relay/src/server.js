@@ -10,6 +10,8 @@ const MAX_PAIRING_FAILURES = 5;
 const MAX_ACTIVE_PAIRING_CODES = 3;
 const MAX_GLOBAL_PAIRING_FAILURES = 40;
 const MAX_PENDING_PAIRINGS = 10;
+const MAX_INFLIGHT_COMMANDS = 8;
+const MAX_WS_MESSAGE_BYTES = 64 * 1024;
 
 class RelayServer {
   constructor({
@@ -52,7 +54,7 @@ class RelayServer {
     this.httpServer = http.createServer((request, response) => {
       this._handleHttpRequest(request, response);
     });
-    this.wss = new WebSocketServer({ server: this.httpServer });
+    this.wss = new WebSocketServer({ server: this.httpServer, maxPayload: MAX_WS_MESSAGE_BYTES });
     this.wss.on('connection', (ws) => this._handleConnection(ws));
     this.wss.on('error', (error) => {
       this.logger.error?.('[Relay] WebSocket server error:', error.message);
@@ -465,7 +467,7 @@ class RelayServer {
       if (context.role !== 'client') throw new Error('Only a remote client can send a device command.');
       const gatewayId = String(message.gatewayId || '');
       const requestId = String(message.requestId || '');
-      const action = protocol.assertAllowedRemoteAction(message.action);
+      const action = protocol.assertReadOnlyRemoteAction(message.action);
       if (!requestId) throw new Error('Remote command request ID is required.');
       if (!this.store.isAuthorized(gatewayId, context.id)) {
         const error = new Error('This client is not authorized for that gateway.');
@@ -473,6 +475,9 @@ class RelayServer {
         throw error;
       }
       if (this.pendingCommands.has(requestId)) throw new Error('Remote command request ID is already in use.');
+      if (this.pendingCommands.size >= MAX_INFLIGHT_COMMANDS) {
+        throw Object.assign(new Error('Too many simultaneous device operations.'), { code: 'REMOTE_COMMAND_CAPACITY' });
+      }
 
       const gatewaySocket = this.gateways.get(gatewayId);
       if (!gatewaySocket || gatewaySocket.readyState !== WebSocket.OPEN) {
