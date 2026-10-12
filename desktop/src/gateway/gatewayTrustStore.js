@@ -1,13 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const protocol = require('../../../shared/gatewayProtocol');
 
 function trustError(code, message) {
   return Object.assign(new Error(message), { code });
-}
-
-function fingerprint(publicKeyPem) {
-  return protocol.publicKeyFingerprint(publicKeyPem);
 }
 
 function normalizeFingerprint(value) {
@@ -15,7 +10,11 @@ function normalizeFingerprint(value) {
 }
 
 class GatewayTrustStore {
-  constructor(filePath) {
+  constructor(filePath, protocol) {
+    if (typeof protocol?.publicKeyFingerprint !== 'function') {
+      throw new Error('The shared gateway protocol is required for trusted office identities.');
+    }
+    this.protocol = protocol;
     this.filePath = path.resolve(String(filePath || ''));
     this.data = null;
   }
@@ -33,7 +32,7 @@ class GatewayTrustStore {
     }
     for (const [gatewayId, item] of Object.entries(parsed.offices)) {
       if (!/^inst_[A-Za-z0-9_-]{20,80}$/.test(gatewayId)
-        || item?.fingerprint !== fingerprint(item.publicKeyPem)
+        || item?.fingerprint !== this.protocol.publicKeyFingerprint(item.publicKeyPem)
         || !/^[A-F0-9]{64}$/.test(item.fingerprint)) {
         throw trustError('OFFICE_TRUST_STORE_INVALID', 'Trusted office key storage is invalid.');
       }
@@ -51,7 +50,7 @@ class GatewayTrustStore {
     if (!/^inst_[A-Za-z0-9_-]{20,80}$/.test(gateway)) {
       throw trustError('INVALID_OFFICE_ID', 'Invalid office gateway identity.');
     }
-    const actual = fingerprint(candidatePem);
+    const actual = this.protocol.publicKeyFingerprint(candidatePem);
     const expected = normalizeFingerprint(officeFingerprint);
     if (!/^[A-F0-9]{64}$/.test(expected) || expected !== actual) {
       throw trustError('OFFICE_FINGERPRINT_MISMATCH',
