@@ -227,6 +227,34 @@ async function reconcileDeviceUsers(req, res) {
   }
 }
 
+async function previewBulkDeviceUsers(req, res) {
+  try {
+    const { deviceId } = req.params;
+    if (!await assertDeviceAccess(req, res, deviceId)) return;
+    const preview = await deviceUserService.bulkImportPreview(deviceId);
+    return res.json({ preview });
+  } catch (error) {
+    console.error('Bulk device user preview error:', error.message);
+    return res.status(error.statusCode || 503).json({
+      code: error.code || 'BULK_PREVIEW_FAILED', error: error.message,
+    });
+  }
+}
+
+async function bulkImportDeviceUsers(req, res) {
+  try {
+    const { deviceId } = req.params;
+    if (!await assertDeviceAccess(req, res, deviceId)) return;
+    const result = await deviceUserService.bulkImportUsers(deviceId, req.body || {});
+    return res.json(result);
+  } catch (error) {
+    console.error('Bulk device user import error:', error.message);
+    return res.status(error.statusCode || 409).json({
+      code: error.code || 'BULK_IMPORT_FAILED', error: error.message,
+    });
+  }
+}
+
 async function importDeviceUsers(req, res) {
   try {
     const { deviceId } = req.params;
@@ -256,4 +284,4 @@ async function syncAllEmployees(req, res) {
   }
 }
 
-module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, syncEmployee, getDeviceUsers, createDeviceUser, updateDeviceUser, deleteDeviceUser, linkDeviceUser, unlinkDeviceUser, importSingleDeviceUser, reconcileDeviceUsers, importDeviceUsers, syncAllEmployees };
+module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, syncEmployee, getDeviceUsers, createDeviceUser, updateDeviceUser, deleteDeviceUser, linkDeviceUser, unlinkDeviceUser, importSingleDeviceUser, reconcileDeviceUsers, importDeviceUsers, previewBulkDeviceUsers, bulkImportDeviceUsers, syncAllEmployees };
