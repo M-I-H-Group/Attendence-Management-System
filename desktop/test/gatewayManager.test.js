@@ -186,3 +186,31 @@ test('gateway refuses unsafe commands and oversized results with structured resp
     await manager.stop();
   }
 });
+
+test('gateway drops oversized progress without interrupting the final command response', async () => {
+  FakeWebSocket.instances = [];
+  const manager = new GatewayManager({
+    WebSocketImpl: FakeWebSocket, identityStore: identityStore(), protocol,
+    logger: { warn() {} },
+    async executor({ onProgress }) {
+      onProgress({ stage: 'reading', data: 'x'.repeat(20 * 1024) });
+      onProgress({ stage: 'complete', processed: 1 });
+      return { success: true };
+    },
+  });
+  manager.configure({ gateway_enabled: true, relay_url: 'wss://relay.example.com' });
+  try {
+    await manager.start();
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.receive({ type: 'gateway.ready' });
+    socket.receive({ type: 'command.forward', requestId: 'bounded-progress', action: 'attendance.pull', deviceId: 4, payload: {} });
+    const response = await waitFor(() => socket.sent.find((m) => m.type === 'command.response' && m.requestId === 'bounded-progress'));
+    assert.equal(response.payload.ok, true);
+    const updates = socket.sent.filter((m) => m.type === 'command.progress' && m.requestId === 'bounded-progress');
+    assert.equal(updates.length, 1);
+    assert.equal(updates[0].payload.stage, 'complete');
+  } finally {
+    await manager.stop();
+  }
+});
