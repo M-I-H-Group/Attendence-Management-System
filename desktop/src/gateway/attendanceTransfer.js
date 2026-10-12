@@ -210,7 +210,7 @@ class AttendanceTransfer {
               const remoteIngestKey = digest(['ams-remote-v1', transfer.gateway_id, record.source_event_key]);
               const inserted = this.db.prepare(`INSERT INTO attendance_records
                 (employee_id, check_time, check_type, is_overtime, ingest_key, source)
-                VALUES (?, ?, ?, ?, ?, 'remote_gateway')`
+                VALUES (?, ?, ?, ?, ?, 'import')`
               ).run(localEmployeeId, record.check_time, record.check_type, record.is_overtime, remoteIngestKey);
               attendanceId = inserted.lastInsertRowid;
               outcome = 'imported';
