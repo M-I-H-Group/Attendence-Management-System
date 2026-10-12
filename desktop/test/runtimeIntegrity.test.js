@@ -70,3 +70,13 @@ test('incomplete or unsafe runtime manifests cannot pass final consistency verif
     assert.throws(() => checkRuntimeManifest(f.runtime, flags), /incorrectly declares private data/);
   } finally { f.cleanup(); }
 });
+
+test('Windows release requires supported Node 22 instead of only warning', () => {
+  const script = fs.readFileSync(
+    path.resolve(__dirname, '../../scripts/build-desktop-release.ps1'), 'utf8'
+  );
+  assert.ok(script.includes(String.raw`^v22\.(\d+)\.`),
+    'Windows release needs the real Node22 semver regex, not doubled backslashes');
+  assert.ok(script.includes('throw "Desktop release requires Node >=22.12.0 and <23;'));
+  assert.ok(!script.includes('Write-Warning "Desktop release is being built on'));
+});
