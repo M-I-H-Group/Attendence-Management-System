@@ -15,7 +15,8 @@ function officeTimezone() {
 
 function requireIanaTimezone(value) {
   const zone = String(value || '');
-  if (zone.length > 100 || !/^[A-Za-z0-9_+\\-]+(?:\\/[A-Za-z0-9_+\\-]+)*$/.test(zone)) {
+  if (!zone || zone.length > 100 || !zone.split('/').every((part) =>
+    /^[A-Za-z0-9_+-]+$/.test(part))) {
     throw error('INVALID_EXPORT_TIMEZONE', 'Office IANA timezone is missing or invalid.');
   }
   try {
