@@ -75,8 +75,13 @@ jobs:
           if ($installers.Count -eq 0) { throw 'Windows installer not found' }
           $manifests = @(Get-ChildItem dist/windows-staging/*.manifest.json -ErrorAction Stop)
           if ($manifests.Count -eq 0) { throw 'Windows installer checksum manifest not found' }
+          $manifest = Get-Content $manifests[0].FullName -Raw | ConvertFrom-Json
+          $built = Join-Path 'dist/windows-staging' $manifest.installer
+          if (-not (Test-Path $built)) { throw 'Manifest does not match generated installer' }
+          $digest = (Get-FileHash -Path $built -Algorithm SHA256).Hash
+          if ($digest -ne $manifest.sha256) { throw 'Installer SHA-256 does not match release manifest' }
 
-      - name: Upload private staging artifact, not a public release
+      - name: Upload staging artifact (no GitHub Release)
         uses: actions/upload-artifact@v4
         with:
           name: ams-windows-staging-${{ github.sha }}
