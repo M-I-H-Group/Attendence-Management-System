@@ -34,7 +34,8 @@
     "release:web": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-web-release.ps1",
     "release:relay": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-relay-release.ps1",
     "linux:installer": "npm --prefix desktop run dist:linux",
-    "release:linux": "node scripts/build-linux-release.mjs"
+    "release:linux": "node scripts/build-linux-release.mjs",
+    "verify:hosted:windows": "node scripts/verify-hosted-windows-dev.mjs"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"
