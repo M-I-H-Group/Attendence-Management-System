@@ -168,3 +168,33 @@ test('remote client reports the real initial transport failure instead of a gene
     await client.stop();
   }
 });
+
+test('revoked office gateway immediately rejects its pending remote commands', async () => {
+  const client = new RemoteGatewayClient({
+    WebSocketImpl: FakeWebSocket,
+    identityStore: identityStore(),
+    protocol,
+    logger: { warn() {} },
+  });
+  const ws = new FakeWebSocket();
+  client.ws = ws;
+  const gatewayId = 'inst_' + 'g'.repeat(24);
+  client.gateways = [{ gatewayId, online: true }];
+  let notified = false;
+  client.once('gateway-revoked', (value) => {
+    assert.equal(value.gatewayId, gatewayId);
+    notified = true;
+  });
+  try {
+    const request = client.command(gatewayId, 'attendance.export.page', 7,
+      { snapshot_id: 'test', page_index: 0 }, 1000);
+    assert.equal(client.pending.size, 1);
+    ws.receive({ type: 'gateway.revoked', gatewayId });
+    await assert.rejects(request, (error) => error.code === 'GATEWAY_ACCESS_REVOKED');
+    assert.equal(notified, true);
+    assert.equal(client.pending.size, 0);
+    assert.equal(client.gateways.length, 0);
+  } finally {
+    await client.stop();
+  }
+});
