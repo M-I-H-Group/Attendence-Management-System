@@ -30,3 +30,18 @@ export function isLastThreeMonthsPreset(period, from, to, today) {
   const selected = getLastThreeMonthsRange(today);
   return selected.from === from && selected.to === to;
 }
+
+// The formatted table is date-first by default; the backend supplies ordered rows.
+export const DEFAULT_FORMATTED_SORT = Object.freeze({ field: 'date', direction: 'desc' });
+
+export function nextFormattedSort(current, field) {
+  if (current.field === field) {
+    return { field, direction: current.direction === 'asc' ? 'desc' : 'asc' };
+  }
+  return { field, direction: field === 'date' || field === 'date_bs' ? 'desc' : 'asc' };
+}
+
+// Review-only is a presentation filter; never discard or mutate saved attendance.
+export function visibleFormattedRecords(records, needsReviewOnly) {
+  return needsReviewOnly ? records.filter((record) => record.incomplete === true) : records;
+}

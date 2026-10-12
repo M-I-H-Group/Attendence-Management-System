@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { acquireModalScrollLock } from './modalScrollLock';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 
 const FOCUSABLE = [
@@ -33,8 +35,7 @@ export default function Modal({
     if (!open) return undefined;
 
     const previouslyFocused = document.activeElement;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireModalScrollLock();
 
     const focusTimer = window.setTimeout(() => {
       const dialog = dialogRef.current;
@@ -75,14 +76,17 @@ export default function Modal({
     return () => {
       window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', handler);
-      document.body.style.overflow = previousOverflow;
+      releaseScrollLock();
       if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
         previouslyFocused.focus();
       }
     };
   }, [open]);
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  // Render above stacking contexts from parent sections and tables.
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div
@@ -135,6 +139,7 @@ export default function Modal({
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }

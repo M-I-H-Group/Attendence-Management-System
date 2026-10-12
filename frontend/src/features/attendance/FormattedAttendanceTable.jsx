@@ -5,6 +5,7 @@ import { adToBs, bsToAd } from '../../utils/bikramSambat';
 import BsDatePicker from '../../components/ui/BsDatePicker';
 import Button from '../../components/ui/Button';
 import Modal from '../../components/ui/Modal';
+import { DEFAULT_FORMATTED_SORT, nextFormattedSort, visibleFormattedRecords } from '../../utils/recordsPresentation';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import EmptyState from '../../components/ui/EmptyState';
 import { LoadingScreen } from '../../components/ui/Spinner';
@@ -235,7 +236,8 @@ export default function FormattedAttendanceTable({
   const [payload, setPayload] = useState(null);
   const [loading, setLoading] = useState(true);
   const [tableTab, setTableTab] = useState('table');
-  const [sort, setSort] = useState({ field: 'employee', direction: 'asc' });
+  const [sort, setSort] = useState(DEFAULT_FORMATTED_SORT);
+  const [needsReviewOnly, setNeedsReviewOnly] = useState(false);
   const [savingRow, setSavingRow] = useState('');
   const [exporting, setExporting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -363,14 +365,12 @@ export default function FormattedAttendanceTable({
       employeeId: '',
       departmentId: '',
     });
-    setSort({ field: 'employee', direction: 'asc' });
+    setSort(DEFAULT_FORMATTED_SORT);
+    setNeedsReviewOnly(false);
   }
 
   function toggleSort(field) {
-    setSort((current) => ({
-      field,
-      direction: current.field === field && current.direction === 'asc' ? 'desc' : 'asc',
-    }));
+    setSort((current) => nextFormattedSort(current, field));
   }
 
   async function saveSlot(record, slot, value) {
@@ -485,6 +485,8 @@ export default function FormattedAttendanceTable({
         });
       }
 
+      setManageRow(null);
+      setEditingPunch(null);
       setAddModal({ open: false, row: null, slot: null });
       toast.success('Attendance punch added.');
       await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
@@ -616,7 +618,8 @@ export default function FormattedAttendanceTable({
     }
   }
 
-  const rows = payload?.records || [];
+  const allRows = payload?.records || [];
+  const rows = visibleFormattedRecords(allRows, needsReviewOnly);
   const summary = payload?.summary || {};
   const total = payload?.total_row || {};
   const exceptions = payload?.exceptions || [];
@@ -709,7 +712,7 @@ export default function FormattedAttendanceTable({
                 variant="secondary"
                 onClick={() => setExportMenuOpen((open) => !open)}
                 loading={exporting}
-                disabled={loading || rows.length === 0}
+                disabled={loading || allRows.length === 0}
               >
                 Export ▾
               </Button>
@@ -740,6 +743,15 @@ export default function FormattedAttendanceTable({
               <span><strong className="text-slate-900">{summary.half_days || 0}</strong> half-days</span>
               <span><strong className="text-slate-900">{summary.manual_records || 0}</strong> manual mappings</span>
               <span><strong className="text-slate-900">{summary.total_employees || 0}</strong> employees</span>
+              {needsReviewOnly && <span role="status"><strong className="text-amber-800">{rows.length}</strong> shown of {allRows.length}</span>}
+              <button
+                type="button"
+                aria-pressed={needsReviewOnly}
+                onClick={() => setNeedsReviewOnly((current) => !current)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${needsReviewOnly ? 'border-amber-400 bg-amber-100 text-amber-900' : 'border-amber-200 bg-white text-amber-800 hover:bg-amber-50'}`}
+              >
+                {needsReviewOnly ? 'Show all records' : `Needs review only (${summary.incomplete_records || 0})`}
+              </button>
               <span>Range: <strong className="text-slate-900">{summary.date_range?.from || filters.from} → {summary.date_range?.to || filters.to}</strong></span>
             </div>
 
@@ -748,6 +760,7 @@ export default function FormattedAttendanceTable({
               <span><strong className="text-red-600">● OUT fields</strong> show only OUT logs.</span>
               <span>The crossed-circle button excludes a slot; the restore button returns it to automatic mapping.</span>
               <span>For a second-half day, exclude <strong>Check-in</strong> and <strong>Out 1</strong>.</span>
+              {needsReviewOnly && <span>Export still includes all records in the selected date range, not only review rows.</span>}
             </div>
           </div>
 
@@ -756,8 +769,10 @@ export default function FormattedAttendanceTable({
           ) : rows.length === 0 ? (
             <div className="card">
               <EmptyState
-                title="No formatted attendance rows"
-                message="This table is built from saved attendance punches, not the employee directory. Imported employees without punches, or punches outside this selected date range, will not appear. Choose the correct dates, or open Punch Details to view all saved punches."
+                title={needsReviewOnly ? 'No records need review' : 'No formatted attendance rows'}
+                message={needsReviewOnly
+                  ? 'No incomplete attendance days were found for the selected filters. Select Show all records to see complete days.'
+                  : 'This table is built from saved attendance punches, not the employee directory. Imported employees without punches, or punches outside this selected date range, will not appear. Choose the correct dates, or open Punch Details to view all saved punches.'}
               />
             </div>
           ) : (
@@ -956,76 +971,7 @@ export default function FormattedAttendanceTable({
       )}
 
       <Modal
-        open={addModal.open}
-        title="Add manual attendance time"
-        subtitle={addModal.row ? `${addModal.row.employee_name} · ${addModal.row.date}` : 'Create a punch that was not logged by the device'}
-        onClose={() => !savingPunch && setAddModal({ open: false, row: null, slot: null })}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setAddModal({ open: false, row: null, slot: null })} disabled={savingPunch}>Cancel</Button>
-            <Button type="submit" form="formattedAddPunch" loading={savingPunch}>Add Time</Button>
-          </>
-        }
-      >
-        <form id="formattedAddPunch" onSubmit={addPunch} className="space-y-4">
-          <Select
-            label="Employee *"
-            value={addForm.employee_id}
-            onChange={(event) => setAddForm((current) => ({ ...current, employee_id: event.target.value }))}
-            disabled={!!addModal.row}
-            required
-          >
-            <option value="">Select employee</option>
-            {sortedEmployees.map((employee) => (
-              <option key={employee.id} value={employee.id}>
-                {employee.first_name} {employee.last_name} ({employee.employee_id})
-              </option>
-            ))}
-          </Select>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <RecordDateField
-              label="Date"
-              value={addForm.date}
-              onChange={(value) => setAddForm((current) => ({ ...current, date: value }))}
-              disabled={!!addModal.row}
-              required
-            />
-            <Input
-              label="Time *"
-              type="time"
-              value={addForm.time}
-              onChange={(event) => setAddForm((current) => ({ ...current, time: event.target.value }))}
-              required
-            />
-          </div>
-          <Select
-            label="Punch type *"
-            value={addForm.check_type}
-            onChange={(event) => setAddForm((current) => ({ ...current, check_type: event.target.value }))}
-            disabled={!!addModal.slot}
-          >
-            <option value="check_in">Check In</option>
-            <option value="check_out">Check Out</option>
-          </Select>
-          <Textarea
-            label="Notes (optional)"
-            rows={3}
-            value={addForm.notes}
-            onChange={(event) => setAddForm((current) => ({ ...current, notes: event.target.value }))}
-            placeholder="Optional note"
-          />
-          <Input
-            label="Audit reason *"
-            required
-            value={addForm.override_reason}
-            onChange={(event) => setAddForm((current) => ({ ...current, override_reason: event.target.value }))}
-            placeholder="Why is this missing punch being added?"
-          />
-        </form>
-      </Modal>
-
-      <Modal
-        open={!!manageRow}
+        open={!!manageRow && !addModal.open}
         title="Manage attendance punches"
         subtitle={manageRow ? `${manageRow.employee_name} · ${manageRow.emp_code} · ${manageRow.date}` : ''}
         onClose={() => {
@@ -1040,7 +986,10 @@ export default function FormattedAttendanceTable({
           <div className="space-y-5">
             <div className="flex items-center justify-between">
               <p className="text-sm text-slate-500">Edit an existing time/type or manually add a time the device missed.</p>
-              <Button size="sm" onClick={() => openAddPunch(manageRow)}>+ Add Manual Time</Button>
+              <Button size="sm" onClick={() => {
+                 setEditingPunch(null);
+                 openAddPunch(manageRow);
+               }}>+ Add Manual Time</Button>
             </div>
 
             <div className="overflow-hidden rounded-xl border border-slate-200">
@@ -1116,6 +1065,75 @@ export default function FormattedAttendanceTable({
             )}
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={addModal.open}
+        title="Add manual attendance time"
+        subtitle={addModal.row ? `${addModal.row.employee_name} · ${addModal.row.date}` : 'Create a punch that was not logged by the device'}
+        onClose={() => !savingPunch && setAddModal({ open: false, row: null, slot: null })}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setAddModal({ open: false, row: null, slot: null })} disabled={savingPunch}>Cancel</Button>
+            <Button type="submit" form="formattedAddPunch" loading={savingPunch}>Add Time</Button>
+          </>
+        }
+      >
+        <form id="formattedAddPunch" onSubmit={addPunch} className="space-y-4">
+          <Select
+            label="Employee *"
+            value={addForm.employee_id}
+            onChange={(event) => setAddForm((current) => ({ ...current, employee_id: event.target.value }))}
+            disabled={!!addModal.row}
+            required
+          >
+            <option value="">Select employee</option>
+            {sortedEmployees.map((employee) => (
+              <option key={employee.id} value={employee.id}>
+                {employee.first_name} {employee.last_name} ({employee.employee_id})
+              </option>
+            ))}
+          </Select>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <RecordDateField
+              label="Date"
+              value={addForm.date}
+              onChange={(value) => setAddForm((current) => ({ ...current, date: value }))}
+              disabled={!!addModal.row}
+              required
+            />
+            <Input
+              label="Time *"
+              type="time"
+              value={addForm.time}
+              onChange={(event) => setAddForm((current) => ({ ...current, time: event.target.value }))}
+              required
+            />
+          </div>
+          <Select
+            label="Punch type *"
+            value={addForm.check_type}
+            onChange={(event) => setAddForm((current) => ({ ...current, check_type: event.target.value }))}
+            disabled={!!addModal.slot}
+          >
+            <option value="check_in">Check In</option>
+            <option value="check_out">Check Out</option>
+          </Select>
+          <Textarea
+            label="Notes (optional)"
+            rows={3}
+            value={addForm.notes}
+            onChange={(event) => setAddForm((current) => ({ ...current, notes: event.target.value }))}
+            placeholder="Optional note"
+          />
+          <Input
+            label="Audit reason *"
+            required
+            value={addForm.override_reason}
+            onChange={(event) => setAddForm((current) => ({ ...current, override_reason: event.target.value }))}
+            placeholder="Why is this missing punch being added?"
+          />
+        </form>
       </Modal>
     </div>
   );

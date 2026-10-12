@@ -339,3 +339,15 @@ Never use the production Desktop DB to test imported packages.
 
 **No unattended source approval, no automatic overwrites, and no release until
 these boxes are checked.**
+
+// PHASE 16 FOLLOW-UP — 2026-10-12 Attendance Table UX correction
+//
+// Date-descending sort replaces employee-name grouping by default (column sorting
+// remains available); Needs review only filters existing incomplete day rows
+// without altering punches/calculations, and export remains full-range. Manage
+// and Add Manual Time are now mutually exclusive, and shared Modal uses a
+// body portal plus reference-counted scroll lock for reliable close/restore.
+// New tests were added to frontend test:records. MANUAL ACCEPTANCE REQUIRED:
+// verify date order, review toggle, cancel/add time, page scrolling, focus,
+// four viewport widths, and the original Phase16 signed transfer acceptance.
+//
