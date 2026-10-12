@@ -17,6 +17,9 @@ function hostedConfig(env = process.env) {
 
   const dataDir = env.AMS_RELAY_DATA_DIR;
   if (!dataDir || !path.isAbsolute(dataDir)) invalid('AMS_RELAY_DATA_DIR must be an absolute persistent volume path.');
+  if (env.RAILWAY_PROJECT_ID && env.RAILWAY_VOLUME_MOUNT_PATH !== dataDir) {
+    invalid('Railway relay requires a real mounted persistent volume at AMS_RELAY_DATA_DIR.');
+  }
   let dir;
   try {
     const stat = fs.lstatSync(dataDir);
