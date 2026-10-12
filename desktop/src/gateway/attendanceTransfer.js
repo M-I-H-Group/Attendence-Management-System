@@ -53,13 +53,38 @@ function verifyPage(page, meta, index) {
 }
 
 class AttendanceTransfer {
-  constructor({ db, command } = {}) {
-    if (!db?.exec || !db?.prepare || typeof command !== 'function') {
-      throw new Error('Local SQLite database and remote command client are required.');
+  constructor({ db, command, isAuthorizedGateway } = {}) {
+    if (!db?.exec || !db?.prepare || typeof command !== 'function'
+      || typeof isAuthorizedGateway !== 'function') {
+      throw new Error('Local SQLite, remote command client, and gateway authorization check are required.');
     }
     this.db = db;
     this.command = command;
+    this.isAuthorizedGateway = isAuthorizedGateway;
     this.schemaReady = false;
+  }
+
+  _requireAuthorized(gatewayId) {
+    if (this.isAuthorizedGateway(gatewayId) !== true) {
+      throw fail('GATEWAY_ACCESS_REVOKED', 'Office authorization is required to receive or import staged attendance.');
+    }
+  }
+
+  discardUnconfirmedForGateway(gatewayId) {
+    const gateway = String(gatewayId || '');
+    this._schema();
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare(`DELETE FROM remote_attendance_staging WHERE transfer_id IN (
+        SELECT id FROM remote_attendance_transfers WHERE gateway_id = ? AND status = 'ready'
+      )`).run(gateway);
+      this.db.prepare("DELETE FROM remote_attendance_transfers WHERE gateway_id = ? AND status = 'ready'")
+        .run(gateway);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   _schema() {
@@ -96,6 +121,7 @@ class AttendanceTransfer {
     if (!/^inst_[A-Za-z0-9_-]{20,80}$/.test(gateway) || !Number.isSafeInteger(device) || device <= 0) {
       throw fail('TRANSFER_INVALID_REQUEST', 'Select a valid approved office gateway and device.');
     }
+    this._requireAuthorized(gateway);
     const meta = await this.command(gateway, 'attendance.export.open', device);
     try {
       if (!meta || !/^[a-f0-9]{64}$/.test(String(meta.snapshot_hash || ''))
@@ -108,6 +134,7 @@ class AttendanceTransfer {
       const records = [];
       let totalBytes = 0;
       for (let pageIndex = 0; pageIndex < meta.total_pages; pageIndex++) {
+        this._requireAuthorized(gateway);
         const page = await this.command(gateway, 'attendance.export.page', device, {
           snapshot_id: meta.snapshot_id, page_index: pageIndex,
         });
@@ -122,6 +149,7 @@ class AttendanceTransfer {
         || new Set(records.map((record) => record.source_event_key)).size !== records.length) {
         throw fail('TRANSFER_SNAPSHOT_MISMATCH', 'Attendance snapshot was incomplete or contained duplicate records.');
       }
+      this._requireAuthorized(gateway);
       this._schema();
       const transferId = crypto.randomUUID();
       this.db.exec('BEGIN');
@@ -167,6 +195,7 @@ class AttendanceTransfer {
       "SELECT * FROM remote_attendance_transfers WHERE id = ? AND status IN ('ready', 'completed')"
     ).get(String(transferId || ''));
     if (!transfer) throw fail('TRANSFER_NOT_READY', 'No complete verified attendance transfer is available.');
+    this._requireAuthorized(transfer.gateway_id);
     const records = this.db.prepare(
       'SELECT * FROM remote_attendance_staging WHERE transfer_id = ? ORDER BY record_index'
     ).all(transfer.id);
