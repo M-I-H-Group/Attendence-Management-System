@@ -348,7 +348,16 @@ class RemoteGatewayClient extends EventEmitter {
 
     if (message.type === 'gateway.revoked') {
       const gatewayId = String(message.gatewayId || '');
+      const revokedError = new Error('Office access was revoked.');
+      revokedError.code = 'GATEWAY_ACCESS_REVOKED';
+      for (const [requestId, pending] of this.pending) {
+        if (pending.gatewayId !== gatewayId) continue;
+        clearTimeout(pending.timer);
+        this.pending.delete(requestId);
+        pending.reject(revokedError);
+      }
       this.gateways = this.gateways.filter((gateway) => gateway.gatewayId !== gatewayId);
+      this.emit('gateway-revoked', { gatewayId });
       this.emit('gateways', this.gateways);
       this.emit('status', this.getStatus());
       return;
