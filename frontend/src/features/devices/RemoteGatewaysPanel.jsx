@@ -55,6 +55,9 @@ export default function RemoteGatewaysPanel() {
   const [message, setMessage] = useState(null);
   const [operationProgress, setOperationProgress] = useState(null);
   const [stagedTransfer, setStagedTransfer] = useState(null);
+  const [officeKeys, setOfficeKeys] = useState({});
+  const [officeFingerprint, setOfficeFingerprint] = useState('');
+  const [trustBusy, setTrustBusy] = useState(false);
   const [usersDeviceId, setUsersDeviceId] = useState(null);
   const [remoteUsers, setRemoteUsers] = useState([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
@@ -64,6 +67,7 @@ export default function RemoteGatewaysPanel() {
     try {
       const status = await window.amsDesktop.gatewayStatus();
       const next = status?.remote?.gateways || [];
+      setOfficeKeys(status?.remote?.office_keys || {});
       setGateways(next);
       setSelectedGateway((current) => {
         if (current && next.some((item) => item.gatewayId === current)) return current;
@@ -91,6 +95,7 @@ export default function RemoteGatewaysPanel() {
     };
     const onStatus = (status) => {
       if (Array.isArray(status?.gateways)) onGateways(status.gateways);
+      if (status?.office_keys) setOfficeKeys(status.office_keys);
     };
     const onCommandProgress = (progress) => setOperationProgress(progress || null);
     const onOfficeRevoked = ({ gatewayId }) => {
@@ -115,6 +120,7 @@ export default function RemoteGatewaysPanel() {
     () => gateways.find((item) => item.gatewayId === selectedGateway) || null,
     [gateways, selectedGateway]
   );
+  const selectedOfficeKey = officeKeys[selectedGateway] || null;
 
   async function remoteCommand(action, deviceId = 0, payload = {}) {
     if (!selectedGateway) throw new Error('Select an office Gateway first.');
@@ -200,6 +206,29 @@ export default function RemoteGatewaysPanel() {
     } finally {
       setBusy('');
       if (action === 'attendance.pull') setOperationProgress(null);
+    }
+  }
+
+  async function trustOfficeKey() {
+    if (!selectedGateway || !officeFingerprint.trim()) {
+      setMessage({ type: 'error', text: 'Enter the fingerprint read directly from the office Desktop.' });
+      return;
+    }
+    setTrustBusy(true);
+    try {
+      const result = await window.amsDesktop.trustOfficeKey({
+        gatewayId: selectedGateway,
+        independentlyVerifiedFingerprint: officeFingerprint,
+      });
+      if (!result?.ok) throw new Error(result?.error || 'Office fingerprint verification failed.');
+      setOfficeFingerprint('');
+      const status = await window.amsDesktop.gatewayStatus();
+      setOfficeKeys(status?.remote?.office_keys || {});
+      setMessage({ type: 'success', text: 'Office identity verified on this computer. Signed attendance exports are now permitted.' });
+    } catch (error) {
+      setMessage({ type: 'error', text: error.message || 'Office identity verification failed.' });
+    } finally {
+      setTrustBusy(false);
     }
   }
 
@@ -339,6 +368,44 @@ export default function RemoteGatewaysPanel() {
             </div>
           )}
 
+          {selected?.online && !selectedOfficeKey?.verified && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-4">
+              <p className="text-sm font-semibold text-amber-950">
+                Verify the office identity before receiving attendance
+              </p>
+              <p className="mt-1 text-xs text-amber-900">
+                On the office computer, open Settings → Device Integration → Remote Access.
+                Obtain its 64-character office fingerprint directly, or through a trusted colleague.
+                Do not use the candidate fingerprint displayed here as your verification source.
+              </p>
+              <p className="mt-2 break-all font-mono text-xs text-amber-950">
+                Relay candidate: {selectedOfficeKey?.candidate_fingerprint || 'Unavailable'}
+              </p>
+              {selectedOfficeKey?.pinned_fingerprint ? (
+                <p className="mt-2 text-xs font-semibold text-red-700">
+                  Previously verified office key differs from relay candidate. Exports are blocked.
+                </p>
+              ) : (
+                <div className="mt-3 flex flex-wrap items-end gap-2">
+                  <label className="min-w-0 flex-1">
+                    <span className="text-xs font-semibold text-amber-950">Fingerprint from office</span>
+                    <input
+                      className="input mt-1 w-full font-mono text-xs"
+                      value={officeFingerprint}
+                      onChange={(event) => setOfficeFingerprint(event.target.value)}
+                      placeholder="64-character SHA-256 fingerprint"
+                      spellCheck={false}
+                      autoComplete="off"
+                    />
+                  </label>
+                  <Button onClick={trustOfficeKey} loading={trustBusy} disabled={!selectedOfficeKey?.candidate_fingerprint}>
+                    Verify office
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+
           {!selected?.online ? (
             <p className="text-sm text-slate-500">
               This office Desktop is offline. Its biometric devices cannot be reached until the Gateway reconnects.
@@ -391,7 +458,7 @@ export default function RemoteGatewaysPanel() {
                           size="xs"
                           variant="secondary"
                           loading={busy === `attendance.receive:${device.id}`}
-                          disabled={!!busy}
+                          disabled={!selectedOfficeKey?.verified || !!busy}
                           onClick={() => receiveOfficeAttendance(device)}
                         >
                           Receive records
