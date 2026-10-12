@@ -21,7 +21,9 @@ Requires `uname -m` to return **x86_64**. The build installs missing backend, fr
 - `desktop/release/AMS-Desktop-0.3.5-linux-x64.AppImage` (portable)
 - `desktop/release/AMS-Desktop-0.3.5-linux-x64.manifest.json` (SHA-256 checksums)
 
-Or use **GitHub → Actions → AMS Ubuntu Desktop Package → Run workflow**, selecting `feature/ams-ubuntu-desktop`. When that workflow succeeds, download **AMS-Ubuntu-x64** from the run's Artifacts section. This is a draft artifact, not a published production release.
+The **AMS Ubuntu Desktop Package** GitHub Actions workflow also triggers on pushes to `feature/ams-ubuntu-desktop`. When the run succeeds, download **AMS-Ubuntu-x64** from the run's Artifacts section. Manual `Run workflow` dispatch may not appear until the workflow is present on the repository's default branch. This is a draft artifact, not a published production release.
+
+**Current blocker (2026-10-12):** The first Ubuntu packaging run failed before any job steps were reported and the job log could not be retrieved. No Linux package has been confirmed built; use the local Ubuntu build command above until GitHub Actions is repaired.
 
 ## Install and launch
 
