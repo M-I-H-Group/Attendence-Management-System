@@ -12,12 +12,15 @@ async function errorFromBlob(blob, fallback) {
 }
 
 export async function assertExcelWorkbook(blob) {
-  if (!(blob instanceof Blob) || blob.size < 100) {
+  if (!(blob instanceof Blob) || blob.size < 4) {
     throw new Error('The server returned an empty or incomplete Excel file.');
   }
   const bytes = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
   if (!(bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04)) {
     throw new Error(await errorFromBlob(blob, 'The server did not return a valid .xlsx Excel file.'));
+  }
+  if (blob.size < 100) {
+    throw new Error('The server returned an incomplete Excel workbook.');
   }
   return blob;
 }
