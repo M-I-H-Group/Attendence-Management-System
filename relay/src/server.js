@@ -7,6 +7,7 @@ const protocol = require('../../shared/gatewayProtocol');
 
 const PAIRING_TTL_MS = 10 * 60 * 1000;
 const MAX_PAIRING_FAILURES = 5;
+const MAX_ACTIVE_PAIRING_CODES = 3;
 
 class RelayServer {
   constructor({
@@ -144,6 +145,9 @@ class RelayServer {
     ws.on('close', () => {
       if (context.role === 'gateway' && this.gateways.get(context.id) === ws) {
         this.gateways.delete(context.id);
+        for (const [code, pairing] of this.pairingCodes) {
+          if (pairing.gatewayId === context.id) this.pairingCodes.delete(code);
+        }
         this._notifyGatewayPresence(context.id, false);
       }
       if (context.role === 'client' && this.clients.get(context.id) === ws) {
@@ -282,6 +286,13 @@ class RelayServer {
     } while (this.pairingCodes.has(code));
 
     const expiresAt = Date.now() + PAIRING_TTL_MS;
+    // Invalidate previous codes when the owner creates a new one.
+    for (const [existingCode, entry] of this.pairingCodes) {
+      if (entry.gatewayId === gatewayId) this.pairingCodes.delete(existingCode);
+    }
+    if (this.pairingCodes.size >= MAX_ACTIVE_PAIRING_CODES) {
+      throw Object.assign(new Error('Too many active pairing invitations.'), { code: 'PAIRING_CAPACITY_REACHED' });
+    }
     this.pairingCodes.set(code, { gatewayId, expiresAt });
     return { code, expiresAt };
   }
@@ -336,6 +347,11 @@ class RelayServer {
         }
         const error = new Error('Pairing code is invalid or expired.');
         error.code = 'INVALID_PAIRING_CODE';
+        throw error;
+      }
+      if (!this.gateways.has(pairing.gatewayId)) {
+        const error = new Error('The office gateway is offline. Request a new pairing code when it reconnects.');
+        error.code = 'GATEWAY_OFFLINE';
         throw error;
       }
       if (pairing.gatewayId === context.id) {
