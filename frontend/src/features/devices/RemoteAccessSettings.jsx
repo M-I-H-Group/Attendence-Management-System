@@ -53,7 +53,6 @@ export default function RemoteAccessSettings() {
   const [pairingBusy, setPairingBusy] = useState(false);
   const [claimBusy, setClaimBusy] = useState(false);
   const [revokingClient, setRevokingClient] = useState('');
-  const [privateRelayBusy, setPrivateRelayBusy] = useState('');
   const [cloudBusy, setCloudBusy] = useState(false);
   const [cloudUrl, setCloudUrl] = useState('');
   const [cloudRelay, setCloudRelay] = useState(null);
@@ -62,7 +61,6 @@ export default function RemoteAccessSettings() {
   const [relayUrl, setRelayUrl] = useState('');
   const [gateway, setGateway] = useState(null);
   const [remote, setRemote] = useState(null);
-  const [privateRelay, setPrivateRelay] = useState(null);
   const [pairing, setPairing] = useState(null);
   const [claimCode, setClaimCode] = useState('');
   const [message, setMessage] = useState(null);
@@ -70,10 +68,7 @@ export default function RemoteAccessSettings() {
   async function loadStatus() {
     if (!desktop) return;
     try {
-      const [result, relayInspection] = await Promise.all([
-        window.amsDesktop.gatewayStatus(),
-        window.amsDesktop.privateRelayStatus(),
-      ]);
+      const result = await window.amsDesktop.gatewayStatus();
       const config = result?.config || {};
       setRelayUrl(config.cloud_relay_enabled ? '' : (config.relay_url || ''));
       setCloudUrl(config.cloud_relay_url || '');
@@ -81,10 +76,9 @@ export default function RemoteAccessSettings() {
       setCloudRelay(result?.cloudRelay || null);
       setGateway(result?.gateway || null);
       setRemote(result?.remote || null);
-      setPrivateRelay(relayInspection?.status || result?.privateRelay || null);
       setSetupMode((current) => {
         if (current) return current;
-        if (config.private_relay_enabled === true || config.gateway_enabled === true) return 'office';
+        if (config.cloud_relay_enabled === true || config.gateway_enabled === true) return 'office';
         if (config.relay_url) return 'remote';
         return null;
       });
@@ -112,14 +106,12 @@ export default function RemoteAccessSettings() {
     const onGateways = (gateways) => {
       setRemote((previous) => ({ ...previous, gateways: gateways || [] }));
     };
-    const onPrivateRelay = (status) => setPrivateRelay(status || null);
     const onCloudRelay = (status) => setCloudRelay(status || null);
 
     socket.on('gateway:status', onGateway);
     socket.on('gateway:pairing', onPairing);
     socket.on('remote-gateway:status', onRemote);
     socket.on('remote-gateway:list', onGateways);
-    socket.on('private-relay:status', onPrivateRelay);
     socket.on('cloud-relay:status', onCloudRelay);
 
     return () => {
@@ -127,19 +119,16 @@ export default function RemoteAccessSettings() {
       socket.off('gateway:pairing', onPairing);
       socket.off('remote-gateway:status', onRemote);
       socket.off('remote-gateway:list', onGateways);
-      socket.off('private-relay:status', onPrivateRelay);
       socket.off('cloud-relay:status', onCloudRelay);
     };
   }, [desktop]);
 
   if (!desktop) return null;
 
-  const relayRunning = privateRelay?.state === 'running' || cloudRelay?.running === true;
+  const relayRunning = cloudRelay?.running === true;
   const gatewayReady = gateway?.connected === true;
   const remoteConnected = remote?.connected === true;
   const remoteConnecting = ['connecting', 'reconnecting'].includes(remote?.state);
-  const tailscaleInstalled = privateRelay?.tailscale?.installed === true;
-  const tailscaleConnected = privateRelay?.tailscale?.connected === true;
   const pairedGateways = remote?.gateways || [];
   const authorizedClients = gateway?.authorized_clients || [];
 
@@ -150,13 +139,6 @@ export default function RemoteAccessSettings() {
     }
     setSetupMode(mode);
     setMessage(null);
-  }
-
-  async function refreshStatus() {
-    setPrivateRelayBusy('check');
-    setMessage(null);
-    await loadStatus();
-    setPrivateRelayBusy('');
   }
 
   async function connectToOffice() {
@@ -171,7 +153,6 @@ export default function RemoteAccessSettings() {
       const result = await window.amsDesktop.updateGatewayConfig({
         gateway_enabled: false,
         relay_url: relayUrl.trim(),
-        private_relay_enabled: false,
         cloud_relay_enabled: false,
       });
       if (result?.config) setRelayUrl(result.config.relay_url || '');
@@ -193,7 +174,6 @@ export default function RemoteAccessSettings() {
       const result = await window.amsDesktop.updateGatewayConfig({
         gateway_enabled: false,
         relay_url: '',
-        private_relay_enabled: false,
         cloud_relay_enabled: false,
       });
       if (!result?.ok) throw new Error(result?.error || 'Unable to change the office connection.');
@@ -206,46 +186,6 @@ export default function RemoteAccessSettings() {
       setMessage({ type: 'error', text: error.message || 'Unable to change the office connection.' });
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function startPrivateRelay() {
-    setPrivateRelayBusy('start');
-    setMessage(null);
-    try {
-      const result = await window.amsDesktop.startPrivateRelay();
-      setPrivateRelay(result?.status || null);
-      if (!result?.ok) throw new Error(result?.error || 'Unable to start sharing.');
-      setRelayUrl(result.config?.relay_url || '');
-      setGateway(result.gateway || null);
-      setRemote(result.remote || null);
-      setMessage({ type: 'success', text: 'This office PC is ready. Create a pairing code for the remote PC.' });
-    } catch (error) {
-      setMessage({ type: 'error', text: error.message || 'Unable to start sharing.' });
-    } finally {
-      setPrivateRelayBusy('');
-    }
-  }
-
-  async function stopPrivateRelay() {
-    if (!window.confirm('Turn off remote access from this office PC?')) return;
-    setPrivateRelayBusy('stop');
-    setMessage(null);
-    try {
-      const result = await window.amsDesktop.stopPrivateRelay();
-      setPrivateRelay(result?.status || null);
-      if (result?.config) {
-        setRelayUrl(result.config.relay_url || '');
-        setGateway(result.gateway || null);
-        setRemote(result.remote || null);
-      }
-      if (!result?.ok) throw new Error(result?.error || 'Unable to turn off remote access.');
-      setPairing(null);
-      setMessage({ type: 'success', text: 'Remote access is off.' });
-    } catch (error) {
-      setMessage({ type: 'error', text: error.message || 'Unable to turn off remote access.' });
-    } finally {
-      setPrivateRelayBusy('');
     }
   }
 
@@ -283,17 +223,10 @@ export default function RemoteAccessSettings() {
 
   async function copyRemoteAddress() {
     try {
-      await navigator.clipboard.writeText(cloudEnabled ? cloudUrl : (privateRelay?.remote_url || ''));
+      await navigator.clipboard.writeText(cloudUrl);
       setMessage({ type: 'success', text: 'Connection address copied.' });
     } catch {
       setMessage({ type: 'error', text: 'Unable to copy automatically. Select and copy the address below.' });
-    }
-  }
-
-  async function openTailscaleDownload() {
-    const result = await window.amsDesktop.openTailscaleDownload();
-    if (!result?.ok) {
-      setMessage({ type: 'error', text: result?.error || 'Unable to open the Tailscale download page.' });
     }
   }
 
@@ -353,33 +286,6 @@ export default function RemoteAccessSettings() {
     }
   }
 
-  function renderTailscaleStep() {
-    if (!tailscaleInstalled) {
-      return (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-          <p className="text-sm font-semibold text-amber-950">Install Tailscale first</p>
-          <p className="mt-1 text-xs leading-5 text-amber-800">Install it once on this PC, sign in, then come back here.</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button onClick={openTailscaleDownload}>Install Tailscale</Button>
-            <Button variant="secondary" onClick={refreshStatus} loading={privateRelayBusy === 'check'}>Check again</Button>
-          </div>
-        </div>
-      );
-    }
-
-    if (!tailscaleConnected) {
-      return (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-          <p className="text-sm font-semibold text-amber-950">Sign in to Tailscale</p>
-          <p className="mt-1 text-xs leading-5 text-amber-800">Open Tailscale from the Windows tray and sign in on this PC.</p>
-          <Button className="mt-3" onClick={refreshStatus} loading={privateRelayBusy === 'check'}>I have signed in</Button>
-        </div>
-      );
-    }
-
-    return null;
-  }
-
   return (
     <Card
       title="Remote Access"
@@ -432,18 +338,18 @@ export default function RemoteAccessSettings() {
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 id="office-setup-title" className="text-sm font-semibold text-slate-900">Office sharing</h3>
-                    <Badge variant={privateRelayVariant(cloudEnabled ? cloudRelay : privateRelay, gatewayReady)} dot={relayRunning && gatewayReady}>
-                      {privateRelayLabel(cloudEnabled ? cloudRelay : privateRelay, gatewayReady)}
+                    <Badge variant={privateRelayVariant(cloudRelay, gatewayReady)} dot={relayRunning && gatewayReady}>
+                      {privateRelayLabel(cloudRelay, gatewayReady)}
                     </Badge>
                   </div>
                   <p className="mt-1 text-xs leading-5 text-slate-500">
                     {relayRunning
-                      ? (cloudEnabled ? 'Keep AMS and your separately configured Cloudflare Tunnel running.' : 'Keep AMS and Tailscale running on this PC while the other person is using the devices.')
+                      ? 'Keep AMS and your separately configured Cloudflare Tunnel running.'
                       : 'Turn this on once, then give the connection details to the remote user.'}
                   </p>
                 </div>
                 {relayRunning && (
-                  <Button variant="secondary" onClick={cloudEnabled ? stopCloudRelay : stopPrivateRelay} loading={privateRelayBusy === 'stop' || cloudBusy}>
+                  <Button variant="secondary" onClick={stopCloudRelay} loading={cloudBusy}>
                     Turn off sharing
                   </Button>
                 )}
@@ -457,30 +363,14 @@ export default function RemoteAccessSettings() {
                   <Button variant="secondary" loading={cloudBusy} onClick={startCloudRelay}>Start experimental cloud relay</Button>
                 </div>
               )}
-              {!relayRunning && <p className="text-xs font-semibold text-slate-600">Alternative: private sharing with Tailscale</p>}
-              {!relayRunning && renderTailscaleStep()}
-
-              {!relayRunning && tailscaleInstalled && tailscaleConnected && (
-                <div className="rounded-xl border border-blue-200 bg-blue-50 p-4">
-                  <p className="text-sm font-semibold text-blue-950">Ready to share</p>
-                  <p className="mt-1 text-xs leading-5 text-blue-800">AMS will prepare the secure connection automatically.</p>
-                  {privateRelay?.state === 'error' && privateRelay.error && (
-                    <p className="mt-2 text-sm font-medium text-red-700" role="alert">{privateRelay.error}</p>
-                  )}
-                  <Button className="mt-3" onClick={startPrivateRelay} loading={privateRelayBusy === 'start'}>
-                    {privateRelay?.state === 'error' ? 'Try again' : 'Start sharing'}
-                  </Button>
-                </div>
-              )}
-
               {relayRunning && (
                 <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4">
                   <p className="text-sm font-semibold text-slate-900">1. Send this connection address to the remote user</p>
                   <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
                     <code className="min-w-0 flex-1 break-all rounded-lg bg-white px-3 py-2.5 text-xs text-slate-800 ring-1 ring-blue-200">
-                      {(cloudEnabled ? cloudUrl : privateRelay?.remote_url) || 'Preparing secure address…'}
+                      {cloudUrl || 'Preparing secure address…'}
                     </code>
-                    {(cloudEnabled ? cloudUrl : privateRelay?.remote_url) && <Button variant="secondary" onClick={copyRemoteAddress}>Copy address</Button>}
+                    {cloudUrl && <Button variant="secondary" onClick={copyRemoteAddress}>Copy address</Button>}
                   </div>
                 </div>
               )}
