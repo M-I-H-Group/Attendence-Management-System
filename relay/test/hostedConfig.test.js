@@ -6,6 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { hostedConfig } = require('../src/hostedConfig');
 const { RelayServer } = require('../src/server');
+const WebSocket = require('ws');
+const protocol = require('../../shared/gatewayProtocol');
 
 function fixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-hosted-relay-'));
@@ -74,4 +76,45 @@ test('host cannot be reprovisioned to a second office identity after restart', (
       },
     }), (error) => error.code === 'IDENTITY_KEY_MISMATCH');
   } finally { f.cleanup(); }
+});
+
+test('an unaffiliated remote Desktop does not persist public keys until office approval', async () => {
+  const f = fixture();
+  const relay = new RelayServer({
+    ...hostedConfig(f.env), host: '127.0.0.1', port: 0,
+    logger: { warn() {} },
+  });
+  let ws;
+  try {
+    const address = await relay.start();
+    ws = await new Promise((resolve, reject) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${address.port}`);
+      socket.once('open', () => resolve(socket));
+      socket.once('error', reject);
+    });
+    const id = 'inst_' + 'r'.repeat(24);
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+    const ready = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Remote hello timed out')), 2500);
+      ws.on('message', (raw) => {
+        const payload = JSON.parse(String(raw));
+        if (payload.type === 'client.ready') {
+          clearTimeout(timer);
+          resolve(payload);
+        }
+      });
+    });
+    ws.send(JSON.stringify(protocol.createSignedEnvelope({
+      type: 'client.hello', actorId: id,
+      payload: { publicKey: publicKey.export({ type: 'spki', format: 'pem' }) },
+      privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    })));
+    assert.equal((await ready).clientId, id);
+    assert.deepEqual(Object.keys(relay.store.state.clients), []);
+    assert.deepEqual(relay.store.clientsForGateway(f.env.AMS_RELAY_GATEWAY_ID), []);
+  } finally {
+    ws?.close();
+    await relay.stop();
+    f.cleanup();
+  }
 });
