@@ -226,3 +226,18 @@ test('offline revocation reconciliation purges only unauthorized unconfirmed sta
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 1);
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_import_ledger').get().n, 1);
 });
+
+test('legacy hash-only staging cannot be imported after office signature policy upgrade', async () => {
+  const { remote, command } = await fixture(1);
+  const options = { db: remote, command, isAuthorizedGateway: () => true };
+  const transfer = new AttendanceTransfer(options);
+  const received = await transfer.receive(gatewayId, 7);
+  remote.prepare(
+    'UPDATE remote_attendance_transfers SET office_proof_verified = 0 WHERE id = ?'
+  ).run(received.transfer_id);
+  const restarted = new AttendanceTransfer(options);
+  assert.deepEqual(restarted.listReadyTransfers(gatewayId), []);
+  assert.throws(() => restarted.importConfirmed(received.transfer_id),
+    (error) => error.code === 'TRANSFER_ORIGIN_UNVERIFIED');
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
+});
