@@ -9,6 +9,7 @@ import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import { Input, Select } from '../../components/ui/Input';
 import { LoadingScreen } from '../../components/ui/Spinner';
 import DeviceUserDetailsModal from './DeviceUserDetailsModal';
+import DeviceBulkImportModal from './DeviceBulkImportModal';
 
 const STATUS_META = {
   mapped: { label: 'Mapped', variant: 'green' },
@@ -29,14 +30,15 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
   const [status, setStatus] = useState('');
   const [selectedId, setSelectedId] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [showBulkImport, setShowBulkImport] = useState(false);
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState('');
-  const [createForm, setCreateForm] = useState({ device_user_id: '', name: '', privilege: '0', card_no: '' });
+  const [createForm, setCreateForm] = useState({ device_user_id: '', name: '', privilege: '0', card_no: '', new_password: '' });
   const [showEdit, setShowEdit] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editError, setEditError] = useState('');
   const [editOriginalId, setEditOriginalId] = useState('');
-  const [editForm, setEditForm] = useState({ device_user_id: '', name: '', privilege: '0', card_no: '' });
+  const [editForm, setEditForm] = useState({ device_user_id: '', name: '', privilege: '0', card_no: '', new_password: '' });
   const [deleteUserDialog, setDeleteUserDialog] = useState({ open: false, user: null });
   const [deletingUser, setDeletingUser] = useState(false);
   const [showLink, setShowLink] = useState(false);
@@ -195,6 +197,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
       name: user.name || '',
       privilege: String(user.privilege ?? 0),
       card_no: user.card_no == null ? '' : String(user.card_no),
+      new_password: '',
     });
     setEditError('');
     setShowEdit(true);
@@ -210,6 +213,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
         name: editForm.name,
         privilege: Number(editForm.privilege),
         card_no: editForm.card_no === '' ? 0 : Number(editForm.card_no),
+        ...(editForm.new_password ? { new_password: editForm.new_password } : {}),
       };
       const res = await api.put(
         `/devices/${device.id}/users/${encodeURIComponent(editOriginalId)}`,
@@ -228,7 +232,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
   }
 
   function openCreateUser() {
-    setCreateForm({ device_user_id: '', name: '', privilege: '0', card_no: '' });
+    setCreateForm({ device_user_id: '', name: '', privilege: '0', card_no: '', new_password: '' });
     setFormError('');
     setShowCreate(true);
   }
@@ -243,6 +247,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
         name: createForm.name,
         privilege: Number(createForm.privilege),
         card_no: createForm.card_no === '' ? 0 : Number(createForm.card_no),
+        ...(createForm.new_password ? { new_password: createForm.new_password } : {}),
       };
       await api.post(`/devices/${device.id}/users`, payload);
       setShowCreate(false);
@@ -333,6 +338,10 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={loadUsers} loading={loading} disabled={!device.is_online}>
             Refresh from device
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => setShowBulkImport(true)}
+            disabled={!device.is_online}>
+            Bulk import to AMS
           </Button>
           <Button size="sm" onClick={openCreateUser} disabled={!device.is_online}>
             Add device user
@@ -435,6 +444,10 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
 
         </>
       )}
+
+      <DeviceBulkImportModal open={showBulkImport} device={device}
+        onClose={() => setShowBulkImport(false)}
+        onImported={() => loadUsers()} />
 
       <DeviceUserDetailsModal
         open={Boolean(selected) && !detailsBlockedByAction}
@@ -546,6 +559,11 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
               <option value="14">Super Admin</option>
             </Select>
             <Input label="Card Number" type="number" min="0" max="65535" value={editForm.card_no} onChange={(e) => setEditForm({ ...editForm, card_no: e.target.value })} />
+            <Input label="Set New Device PIN" type="password" revealable inputMode="numeric"
+              autoComplete="new-password" maxLength={8}
+              value={editForm.new_password}
+              onChange={(e) => setEditForm({ ...editForm, new_password: e.target.value })}
+              hint="Optional: 1–8 digits. Leave empty to keep the existing PIN. AMS never displays the current device PIN." />
           </div>
           {editOriginalId !== editForm.device_user_id && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-700">
@@ -581,6 +599,11 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
               <option value="14">Super Admin</option>
             </Select>
             <Input label="Card Number" type="number" min="0" max="65535" value={createForm.card_no} onChange={(e) => setCreateForm({ ...createForm, card_no: e.target.value })} hint="Optional. Leave blank for none." />
+            <Input label="Device PIN (optional)" type="password" revealable inputMode="numeric"
+              autoComplete="new-password" maxLength={8}
+              value={createForm.new_password}
+              onChange={(e) => setCreateForm({ ...createForm, new_password: e.target.value })}
+              hint="1–8 digits. New device PIN is not shown again after saving." />
           </div>
           <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-xs text-blue-700">
             The backend writes this user to the physical device, reads the device again, and only reports success after the new user is confirmed.
