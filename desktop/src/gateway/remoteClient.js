@@ -12,16 +12,16 @@ function friendlyRelayConnectionError(error) {
     return 'The shared office PC is not visible in Tailscale on this computer. Open the sharing invitation with the same Tailscale account used by this PC, accept it, then reconnect.';
   }
   if (['ENOTFOUND', 'EAI_AGAIN'].includes(code) || /getaddrinfo|name.*not.*resolved/i.test(message)) {
-    return 'The office PC address could not be reached. Make sure both PCs are signed in to the same Tailscale network, then try again.';
+    return 'The office PC address could not be reached. Check the office sharing address and both computers' internet connections, then try again.';
   }
   if (code === 'ECONNREFUSED' || /connection refused/i.test(message)) {
     return 'The office PC is reachable, but AMS sharing is not running. Open AMS on the office PC and turn on Remote Access sharing.';
   }
   if (['ETIMEDOUT', 'ESOCKETTIMEDOUT'].includes(code) || /timed?\s*out/i.test(message)) {
-    return 'The office PC did not respond. Keep AMS and Tailscale running on the office PC, and confirm both PCs can access the same Tailscale network.';
+    return 'The office PC did not respond. Keep AMS and the chosen secure sharing connection running on the office PC.';
   }
   if (/unexpected server response:\s*(401|403)/i.test(message)) {
-    return 'Tailscale denied access to the office PC. Sign both PCs in to the same Tailscale network or allow this PC in the tailnet access rules.';
+    return 'Access was denied by the secure connection provider. Check its access policy or credentials.';
   }
   if (/unexpected server response:\s*404/i.test(message)) {
     return 'The connection address does not point to an AMS relay. Copy the complete address again from the office PC.';
@@ -30,7 +30,7 @@ function friendlyRelayConnectionError(error) {
     return 'The secure connection could not be verified. Check that Windows date and time are correct on both PCs, then try again.';
   }
   if (code === 'ECONNRESET' || /socket hang up|connection reset/i.test(message)) {
-    return 'The secure connection was interrupted. Keep AMS and Tailscale running on the office PC, then try again.';
+    return 'The secure connection was interrupted. Keep AMS and its secure sharing connection running on the office PC, then try again.';
   }
   return message ? `Could not connect to the office PC: ${message}` : 'Could not connect to the office PC.';
 }
@@ -39,7 +39,7 @@ function friendlyRelayCloseError(code, reason) {
   const reasonText = String(reason || '').trim();
   if (reasonText) return `The office relay closed the connection: ${reasonText}`;
   if (Number(code) === 1006) {
-    return 'The office relay could not be reached. Keep sharing enabled on the office PC and make sure both PCs are signed in to the same Tailscale network.';
+    return 'The office relay could not be reached. Check that office sharing is running and that the address is reachable.';
   }
   return `The office relay closed the connection${code ? ` (code ${code})` : ''}.`;
 }
@@ -152,7 +152,7 @@ class RemoteGatewayClient extends EventEmitter {
       const timer = setTimeout(() => {
         cleanup();
         reject(new Error(
-          'Connection timed out. Confirm that office sharing is Ready and both PCs are online in the same Tailscale network.'
+          'Connection timed out. Confirm office sharing is Ready and both PCs have internet access.'
         ));
       }, timeoutMs);
 
