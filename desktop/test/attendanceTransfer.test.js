@@ -6,6 +6,7 @@ const { AttendanceTransfer } = require('../src/gateway/attendanceTransfer');
 
 const gatewayId = 'inst_' + 'g'.repeat(24);
 const clientId = 'inst_' + 'c'.repeat(24);
+const counts = ({ affectedRecords, ...summary }) => summary;
 
 function wrap(sqlDb) {
   return {
@@ -74,20 +75,21 @@ test('two independent SQLite databases transfer pages, require confirmation, map
   assert.equal(received.employee_code_unmatched, 50);
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
   const imported = transfer.importConfirmed(received.transfer_id);
-  assert.deepEqual(imported, { imported: 1, duplicate: 0, unmatched: 50 });
+  assert.deepEqual(counts(imported), { imported: 1, duplicate: 0, unmatched: 50 });
+  assert.deepEqual(imported.affectedRecords, [{ employee_id: 99, check_time: '2026-10-12 09:00:00' }]);
   const local = remote.prepare('SELECT * FROM attendance_records').all();
   assert.equal(local.length, 1);
   assert.equal(local[0].employee_id, 99);
   assert.equal(local[0].source, 'remote_gateway');
   const retried = transfer.importConfirmed(received.transfer_id);
-  assert.deepEqual(retried, { imported: 0, duplicate: 1, unmatched: 50 });
+  assert.deepEqual(counts(retried), { imported: 0, duplicate: 1, unmatched: 50 });
   const again = await transfer.receive(gatewayId, 7);
   const repeat = transfer.importConfirmed(again.transfer_id);
-  assert.deepEqual(repeat, { imported: 0, duplicate: 1, unmatched: 50 });
+  assert.deepEqual(counts(repeat), { imported: 0, duplicate: 1, unmatched: 50 });
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 1);
   remote.prepare('INSERT INTO employees (id, employee_id) VALUES (?, ?)').run(100, 'UNMATCHED-1');
   const recovered = transfer.importConfirmed(received.transfer_id);
-  assert.deepEqual(recovered, { imported: 1, duplicate: 1, unmatched: 49 });
+  assert.deepEqual(counts(recovered), { imported: 1, duplicate: 1, unmatched: 49 });
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 2);
 });
 
