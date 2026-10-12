@@ -75,7 +75,7 @@ export default function RemoteAccessSettings() {
         window.amsDesktop.privateRelayStatus(),
       ]);
       const config = result?.config || {};
-      setRelayUrl(config.relay_url || '');
+      setRelayUrl(config.cloud_relay_enabled ? '' : (config.relay_url || ''));
       setCloudUrl(config.cloud_relay_url || '');
       setCloudEnabled(config.cloud_relay_enabled === true);
       setCloudRelay(result?.cloudRelay || null);
@@ -432,8 +432,8 @@ export default function RemoteAccessSettings() {
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 id="office-setup-title" className="text-sm font-semibold text-slate-900">Office sharing</h3>
-                    <Badge variant={privateRelayVariant(privateRelay, gatewayReady)} dot={relayRunning && gatewayReady}>
-                      {privateRelayLabel(privateRelay, gatewayReady)}
+                    <Badge variant={privateRelayVariant(cloudEnabled ? cloudRelay : privateRelay, gatewayReady)} dot={relayRunning && gatewayReady}>
+                      {privateRelayLabel(cloudEnabled ? cloudRelay : privateRelay, gatewayReady)}
                     </Badge>
                   </div>
                   <p className="mt-1 text-xs leading-5 text-slate-500">
@@ -457,6 +457,7 @@ export default function RemoteAccessSettings() {
                   <Button variant="secondary" loading={cloudBusy} onClick={startCloudRelay}>Start experimental cloud relay</Button>
                 </div>
               )}
+              {!relayRunning && <p className="text-xs font-semibold text-slate-600">Alternative: private sharing with Tailscale</p>}
               {!relayRunning && renderTailscaleStep()}
 
               {!relayRunning && tailscaleInstalled && tailscaleConnected && (
@@ -555,7 +556,6 @@ export default function RemoteAccessSettings() {
                 )}
               </div>
 
-              {!remoteConnected && !tailscaleConnected && !relayUrl.startsWith('wss://') && renderTailscaleStep()}
 
               {!remoteConnected && (
                 <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4">
