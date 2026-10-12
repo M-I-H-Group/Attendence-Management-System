@@ -2634,3 +2634,11 @@ Operator's sanitized `ams-audit-2026-10-11T17-01-42-974Z.json` on Node v22.23.3 
 ### 2026-10-12 verification follow-up: stale Tailscale assertion
 - User reported relay suite 9/9 passing, Desktop suite 33/34; frontend lint/build had already passed. Remaining failed Desktop test expected the old `same Tailscale network` phrase after error text was intentionally made provider-neutral.
 - Updated `desktop/test/remoteGatewayClient.test.js` to assert helpful transport-neutral DNS failure guidance, without changing runtime functionality. Local rerun pending; do not mark phase green until rerun on supported Node 22.
+
+### 2026-10-12 — Tailscale cleanup (pending verification)
+- User confirmed relay 9/9 and Desktop 34/34 passing before cleanup, on unsupported Node v24.19.0.
+- Removed private Tailscale relay manager, corresponding unit tests, IPC/preload methods, DNS override, desktop startup plumbing, frontend setup steps, and outdated README guidance. Cloud Relay remains loopback-only and experimentally gated.
+- Maintained separate local attendance databases, relay pairing/identity store, and existing signed gateway protocol.
+- Removed obsolete `private_relay_enabled` from current configuration schema; old persisted file keys are ignored rather than deleting or rewriting user files.
+- **Unverified after cleanup:** Node syntax, desktop tests, relay tests, frontend lint/build, and native desktop launch. Must run on Node 22. Do not expose a public tunnel. Phase 2 identity-enrollment and command authorization security review remains mandatory.
+- Next phase: correct any cleanup regressions from local test output; then Phase 2 design review and hardening.
