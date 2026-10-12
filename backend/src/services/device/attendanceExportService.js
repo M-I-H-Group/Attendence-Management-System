@@ -1,5 +1,4 @@
 const crypto = require('node:crypto');
-const { getDb } = require('../../config/database');
 
 const MAX_EVENTS = 10000;
 const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
@@ -18,6 +17,7 @@ function digest(value) {
 }
 
 function readOfficeEvents(deviceId) {
+  const { getDb } = require('../../config/database');
   return getDb().prepare(`
     SELECT r.ingest_key AS source_event_key,
            a.check_time, a.check_type, a.is_overtime,
