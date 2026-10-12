@@ -2602,3 +2602,18 @@ The operator provided the sanitized audit JSON. Production advisories: backend `
 ## 2026-10-11 — Phase16 post-remediation supported-runtime audit confirmed, uncommitted
 
 Operator's sanitized `ams-audit-2026-10-11T17-01-42-974Z.json` on Node v22.23.3 confirms **zero production critical/high advisories in all six workspaces** with locally modified dependency files. Backend and Desktop each retain 2 moderate (`exceljs → uuid`), marked breaking for npm automatic fixes. Backend's 3 high full-audit issues stem from development-only `nodemon → chokidar → braces`. Electron builder chains contribute dev-only moderate findings in Desktop/Bridge. All production root, frontend, Relay, Bridge advisories are zero. The same local changes passed `verify:all` (140 backend, 8 frontend Records, 25 Desktop, 9 Relay, lint/build/Bridge) and diff check. **Five changed local manifest/lockfiles remain uncommitted**: root package-lock, backend package/package-lock, frontend package/package-lock. Do not attribute their green tests to existing remote GitHub head until a narrowly scoped commit/push and CI. ExcelJS/UUID requires an explicit separate owner-reviewed disposition before release; manual transfer acceptance, original dirty worktree reconciliation and explicit merge approval still pending.
+
+
+## 2026-10-12 — Cloud Relay Phase 1 (in progress, not release-ready)
+
+- Branch: `feature/ams-cloud-relay`, based on `feature/ams-unified-platform`; `master` untouched.
+- Goal: office-hosted biometric relay reachable over a named Cloudflare Tunnel; independent SQLite databases remain on every desktop.
+- Added `desktop/src/gateway/cloudRelayManager.js`: binds the existing relay to `127.0.0.1:8787`, reuses persistent `cloud-relay-store.json`, exposes lifecycle status, handles failed starts and cleanup.
+- Added lifecycle unit tests and an opt-in configuration flag, `cloud_relay_enabled`, with a public `cloud_relay_url` for a later UI.
+- Added Electron IPC/preload start/stop integration. No UI is enabled yet. The Cloudflare tunnel process is NOT installed, configured or automatically started by these changes.
+- SAFETY: cloud sharing is disabled by default, including persisted auto-start, unless `AMS_ENABLE_EXPERIMENTAL_CLOUD_RELAY=1`. This override is only for isolated synthetic tests, NOT production deployment.
+- Outstanding before Phase 1 acceptance: complete browser/UI integration, external tunnel setup contract, simulated WSS cross-network checks, config/IPC tests and transport-neutral error wording.
+- P0 security review before any public endpoint: authenticate first-time gateway/client identity enrollment, enforce office-side pairing authorization, limit frame/payload sizes and requests, constrain remote device write actions, and audit command ordering. Existing relay uses public-key self-registration, so a public exposure has not been approved.
+- Verification: GitHub edits committed; Node tests and real network checks have NOT been run locally. Supported runtime: Node 22.12+ on the 22.x line.
+- Commands: `npm --prefix desktop test`, `npm --prefix relay test`, and `npm run verify:all`, only in a clean, disposable checkout with no real device connected.
+- Next: finish Phase 1 interface/transport tests; then stop for Phase 2 security design review before opening any tunnel.
