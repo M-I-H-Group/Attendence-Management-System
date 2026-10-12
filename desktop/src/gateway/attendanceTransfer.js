@@ -179,6 +179,14 @@ class AttendanceTransfer {
         PRIMARY KEY (gateway_id, source_event_key)
       );
     `);
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS remote_attendance_employee_approvals (
+        gateway_id TEXT NOT NULL, source_employee_code TEXT NOT NULL,
+        local_employee_id INTEGER NOT NULL, reviewed_by INTEGER NOT NULL,
+        reviewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (gateway_id, source_employee_code)
+      );
+    `);
     // Previously staged snapshots relied on hashes only. They must never
     // become importable merely because this Desktop is upgraded and a key is
     // subsequently pinned. Legacy rows default to unverified and stay blocked.
