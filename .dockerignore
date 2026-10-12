@@ -1,0 +1,15 @@
+**/node_modules
+**/.env
+**/.env.*
+**/data/
+**/*.db
+**/*.db-*
+**/dist/
+**/release-packages/
+**/coverage/
+**/.git/
+**/*.pem
+**/*.key
+**/gateway-identity.json
+**/relay-store.json
+*.log
