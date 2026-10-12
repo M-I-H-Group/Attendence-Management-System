@@ -529,6 +529,16 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle('ams:remote-attendance-pending', async (_event, request = {}) => {
+    try {
+      const transfers = attendanceTransfer.listReadyTransfers(request.gatewayId);
+      return { ok: true, transfers };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Unable to list staged attendance.',
+        code: error.code || 'REMOTE_ATTENDANCE_PENDING_FAILED' };
+    }
+  });
+
   ipcMain.handle('ams:remote-attendance-import', async (_event, request = {}) => {
     if (request.confirmed !== true) return { ok: false, error: 'Explicit import confirmation is required.' };
     try {
