@@ -4,6 +4,7 @@ const path = require('node:path');
 const { createRequire } = require('node:module');
 
 const APP_NAME = 'AMS Desktop';
+const { getPackagedUserDataPath } = require('./userDataPath');
 const {
   ensureDesktopDataLayout,
   createDatabaseBackup,
@@ -89,8 +90,13 @@ function loadDesktopEnvironment() {
 
 function configureStableUserDataPath() {
   if (!app.isPackaged) return;
-  const appDataRoot = process.env.APPDATA || app.getPath('appData');
-  app.setPath('userData', path.join(appDataRoot, 'MIH Group', 'AMS'));
+
+  // Preserve Windows data layout; respect XDG_CONFIG_HOME on Ubuntu.
+  const appDataRoot = process.platform === 'win32'
+    ? (process.env.APPDATA || app.getPath('appData'))
+    : app.getPath('appData');
+  const location = getPackagedUserDataPath(process.platform, appDataRoot);
+  if (location) app.setPath('userData', location);
 }
 
 function configureDesktopStorage() {
