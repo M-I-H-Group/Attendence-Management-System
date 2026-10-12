@@ -5,6 +5,8 @@ const DEFAULT_CONFIG = Object.freeze({
   gateway_enabled: false,
   relay_url: '',
   private_relay_enabled: false,
+  cloud_relay_enabled: false,
+  cloud_relay_url: '',
 });
 
 function sanitizeRelayUrl(value) {
@@ -28,6 +30,8 @@ class GatewayConfigStore {
         gateway_enabled: raw.gateway_enabled === true,
         relay_url: sanitizeRelayUrl(raw.relay_url || ''),
         private_relay_enabled: raw.private_relay_enabled === true,
+        cloud_relay_enabled: raw.cloud_relay_enabled === true,
+        cloud_relay_url: sanitizeRelayUrl(raw.cloud_relay_url || ''),
       };
     } catch (_) {
       return { ...DEFAULT_CONFIG };
@@ -45,6 +49,14 @@ class GatewayConfigStore {
         patch.private_relay_enabled === undefined
           ? current.private_relay_enabled
           : patch.private_relay_enabled === true,
+      cloud_relay_enabled:
+        patch.cloud_relay_enabled === undefined
+          ? current.cloud_relay_enabled
+          : patch.cloud_relay_enabled === true,
+      cloud_relay_url:
+        patch.cloud_relay_url === undefined
+          ? current.cloud_relay_url
+          : sanitizeRelayUrl(patch.cloud_relay_url),
     };
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     const temp = this.filePath + '.tmp';
