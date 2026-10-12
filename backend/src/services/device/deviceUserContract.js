@@ -72,7 +72,7 @@ function validateDeviceUserPayload(payload = {}, { partial = false } = {}) {
   if (payload.new_password !== undefined && payload.new_password !== null
     && payload.new_password !== '') {
     const pin = String(payload.new_password);
-    if (!/^\\d{1,8}$/.test(pin)) {
+    if (!/^\d{1,8}$/.test(pin)) {
       errors.new_password = 'Device PIN must contain 1 to 8 digits.';
     } else {
       value.new_password = pin;
