@@ -228,3 +228,53 @@ test('revoked office gateway immediately rejects its pending remote commands wit
     await otherCommand?.catch(() => {});
   }
 });
+
+test('reconnection waits for a fresh grant list and ignores old-socket or presence-only grants', async () => {
+  FakeWebSocket.instances = [];
+  const client = new RemoteGatewayClient({
+    WebSocketImpl: FakeWebSocket, identityStore: identityStore(),
+    protocol, logger: { warn() {} },
+  });
+  const gatewayId = 'inst_' + 'g'.repeat(24);
+  const grants = [];
+  client.on('gateway-authorizations-refreshed', (ids) => grants.push(ids));
+  try {
+    client.configure({ relayUrl: 'wss://relay.example.com' });
+    await client.start();
+    const oldSocket = FakeWebSocket.instances[0];
+    oldSocket.open();
+    oldSocket.receive({ type: 'client.ready', clientId: 'inst_' + 'c'.repeat(24) });
+    assert.equal(client.getStatus().authorizations_fresh, false);
+    oldSocket.receive({
+      type: 'gateway.list.result', gateways: [{ gatewayId, online: true }],
+    });
+    assert.equal(client.getStatus().authorizations_fresh, true);
+    assert.deepEqual(grants, [[gatewayId]]);
+
+    // The office revokes access while this computer is disconnected.
+    oldSocket.emit('close', 1006, Buffer.alloc(0));
+    assert.equal(client.getStatus().authorizations_fresh, false);
+    // A late frame on the disconnected socket must not restore access.
+    oldSocket.receive({
+      type: 'gateway.list.result', gateways: [{ gatewayId, online: true }],
+    });
+    assert.equal(client.getStatus().authorizations_fresh, false);
+
+    clearTimeout(client.reconnectTimer);
+    client._connect();
+    const newSocket = FakeWebSocket.instances[1];
+    newSocket.open();
+    newSocket.receive({ type: 'client.ready', clientId: 'inst_' + 'c'.repeat(24) });
+    // An unsolicited presence event is not proof of renewed authorization.
+    newSocket.receive({ type: 'gateway.presence', gatewayId, online: true });
+    assert.equal(client.getStatus().authorizations_fresh, false);
+    newSocket.receive({ type: 'gateway.list.result', gateways: [] });
+    assert.equal(client.getStatus().authorizations_fresh, true);
+    assert.deepEqual(client.getStatus().gateways, []);
+    assert.deepEqual(grants, [[gatewayId], []]);
+    newSocket.receive({ type: 'gateway.presence', gatewayId, online: true });
+    assert.deepEqual(client.getStatus().gateways, []);
+  } finally {
+    await client.stop();
+  }
+});
