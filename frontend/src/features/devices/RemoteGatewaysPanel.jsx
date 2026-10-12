@@ -303,6 +303,7 @@ export default function RemoteGatewaysPanel() {
         transferId: stagedTransfer.transfer_id,
         confirmed: true,
       });
+      if (response?.canceled) return;
       if (!response?.ok) throw new Error(response?.error || 'Attendance import failed.');
       const { imported, duplicate, unmatched } = response.result;
       setMessage({
