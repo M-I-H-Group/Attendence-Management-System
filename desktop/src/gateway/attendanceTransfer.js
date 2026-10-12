@@ -138,7 +138,16 @@ class AttendanceTransfer {
         this.db.exec('ROLLBACK');
         throw error;
       }
-      return { transfer_id: transferId, records_ready: records.length, device_id: device };
+      const knownEmployees = new Set(
+        this.db.prepare("SELECT employee_id FROM employees WHERE archived_at IS NULL").all()
+          .map((employee) => String(employee.employee_id))
+      );
+      const matched = records.filter((record) => knownEmployees.has(record.employee_code)).length;
+      return {
+        transfer_id: transferId, records_ready: records.length, device_id: device,
+        employee_code_matches: matched,
+        employee_code_unmatched: records.length - matched,
+      };
     } finally {
       await this.command(gateway, 'attendance.export.close', device, {
         snapshot_id: meta.snapshot_id,
