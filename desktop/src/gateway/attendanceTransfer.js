@@ -388,13 +388,13 @@ class AttendanceTransfer {
         if (ledger) {
           outcome = 'duplicate';
         } else {
-          const employees = this.db.prepare(
-            'SELECT id FROM employees WHERE employee_id = ? AND archived_at IS NULL LIMIT 2'
-          ).all(record.employee_code);
-          if (employees.length !== 1) {
+          // Matching employee_code by coincidence does not prove identity.
+          // Only reviewed office-to-local mappings may be imported.
+          const approved = this._approvedEmployee(transfer.gateway_id, record.employee_code);
+          if (!approved) {
             outcome = 'unmatched';
           } else {
-            const localEmployeeId = employees[0].id;
+            const localEmployeeId = approved.id;
             const existing = this.db.prepare(`SELECT id FROM attendance_records
               WHERE employee_id = ? AND check_time = ? AND check_type = ? AND is_overtime = ? LIMIT 1`
             ).get(localEmployeeId, record.check_time, record.check_type, record.is_overtime);
