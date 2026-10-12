@@ -346,12 +346,13 @@ async function applyGatewayRuntimeConfig(config) {
   const roles = relayRoles(config);
   // Stop the obsolete role first to avoid using the same installation
   // identity as both a remote client and an office on a hosted relay.
-  if (roles.office) await remoteGatewayClient.restart({ relayUrl: '' });
-  if (roles.remote) await gatewayManager.restart({ ...config, gateway_enabled: false });
-  if (roles.office) await gatewayManager.restart(config);
-  else await gatewayManager.restart({ ...config, gateway_enabled: false });
-  if (roles.remote) await remoteGatewayClient.restart({ relayUrl: roles.remoteRelayUrl });
-  else await remoteGatewayClient.restart({ relayUrl: '' });
+  if (roles.office) {
+    await remoteGatewayClient.restart({ relayUrl: '' });
+    await gatewayManager.restart(config);
+  } else {
+    await gatewayManager.restart({ ...config, gateway_enabled: false });
+    await remoteGatewayClient.restart({ relayUrl: roles.remoteRelayUrl });
+  }
 }
 
 function requireAttendanceUser(event) {
