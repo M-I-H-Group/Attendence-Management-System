@@ -197,6 +197,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
         payload
       );
       setShowEdit(false);
+      setEditForm((current) => ({ ...current, new_password: '' }));
       setSelectedId(res.data?.user?.device_user_id || editForm.device_user_id);
       await loadUsers();
     } catch (err) {
@@ -228,6 +229,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
       };
       await api.post(`/devices/${device.id}/users`, payload);
       setShowCreate(false);
+      setCreateForm((current) => ({ ...current, new_password: '' }));
       await loadUsers();
     } catch (err) {
       const details = err.response?.data?.details;
