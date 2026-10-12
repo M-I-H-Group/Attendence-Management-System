@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('amsDesktop', Object.freeze({
   cloudRelayStop: () => ipcRenderer.invoke('ams:cloud-relay-stop'),
   createGatewayPairingCode: () => ipcRenderer.invoke('ams:gateway-pairing'),
   gatewayClients: () => ipcRenderer.invoke('ams:gateway-clients'),
+  decidePairing: (clientId, approved) => ipcRenderer.invoke('ams:pairing-decision', {clientId, approved}),
   revokeGatewayClient: (clientId) => ipcRenderer.invoke('ams:gateway-revoke', clientId),
   pairRemoteGateway: (code) => ipcRenderer.invoke('ams:remote-pair', code),
   remoteGateways: () => ipcRenderer.invoke('ams:remote-gateways'),
