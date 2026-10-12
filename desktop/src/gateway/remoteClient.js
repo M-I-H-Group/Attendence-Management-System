@@ -222,7 +222,7 @@ class RemoteGatewayClient extends EventEmitter {
     this.ws.send(JSON.stringify(message));
   }
 
-  claimPairingCode(code, timeoutMs = 10000) {
+  claimPairingCode(code, timeoutMs = 120000) {
     const pairingCode = String(code || '').trim();
     if (!/^\d{8}$/.test(pairingCode)) {
       return Promise.reject(new Error('Pairing code must be 8 digits.'));
@@ -311,6 +311,11 @@ class RemoteGatewayClient extends EventEmitter {
       this.reconnectAttempt = 0;
       this._setState('connected');
       this.listGateways();
+      return;
+    }
+
+    if (message.type === 'pairing.pending') {
+      this.emit('pairing-pending', { gatewayId: message.gatewayId });
       return;
     }
 
