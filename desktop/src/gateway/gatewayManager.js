@@ -28,6 +28,7 @@ class GatewayManager extends EventEmitter {
     this.lastActivityAt = null;
     this.pairing = null;
     this.authorizedClients = [];
+    this.pendingPairings = [];
   }
 
   configure(config = {}) {
@@ -53,6 +54,7 @@ class GatewayManager extends EventEmitter {
       last_error: this.lastError,
       pairing: this.pairing,
       authorized_clients: this.authorizedClients,
+      pending_pairings: this.pendingPairings,
     };
   }
 
@@ -118,6 +120,7 @@ class GatewayManager extends EventEmitter {
     await this._disconnectSocket();
     this.reconnectAttempt = 0;
     this.pairing = null;
+    this.pendingPairings = [];
     if (this.config.enabled) this._setState('stopped');
     else this._setState('disabled');
   }
@@ -254,6 +257,15 @@ class GatewayManager extends EventEmitter {
     });
   }
 
+  decidePairing(clientId, approved) {
+    if (this.state !== 'connected') throw new Error('Office gateway is offline.');
+    const target = String(clientId || '');
+    if (!this.pendingPairings.includes(target)) throw new Error('No pending request for this computer.');
+    this._send(this._signed('pairing.decision', { payload: { clientId: target, approved: approved === true } }));
+    this.pendingPairings = this.pendingPairings.filter((id) => id !== target);
+    this.emit('status', this.getStatus());
+  }
+
   async _handleMessage(raw) {
     let message;
     try { message = JSON.parse(String(raw)); } catch (_) { return; }
@@ -269,6 +281,13 @@ class GatewayManager extends EventEmitter {
     if (message.type === 'gateway.clients.result') {
       this.authorizedClients = Array.isArray(message.clients) ? message.clients : [];
       this.emit('clients', this.authorizedClients);
+      this.emit('status', this.getStatus());
+      return;
+    }
+
+    if (message.type === 'pairing.approval-request') {
+      const clientId = String(message.clientId || '');
+      if (clientId && !this.pendingPairings.includes(clientId)) this.pendingPairings.push(clientId);
       this.emit('status', this.getStatus());
       return;
     }
