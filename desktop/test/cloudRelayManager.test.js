@@ -13,6 +13,7 @@ test('cloud relay binds only to loopback, uses persistent store and stops', asyn
   }
   const manager = new CloudRelayManager({
     RelayServerImpl: FakeRelay, relayStorePath: 'test-store.json',
+    approvedGatewayIdentity: { installationId: 'inst_testgateway', publicKeyPem: 'test-key' },
   });
   await manager.start();
   await manager.start();
@@ -20,6 +21,7 @@ test('cloud relay binds only to loopback, uses persistent store and stops', asyn
   assert.equal(received.host, '127.0.0.1');
   assert.equal(received.port, 8787);
   assert.equal(received.storePath, 'test-store.json');
+  assert.equal(received.approvedGatewayIdentity.installationId, 'inst_testgateway');
   assert.equal(manager.getStatus().running, true);
   await manager.stop();
   assert.equal(stopped, 1);
@@ -33,6 +35,7 @@ test('cloud relay fails closed when listener cannot start', async () => {
   }
   const manager = new CloudRelayManager({
     RelayServerImpl: FailingRelay, relayStorePath: 'test-store.json',
+    approvedGatewayIdentity: { installationId: 'inst_testgateway', publicKeyPem: 'test-key' },
   });
   await assert.rejects(manager.start(), /port busy/);
   assert.equal(manager.getStatus().running, false);
