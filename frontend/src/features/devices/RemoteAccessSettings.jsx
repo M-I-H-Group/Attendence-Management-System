@@ -129,6 +129,7 @@ export default function RemoteAccessSettings() {
   const remoteConnecting = ['connecting', 'reconnecting'].includes(remote?.state);
   const pairedGateways = remote?.gateways || [];
   const authorizedClients = gateway?.authorized_clients || [];
+  const pendingPairings = gateway?.pending_pairings || [];
 
   function chooseMode(mode) {
     if (mode === 'remote' && relayRunning) {
@@ -239,6 +240,17 @@ export default function RemoteAccessSettings() {
     } finally {
       setPairingBusy(false);
     }
+  }
+
+  async function decidePairing(clientId, approved) {
+    setMessage(null);
+    const result = await window.amsDesktop.decidePairing(clientId, approved);
+    if (!result?.ok) {
+      setMessage({ type: 'error', text: result?.error || 'Could not respond to pairing request.' });
+      return;
+    }
+    await loadStatus();
+    setMessage({ type: 'success', text: approved ? 'Remote computer approved.' : 'Pairing request declined.' });
   }
 
   async function revokeClient(clientId) {
@@ -395,6 +407,20 @@ export default function RemoteAccessSettings() {
                     </div>
                   )}
 
+                  {pendingPairings.length > 0 && (
+                    <div className="mt-4 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                      <p className="text-sm font-semibold text-amber-950">Computers awaiting your approval</p>
+                      {pendingPairings.map((clientId) => (
+                        <div key={clientId} className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono text-xs text-amber-900">{shortId(clientId)}</span>
+                          <div className="flex gap-2">
+                            <Button size="xs" onClick={() => decidePairing(clientId, true)}>Approve</Button>
+                            <Button size="xs" variant="secondary" onClick={() => decidePairing(clientId, false)}>Decline</Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {authorizedClients.length === 0 ? (
                     <p className="mt-4 text-xs text-slate-500">No remote PCs have been paired yet.</p>
                   ) : (
