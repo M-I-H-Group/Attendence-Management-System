@@ -41,17 +41,17 @@ test('office key can be pinned only with independently matching fingerprint and 
     const storePath = path.join(root, 'office.json');
     const office = keys();
     const attacker = keys();
-    const trusted = new GatewayTrustStore(storePath);
+    const trusted = new GatewayTrustStore(storePath, protocol);
     const fingerprint = protocol.publicKeyFingerprint(office.publicKeyPem);
     assert.throws(() => trusted.pin(officeId, office.publicKeyPem, 'A'.repeat(64)),
       (error) => error.code === 'OFFICE_FINGERPRINT_MISMATCH');
     assert.equal(trusted.get(officeId), null);
     assert.equal(trusted.pin(officeId, office.publicKeyPem, fingerprint).fingerprint, fingerprint);
-    assert.equal(new GatewayTrustStore(storePath).get(officeId).fingerprint, fingerprint);
+    assert.equal(new GatewayTrustStore(storePath, protocol).get(officeId).fingerprint, fingerprint);
     assert.throws(() => trusted.pin(officeId, attacker.publicKeyPem,
       protocol.publicKeyFingerprint(attacker.publicKeyPem)),
       (error) => error.code === 'OFFICE_KEY_CHANGED');
-    assert.equal(new GatewayTrustStore(storePath).get(officeId).publicKeyPem, office.publicKeyPem);
+    assert.equal(new GatewayTrustStore(storePath, protocol).get(officeId).publicKeyPem, office.publicKeyPem);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -67,7 +67,7 @@ test('remote attendance export requires office pin and rejects altered, forged o
     publicIdentity() { return { installationId: clientId, publicKeyPem: clientKeys.publicKeyPem }; },
     privateKeyPem() { return clientKeys.privateKeyPem; },
   };
-  const trustStore = new GatewayTrustStore(path.join(root, 'office-trust.json'));
+  const trustStore = new GatewayTrustStore(path.join(root, 'office-trust.json'), protocol);
   const client = new RemoteGatewayClient({
     WebSocketImpl: Socket, identityStore, protocol, trustStore,
     logger: { warn() {} },
