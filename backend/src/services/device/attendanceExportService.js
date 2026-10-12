@@ -91,8 +91,18 @@ class AttendanceExportService {
     }
 
     if (action === 'attendance.export.open') {
-      if ([...this.sessions.values()].some((session) => session.clientId === actor)) {
-        throw error('EXPORT_ALREADY_ACTIVE', 'This computer already has an active attendance export.');
+      const existing = [...this.sessions.entries()].find(([, session]) => session.clientId === actor);
+      if (existing) {
+        const [id, session] = existing;
+        if (session.deviceId !== officeDeviceId) {
+          throw error('EXPORT_ALREADY_ACTIVE', 'Finish the existing device export before starting another.');
+        }
+        return {
+          snapshot_id: id, snapshot_hash: session.snapshotHash,
+          device_id: session.deviceId, total_records: session.totalRecords,
+          total_pages: session.pages.length,
+          expires_at: new Date(session.expiresAt).toISOString(),
+        };
       }
       if (this.sessions.size >= MAX_ACTIVE_EXPORTS) {
         throw error('EXPORT_CAPACITY', 'Too many active attendance exports.');
@@ -110,7 +120,8 @@ class AttendanceExportService {
       const snapshotHash = digest(events);
       const expiresAt = this.now() + EXPORT_TTL_MS;
       this.sessions.set(snapshotId, {
-        clientId: actor, deviceId: officeDeviceId, pages, snapshotHash, expiresAt,
+        clientId: actor, deviceId: officeDeviceId, pages, snapshotHash,
+        totalRecords: events.length, expiresAt,
       });
       return {
         snapshot_id: snapshotId,
