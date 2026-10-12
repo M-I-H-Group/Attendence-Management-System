@@ -18,6 +18,9 @@ test('remote attendance snapshot pages are fixed, bounded, repeatable and client
   const source = Array.from({ length: 71 }, (_, i) => record(i + 1));
   const service = new AttendanceExportService({ readEvents: () => source, now: () => 1000 });
   const opened = service.execute({ action: 'attendance.export.open', deviceId: 7, clientId });
+  assert.throws(() => service.execute({
+    action: 'attendance.export.open', deviceId: 7, clientId,
+  }), (error) => error.code === 'EXPORT_ALREADY_ACTIVE');
   assert.equal(opened.total_records, 71);
   assert.equal(opened.total_pages, 3);
   source.push(record(100));
