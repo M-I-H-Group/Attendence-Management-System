@@ -30,6 +30,7 @@ let cloudRelayManager = null;
 let installationIdentity = null;
 let gatewayProtocol = null;
 let attendanceTransfer = null;
+let attendanceReceiveBusy = false;
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -495,6 +496,10 @@ function registerIpc() {
   });
 
   ipcMain.handle('ams:remote-attendance-receive', async (_event, request = {}) => {
+    if (attendanceReceiveBusy) {
+      return { ok: false, code: 'TRANSFER_BUSY', error: 'Another attendance transfer is already in progress.' };
+    }
+    attendanceReceiveBusy = true;
     try {
       const result = await attendanceTransfer.receive(request.gatewayId, request.deviceId);
       return { ok: true, result };
@@ -503,6 +508,8 @@ function registerIpc() {
         ok: false, error: error.message || 'Could not receive attendance records.',
         code: error.code || 'REMOTE_ATTENDANCE_RECEIVE_FAILED',
       };
+    } finally {
+      attendanceReceiveBusy = false;
     }
   });
 
