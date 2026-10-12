@@ -166,3 +166,26 @@ test('gateway revocation during paged reception prevents any SQLite staging', as
     (error) => error.code === 'GATEWAY_ACCESS_REVOKED');
   assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
 });
+
+test('staged attendance survives service restart and is only discoverable while authorized', async () => {
+  const { remote, command } = await fixture(3);
+  let authorized = true;
+  const options = { db: remote, command, isAuthorizedGateway: (id) => authorized && id === gatewayId };
+  const initial = new AttendanceTransfer(options);
+  const received = await initial.receive(gatewayId, 7);
+  const restarted = new AttendanceTransfer(options);
+  const pending = restarted.listReadyTransfers(gatewayId);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].transfer_id, received.transfer_id);
+  assert.equal(pending[0].records_ready, 3);
+  const confirmed = restarted.importConfirmed(pending[0].transfer_id);
+  assert.equal(confirmed.imported, 1);
+  assert.equal(confirmed.unmatched, 2);
+  authorized = false;
+  assert.throws(() => restarted.listReadyTransfers(gatewayId),
+    (error) => error.code === 'GATEWAY_ACCESS_REVOKED');
+  restarted.discardUnconfirmedForGateway(gatewayId);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 1);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_import_ledger').get().n, 1);
+  assert.equal(remote.prepare('SELECT COUNT(*) AS n FROM remote_attendance_staging').get().n, 0);
+});
