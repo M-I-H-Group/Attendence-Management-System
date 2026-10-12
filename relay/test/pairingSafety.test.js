@@ -32,3 +32,12 @@ test('pairing invitations are globally bounded and expired invitations are prune
   assert.equal(relay.pairingCodes.size, 1);
   assert.ok(relay.pairingCodes.has(replacement.code));
 }));
+
+test('failed attempts accumulate across rotating client identities', () => withRelay((relay) => {
+  for (let i = 0; i < 40; i++) relay._recordPairingFailure('new_identity_' + i);
+  assert.equal(relay.globalPairingFailures.length, 40);
+  assert.equal(relay.pairingFailures.size, 40);
+  relay.globalPairingFailures = [Date.now() - 11 * 60 * 1000];
+  relay._recordPairingFailure('fresh');
+  assert.equal(relay.globalPairingFailures.length, 1);
+}));
