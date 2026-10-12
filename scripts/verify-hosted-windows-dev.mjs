@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 
 const jobs = [
-  ['Hosted relay signing, storage and integration checks', ['--prefix', 'relay', 'run', 'check']],
+  ['Local Cloudflare relay signing, storage and integration checks', ['--prefix', 'relay', 'run', 'check']],
   ['Desktop identity, role and relay authorization checks', ['--prefix', 'desktop', 'run', 'check']],
   ['Frontend attendance + hosted sharing tests', ['--prefix', 'frontend', 'run', 'test:records']],
   ['Frontend lint', ['--prefix', 'frontend', 'run', 'lint']],
@@ -16,10 +16,10 @@ for (const [label, args] of jobs) {
       ['/d', '/s', '/c', 'npm ' + args.join(' ')], { stdio: 'inherit' })
     : spawnSync('npm', args, { stdio: 'inherit' });
   if (run.error || run.status !== 0) {
-    console.error('Hosted Windows development gate failed: ' + label);
+    console.error('Cloudflare Windows development gate failed: ' + label);
     if (run.error) console.error(run.error.message);
     process.exit(1);
   }
 }
-console.log('\nAMS HOSTED WINDOWS DEVELOPMENT GATE PASSED');
-console.log('This does not replace Node22 Windows installer packaging, hosted WSS or real K40 acceptance.');
+console.log('\nAMS CLOUDFLARE WINDOWS DEVELOPMENT GATE PASSED');
+console.log('This does not replace Node22 Windows installer packaging, Cloudflare WSS or real K40 acceptance.');
