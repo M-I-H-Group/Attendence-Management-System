@@ -2642,3 +2642,7 @@ Operator's sanitized `ams-audit-2026-10-11T17-01-42-974Z.json` on Node v22.23.3 
 - Removed obsolete `private_relay_enabled` from current configuration schema; old persisted file keys are ignored rather than deleting or rewriting user files.
 - **Unverified after cleanup:** Node syntax, desktop tests, relay tests, frontend lint/build, and native desktop launch. Must run on Node 22. Do not expose a public tunnel. Phase 2 identity-enrollment and command authorization security review remains mandatory.
 - Next phase: correct any cleanup regressions from local test output; then Phase 2 design review and hardening.
+
+### 2026-10-12 — Cloud-only config assertion correction
+- User's post-Tailscale cleanup check: relay 9/9 passed; Desktop 23/24 passed, one failure in `desktop/test/gatewayIdentity.test.js` expecting deleted `private_relay_enabled` configuration. Desktop gate stopped before frontend lint/build.
+- Replaced legacy assertion with `cloud_relay_enabled`, `cloud_relay_url`, and absence of old field. Fix committed; local rerun pending. No runtime change and no public deployment.
