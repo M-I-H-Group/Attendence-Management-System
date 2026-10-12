@@ -2625,3 +2625,8 @@ Operator's sanitized `ams-audit-2026-10-11T17-01-42-974Z.json` on Node v22.23.3 
 - There is NO automated Cloudflare process provisioning, no verified WebSocket tunnel, no real-device acceptance, and no production security clearance. Any public-domain configuration must wait for Phase 2 security gates.
 - Repeat Node 22 desktop tests, relay tests, frontend lint/build and full verification in a disposable checkout. UI and newly added tests are not yet run; do not call this release-ready.
 - Next review: remote enrollment and per-command authorization, initial identity trust, WebSocket frame limits, request concurrency/timeouts, connection lifecycle, remote data import behavior. Review Phase 2 plan BEFORE opening public relay or enabling production feature flag.
+
+### 2026-10-12 local verification regression and fix
+- User ran relay and Desktop tests on Node v24.19.0 (unsupported). Relay 8/9 passed, Desktop 30/31 passed; frontend lint and build passed. Both failed suites imported `desktop/src/gateway/remoteClient.js`, which had an accidental unescaped apostrophe in a string literal introduced by transport-neutral error text.
+- Corrected the syntax regression in commit `01af609`. It still requires local retesting. Use `node --check desktop/src/gateway/remoteClient.js` as a fast preflight, then rerun relay/Desktop tests on supported Node 22; rerun full gate before public exposure.
+- Do not open a public tunnel: the cloud relay remains experimental and identity enrollment, authorization, request limits, and command permissions still require Phase 2 hardening.
