@@ -130,6 +130,19 @@ This feature is NOT production-ready. It is disabled by default and requires `AM
 
 On this experimental branch, a remote AMS Desktop can request a bounded, read-only office attendance snapshot with **Receive records**, verify and stage it in its **own SQLite database**, then review each office-to-local employee identity and explicitly confirm import; matching employee codes alone are never enough for automatic import. **Before receiving records, a remote user must independently compare the office's Ed25519 fingerprint shown under Settings → Device Integration → Remote Access, then pin it on the remote Devices screen.** Attendance-export success responses are verified against the pinned office signature. New transfers also require the office-signed IANA timezone to match the receiving Desktop's configured AMS timezone; previous staging with no signed timezone must be re-received. Historical K40 timezone provenance still needs hardware validation. **Pull to Office** affects the office database only. The snapshot uses 25-record pages and rejects histories over 10,000 events rather than truncating; larger exports, employee identity reconciliation, signed export manifests, interrupted-transfer resume and real K40 acceptance are pending. See [`docs/CLOUD_RELAY_ATTENDANCE_TRANSFER.md`](docs/CLOUD_RELAY_ATTENDANCE_TRANSFER.md).
 
+## Experimental cloud relay pilot verification
+
+For the cloud relay Desktop feature, after installing dependencies using the package lockfiles, use **Node.js >=22.12.0, <23** and run:
+
+```powershell
+node -v
+npm run verify:cloud-relay:pilot
+```
+
+This runs relay, Desktop and backend tests, frontend lint/build, and validates staged Desktop runtime integrity. For real installers, separately run `npm run release:desktop` on Windows or `npm run release:linux` on Ubuntu x64. No public tunnel or remote WSS service is launched by the preflight command.
+
+A real two-computer, two-network K40 pilot remains mandatory before deployment: [cloud relay pilot acceptance](docs/CLOUD_RELAY_PILOT_ACCEPTANCE.md). Do not merge this experimental branch into `master` or expose a public Cloudflare hostname just because software checks are green.
+
 ## Verification
 
 Backend:
