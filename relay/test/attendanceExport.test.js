@@ -16,12 +16,18 @@ const otherId = 'inst_' + 'z'.repeat(24);
 
 test('remote attendance snapshot pages are fixed, bounded, repeatable and client-bound', () => {
   const source = Array.from({ length: 71 }, (_, i) => record(i + 1));
-  const service = new AttendanceExportService({ readEvents: () => source, now: () => 1000 });
+  let officeZone = 'Asia/Kathmandu';
+  const service = new AttendanceExportService({ readEvents: () => source,
+    readTimezone: () => officeZone, now: () => 1000 });
   const opened = service.execute({ action: 'attendance.export.open', deviceId: 7, clientId });
   const reopened = service.execute({
     action: 'attendance.export.open', deviceId: 7, clientId,
   });
   assert.equal(reopened.snapshot_id, opened.snapshot_id);
+  assert.equal(opened.source_timezone, 'Asia/Kathmandu');
+  officeZone = 'Europe/London';
+  assert.equal(service.execute({ action: 'attendance.export.open', deviceId: 7, clientId }).source_timezone,
+    'Asia/Kathmandu', 'A live snapshot must not change source timezone');
   assert.throws(() => service.execute({
     action: 'attendance.export.open', deviceId: 8, clientId,
   }), (error) => error.code === 'EXPORT_ALREADY_ACTIVE');
@@ -34,7 +40,9 @@ test('remote attendance snapshot pages are fixed, bounded, repeatable and client
       action: 'attendance.export.page', deviceId: 7, clientId,
       payload: { snapshot_id: opened.snapshot_id, page_index: pageIndex },
     });
-    assert.equal(page.page_hash, digest({ snapshot_id: opened.snapshot_id, page_index: pageIndex, records: page.records }));
+    assert.equal(page.source_timezone, 'Asia/Kathmandu');
+    assert.equal(page.page_hash, digest({ snapshot_id: opened.snapshot_id,
+      source_timezone: 'Asia/Kathmandu', page_index: pageIndex, records: page.records }));
     results.push(...page.records);
   }
   assert.equal(results.length, 71);
@@ -61,6 +69,7 @@ test('snapshot export refuses silently truncated datasets and expires old sessio
   let now = 1000;
   const service = new AttendanceExportService({
     readEvents: () => Array.from({ length: 10001 }, (_, i) => record(i + 1)),
+    readTimezone: () => 'Asia/Kathmandu',
     now: () => now,
   });
   assert.throws(() => service.execute({
@@ -73,4 +82,16 @@ test('snapshot export refuses silently truncated datasets and expires old sessio
     action: 'attendance.export.page', deviceId: 5, clientId,
     payload: { snapshot_id: opened.snapshot_id, page_index: 0 },
   }), (error) => error.code === 'EXPORT_NOT_FOUND');
+});
+
+test('office snapshots reject missing or invalid IANA timezone instead of exporting unsigned assumptions', () => {
+  for (const timezone of ['', 'Not_A_Real_Timezone', 'Europe/Invalid_Name']) {
+    const service = new AttendanceExportService({
+      readEvents: () => [record(1)],
+      readTimezone: () => timezone,
+    });
+    assert.throws(() => service.execute({
+      action: 'attendance.export.open', deviceId: 5, clientId,
+    }), (error) => error.code === 'INVALID_EXPORT_TIMEZONE');
+  }
 });
