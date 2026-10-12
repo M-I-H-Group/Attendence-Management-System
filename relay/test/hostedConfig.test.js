@@ -53,6 +53,8 @@ test('hosted mode refuses missing identity, malformed public key, invalid PORT a
       { PORT: '-1' },
       { PORT: '8787.1' },
       { HOST: '127.0.0.1' },
+      { RAILWAY_PROJECT_ID: 'test-project-id' },
+      { RAILWAY_PROJECT_ID: 'test-project-id', RAILWAY_VOLUME_MOUNT_PATH: path.join(f.dir, 'wrong') },
       { AMS_RELAY_DATA_DIR: '/data/not-a-real-ams-test-mount-123456' },
     ]) {
       assert.throws(() => hostedConfig({ ...f.env, ...patch }),
@@ -117,4 +119,15 @@ test('an unaffiliated remote Desktop does not persist public keys until office a
     await relay.stop();
     f.cleanup();
   }
+});
+
+test('Railway supplied persistent mount metadata must point at the configured storage directory', () => {
+  const f = fixture();
+  try {
+    assert.equal(hostedConfig({
+      ...f.env,
+      RAILWAY_PROJECT_ID: 'test-project-id',
+      RAILWAY_VOLUME_MOUNT_PATH: f.dir,
+    }).storePath, path.join(f.dir, 'relay-store.json'));
+  } finally { f.cleanup(); }
 });
