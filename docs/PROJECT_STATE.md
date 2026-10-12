@@ -2659,3 +2659,8 @@ Operator's sanitized `ams-audit-2026-10-11T17-01-42-974Z.json` on Node v22.23.3 
   6. Revocation: invalidate authorization immediately for subsequent commands and terminate inflight operations where safe; verify offline/reconnect/restart behavior.
   7. Test in separate gates: synthetic unauthorized/enrollment/replay/DoS tests first, then real two-network tunnel testing and K40 acceptance only in approved controlled environment.
 - No public Cloudflare hostname configured, no feature flag enabled for production, and no merge to master. Phase 2 is planned but not implemented.
+
+### 2026-10-12 — Phase 2A initial identity pinning (unverified)
+- User confirmed frontend lint 0 warnings/0 errors; cleanup functional baseline green on unsupported Node v24.
+- Relay now refuses enrollment of a different office gateway if the persistent store already contains one and restricts initial gateway enrollment to a local socket address. This is an initial identity-pinning defense, NOT complete provisioning: Cloudflare Tunnel forwarding onto 127.0.0.1 makes remote clients appear local to the relay, so local-address checks alone do not prove office ownership. Public tunnel MUST remain closed while secure gateway pre-provisioning/owner approval is implemented.
+- Remote client self-enrollment and one-time pairing are unchanged; pairing request throttling and abuse limits still outstanding. No verified security test run for this change.
