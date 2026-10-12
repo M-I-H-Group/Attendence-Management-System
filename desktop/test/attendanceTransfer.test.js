@@ -80,7 +80,7 @@ test('two independent SQLite databases transfer pages, require confirmation, map
   const local = remote.prepare('SELECT * FROM attendance_records').all();
   assert.equal(local.length, 1);
   assert.equal(local[0].employee_id, 99);
-  assert.equal(local[0].source, 'remote_gateway');
+  assert.equal(local[0].source, 'import');
   const retried = transfer.importConfirmed(received.transfer_id);
   assert.deepEqual(counts(retried), { imported: 0, duplicate: 1, unmatched: 50 });
   const again = await transfer.receive(gatewayId, 7);
