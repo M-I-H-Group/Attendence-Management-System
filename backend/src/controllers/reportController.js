@@ -652,7 +652,9 @@ async function exportAttendance(req, res) {
         'Type': rec.check_type === 'check_in' ? (rec.is_overtime ? 'Overtime In' : 'Check In') : (rec.is_overtime ? 'Overtime Out' : 'Check Out'),
         'Fixed': fix ? (fix.treated === 'excluded'
           ? `Excluded — not counted as overtime (was ${rec.is_overtime ? 'Overtime ' : ''}${rec.check_type === 'check_in' ? 'Check In' : 'Check Out'})`
-          : `Treated as ${fix.treated === 'check_in' ? 'Check In' : 'Check Out'} (was ${rec.is_overtime ? 'Overtime ' : ''}${rec.check_type === 'check_in' ? 'Check In' : 'Check Out'})`) : '',
+          : fix.treated === 'review'
+            ? `Review: ${fix.reason}; original Check In/Out type unchanged`
+            : `Review: ${fix.reason || 'Unexpected punch state'}`) : '',
         'Source': rec.source || 'device',
         'Device ID': rec.device_id || '',
         'Device IP': rec.device_ip || '',
@@ -911,7 +913,8 @@ async function exportMonthlySummary(req, res) {
       'Fixed': record.fixed
         ? (record.fixed === 'excluded'
           ? 'Excluded — not counted as overtime'
-          : 'Treated as ' + (record.fixed === 'check_in' ? 'Check In' : 'Check Out'))
+          : record.fixed === 'review' ? 'Review original punch type (unchanged)'
+            : 'Review: unknown punch exception')
         : '',
       'Source': record.source || 'device',
       'Device ID': record.device_id || '',
