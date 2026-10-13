@@ -1,6 +1,14 @@
 const DeviceConnector = require('./baseConnector');
 const bridgeHub = require('../bridgeHub');
 
+// The physical K40 connector may spend up to DEVICE_PULL_TIMEOUT_SECONDS on
+// each of two read attempts. The WSS request must not expire after only 45s.
+function bridgeAttendanceReadTimeoutMs(value = process.env.DEVICE_PULL_TIMEOUT_SECONDS) {
+  const parsed = Number.parseInt(value || '180', 10);
+  const seconds = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 30), 600) : 180;
+  return seconds * 2000 + 25000;
+}
+
 class BridgeZKTecoAdapter extends DeviceConnector {
   constructor(config) {
     super(config);
@@ -50,13 +58,13 @@ class BridgeZKTecoAdapter extends DeviceConnector {
   }
 
   async pullAttendanceLogs(onProgress) {
-    const records = await bridgeHub.command('pullAttendanceLogs', this.config, {}, 45000);
+    const records = await bridgeHub.command('pullAttendanceLogs', this.config, {}, bridgeAttendanceReadTimeoutMs());
     if (onProgress) onProgress({ fetched: records.length, total: records.length });
     return records;
   }
 
   async pullAttendanceLogsFresh(onProgress) {
-    const records = await bridgeHub.command('pullAttendanceLogsFresh', this.config, {}, 45000);
+    const records = await bridgeHub.command('pullAttendanceLogsFresh', this.config, {}, bridgeAttendanceReadTimeoutMs());
     if (onProgress) onProgress({ fetched: records.length, total: records.length });
     return records;
   }
@@ -113,3 +121,4 @@ class BridgeZKTecoAdapter extends DeviceConnector {
 }
 
 module.exports = BridgeZKTecoAdapter;
+module.exports.bridgeAttendanceReadTimeoutMs = bridgeAttendanceReadTimeoutMs;
