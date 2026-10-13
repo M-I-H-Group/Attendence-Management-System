@@ -332,7 +332,9 @@ export default function FormattedAttendanceTable({
       if (!silent) setPayload(null);
       return false;
     } finally {
-      if (!silent && requestId === requestSequence.current) setLoading(false);
+      // A silent refresh may supersede a pending full load; always release
+      // the spinner when the most recent request settles.
+      if (requestId === requestSequence.current) setLoading(false);
     }
   }, [filters, sort, toast]);
 
