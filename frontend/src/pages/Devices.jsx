@@ -376,10 +376,10 @@ export default function Devices() {
       }
     } catch (err) { setError(err.response?.data?.error || 'Failed to pull logs'); }
     finally {
-      setPulling(false);
-      // The backend temporarily disconnects the managed K40 session for a
-      // dedicated history download. Read actual final status after restore.
+      // Keep the in-progress label until we know the final managed state.
+      // Clearing pulling first can briefly flash Connect before this fetch.
       await loadDevices();
+      setPulling(false);
     }
   }
 
