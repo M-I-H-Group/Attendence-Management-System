@@ -37,9 +37,13 @@ function downloadBytes(data, filename) {
   link.href = url;
   link.download = filename;
   document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    // Let slow browsers finish taking ownership of the download (as for Excel).
+    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
 }
 
 function packageFilename(deviceName) {
