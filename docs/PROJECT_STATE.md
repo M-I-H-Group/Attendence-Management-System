@@ -3050,3 +3050,14 @@ Operator ran `scripts/build-desktop-release.ps1 -SkipVerify` from `E:\AMS-cloud-
 - Release script reports no AMS database or `.env` file included; installed app data intended to remain under `%APPDATA%\MIH Group\AMS`. This is a **test installer**, not production-clearance proof. No live database migration, in-app upgrade, installed UI screenshot review, or full physical K40 Desktop pull was verified from this build log.
 - `-SkipVerify` skipped full backend test gate due to previously observed 167/168 result (one spawned auth integration startup timeout). Focused auth diagnostic patch and full suite resolution are **not yet verified**.
 - Next manual acceptance: install/launch in appropriate isolated/test environment; inspect Records sticky name/navbar overlap, login, selected attendance views, and K40 read-only connection, while preserving backups of any existing live user data. No Cloudflare/domain required to run Desktop locally.
+
+
+## 2026-10-13 checkpoint — Excel repair warning and formatted roster visibility
+
+On `feature/ams-iot-transfer-hardening`, the web/desktop shared frontend and backend report generator were updated for two user-observed symptoms:
+
+- Exported `attendance_table_*.xlsx` showed Microsoft's "We found a problem with some content" repair dialog. Hardened `safeExcelCell` to remove invalid XML controls/unpaired UTF-16 surrogates and cap text at Excel's 32,767-character limit, preserving signed duration strings. Formatted and daily attendance XLSX page setups now supply both required header/footer margins. Expanded `backend/test/excelExport.test.js`. **Actual problematic XLSX was not available for examination, so the exact malformed OOXML part is unconfirmed; Microsoft Excel open/repair acceptance is pending.** If warning persists, collect the affected XLSX plus its Excel recovery log to pinpoint the remaining part.
+- Records → Attendance Table previously showed only employees who already had saved punches, which looks like a single user if only one is mapped/imported. UI now shows a separate **read-only roster of employees without punches in the chosen range**, initially expanded for up to 20, and a button to clear a lingering employee/department filter. Does not create empty attendance records or change payroll totals. Added `employeesWithoutFormattedPunches` with frontend regression tests.
+- This frontend is shared by hosted web and built Windows Desktop; web requires rebuilding `frontend/dist` and restarting the Node backend for the export fix, while an installed Desktop app requires a new installer/update. No production DB, K40 write or deploy was performed.
+- Changes committed, but **local Node 22 frontend lint/build, backend/frontend tests and physical Excel acceptance have not been executed** in this environment. Do not mark the issues hardware/Excel-verified until the user completes a follow-up smoke test.
+
