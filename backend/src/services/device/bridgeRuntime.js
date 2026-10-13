@@ -5,7 +5,7 @@ const ZKTecoDevice = require('./zkteco');
 const RECONNECT_MIN_MS = 2000;
 const RECONNECT_MAX_MS = 30000;
 const BRIDGE_MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
-const DEVICE_WRITE_ACTIONS = new Set(['setDeviceUser', 'deleteDeviceUser', 'restartDevice', 'clearAttendanceLog']);
+const DEVICE_WRITE_ACTIONS = new Set(['setDeviceUser', 'restartDevice']);
 
 function assertSecureBridgeUrl(value) {
   let url;
@@ -371,11 +371,6 @@ class BridgeRuntime extends EventEmitter {
             Number(payload.role || 0),
             Number(payload.cardNo || 0)
           ));
-        case 'deleteDeviceUser':
-          return this._withIsolatedDeviceCommand(
-            config,
-            (device) => device.zk.deleteUser(Number(payload.uid))
-          );
         case 'startRealTimeLogs': {
           const device = await this._ensureConnected(config);
           device.stopRealTimeLogs();
@@ -417,8 +412,6 @@ class BridgeRuntime extends EventEmitter {
             (device) => device.zk.restart(),
             { restore: false }
           );
-        case 'clearAttendanceLog':
-          return this._withIsolatedDeviceCommand(config, (device) => device.zk.clearAttendanceLog());
         default:
           throw new Error(`Unsupported bridge action: ${message.action}`);
       }
