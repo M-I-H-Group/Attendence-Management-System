@@ -1,4 +1,5 @@
 import RecordsTransferPanel from '../features/recordsTransfer/RecordsTransferPanel';
+import { downloadDeviceData } from '../utils/downloadDeviceData';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
@@ -23,27 +24,6 @@ const USER_STATUS = {
 
 function number(value) {
   return Number(value || 0).toLocaleString();
-}
-
-function downloadBytes(data, filename) {
-  let bytes;
-  if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
-  else if (data instanceof Uint8Array) bytes = data;
-  else if (typeof data === 'string') bytes = new TextEncoder().encode(data);
-  else bytes = new TextEncoder().encode(JSON.stringify(data, null, 2));
-
-  const url = URL.createObjectURL(new Blob([bytes], { type: DEVICE_DATA_TYPE }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  try {
-    link.click();
-  } finally {
-    link.remove();
-    // Let slow browsers finish taking ownership of the download (as for Excel).
-    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
-  }
 }
 
 function packageFilename(deviceName) {
@@ -126,7 +106,7 @@ function DeviceDataTransferPanel() {
         responseType: 'arraybuffer',
         timeout: 360000,
       });
-      downloadBytes(response.data, packageFilename(device?.name));
+      downloadDeviceData(response.data, packageFilename(device?.name));
       toast.success('Device data exported. Move the downloaded file to the other PC.');
     } catch (exportError) {
       setError(responseErrorMessage(exportError, 'Unable to export device data. Confirm the device is reachable from this PC.'));
