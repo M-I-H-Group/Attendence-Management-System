@@ -1,5 +1,6 @@
 const ZktecoJs = require('zkteco-js');
 const { deviceErrorMessage, normalizeDeviceError } = require('./deviceErrors');
+const { mapZkState } = require('./punchState');
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -35,28 +36,6 @@ function withTimeout(promise, timeoutMs, message, onTimeout) {
       }
     );
   });
-}
-
-// ZKTeco punch state -> application record mapping.
-// 0 = Check In, 1 = Check Out, 2 = Break Out, 3 = Break In,
-// 4 = Overtime In, 5 = Overtime Out.
-const ZK_STATE_MAP = {
-  0: { checkType: 'check_in', isOvertime: 0, label: 'Check In' },
-  1: { checkType: 'check_out', isOvertime: 0, label: 'Check Out' },
-  2: { checkType: 'check_out', isOvertime: 0, label: 'Break Out' },
-  3: { checkType: 'check_in', isOvertime: 0, label: 'Break In' },
-  4: { checkType: 'check_in', isOvertime: 1, label: 'Overtime In' },
-  5: { checkType: 'check_out', isOvertime: 1, label: 'Overtime Out' },
-};
-
-function mapZkState(state) {
-  const st = parseInt(state, 10);
-  return ZK_STATE_MAP[st] || {
-    checkType: null,
-    isOvertime: 0,
-    label: `Unknown state (${String(state)})`,
-    unknownState: true,
-  };
 }
 
 class ZKTecoDevice {
