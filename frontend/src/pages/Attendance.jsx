@@ -331,7 +331,9 @@ export default function Attendance() {
 
     socket.on('attendance:new', handleAttendance);
     socket.on('device:user-imported', handleEmployeeMapping);
+    socket.on('device:users-bulk-imported', handleEmployeeMapping);
     socket.on('device:user-mapped', handleEmployeeMapping);
+    socket.on('device:user-unmapped', handleEmployeeMapping);
 
     return () => {
       if (timer) window.clearTimeout(timer);
@@ -339,7 +341,9 @@ export default function Attendance() {
       socket.off('disconnect', updateLiveStatus);
       socket.off('attendance:new', handleAttendance);
       socket.off('device:user-imported', handleEmployeeMapping);
+      socket.off('device:users-bulk-imported', handleEmployeeMapping);
       socket.off('device:user-mapped', handleEmployeeMapping);
+      socket.off('device:user-unmapped', handleEmployeeMapping);
     };
   }, []);
   useEffect(() => { setSelected(new Set()); }, [date, period, customFrom, customTo, filterDept, filterEmp, recordPage]);
