@@ -17,6 +17,7 @@ import { useToast } from '../context/ToastContext';
 import DeviceUsersPanel from '../features/devices/DeviceUsersPanel';
 import DeviceOverviewPanel from '../features/devices/DeviceOverviewPanel';
 import RemoteGatewaysPanel from '../features/devices/RemoteGatewaysPanel';
+import { deviceConnectionDisplay } from '../features/devices/deviceConnectionDisplay';
 
 const SYNC_BADGE = {
   realtime: { variant: 'green', dot: true, label: 'Real-time' },
@@ -135,14 +136,21 @@ export default function Devices() {
     if (!socket) return;
 
     function onDeviceStatus(data) {
-      setDevices(prev => prev.map(d =>
-        d.id === data.deviceId
-          ? { ...d, is_online: data.status !== 'disconnected' && data.status !== 'offline', sync_status: { status: data.status, lastSyncAt: data.lastSyncAt, lastSyncCount: data.lastSyncCount || 0, lastError: data.error || null } }
-          : d
-      ));
-      if (data.deviceId === activeDevice?.id) {
-        setActiveDevice(prev => prev ? { ...prev, is_online: data.status !== 'disconnected' && data.status !== 'offline', sync_status: { status: data.status, lastSyncAt: data.lastSyncAt, lastSyncCount: data.lastSyncCount || 0, lastError: data.error || null } } : prev);
-      }
+      const connected = data.status !== 'disconnected' && data.status !== 'offline' && data.status !== 'reconnecting';
+      const update = (device) => ({
+        ...device,
+        is_online: connected,
+        connection_status: data.status,
+        sync_status: {
+          ...device.sync_status,
+          status: data.status,
+          lastSyncAt: data.lastSyncAt ?? device.sync_status?.lastSyncAt,
+          lastSyncCount: data.lastSyncCount ?? device.sync_status?.lastSyncCount ?? 0,
+          lastError: data.error || null,
+        },
+      });
+      setDevices(prev => prev.map(d => Number(d.id) === Number(data.deviceId) ? update(d) : d));
+      setActiveDevice(prev => prev && Number(prev.id) === Number(data.deviceId) ? update(prev) : prev);
     }
 
     function onDeviceOperation(data) {
@@ -154,6 +162,10 @@ export default function Devices() {
       ));
       if (Number(data.deviceId) === Number(activeDevice?.id)) {
         setDeviceOperation(data.active ? data : null);
+        // Restore is complete before the terminal operation event is emitted.
+        // Reconcile with the authoritative managed connection state, even if a
+        // realtime socket notification was dropped during the long K40 read.
+        if (!data.active && data.type === 'pull-logs') void loadDevices();
       }
     }
 
@@ -354,13 +366,21 @@ export default function Devices() {
       const truncation = res.data.records_truncated
         ? ` · showing latest ${shown} of ${total}`
         : '';
-      if (unmatched || unknown || errors || res.data.records_truncated) {
+      if (res.data.restore_warning) {
+        setError(res.data.restore_warning);
+        toast.warning(res.data.restore_warning);
+      } else if (unmatched || unknown || errors || res.data.records_truncated) {
         toast.warning(`Pulled ${total} device logs${details ? ` · ${details}` : ''}${truncation}.`);
       } else {
         toast.success(`Pulled ${total} device log${total === 1 ? '' : 's'}${details ? ` · ${details}` : ''}.`);
       }
     } catch (err) { setError(err.response?.data?.error || 'Failed to pull logs'); }
-    finally { setPulling(false); }
+    finally {
+      setPulling(false);
+      // The backend temporarily disconnects the managed K40 session for a
+      // dedicated history download. Read actual final status after restore.
+      await loadDevices();
+    }
   }
 
   function selectDevice(device, section = 'overview') {
@@ -446,6 +466,10 @@ export default function Devices() {
   const activeSyncBadge = activeDevice?.sync_status && activeDevice.sync_status.status !== 'disconnected'
     ? SYNC_BADGE[activeDevice.sync_status.status]
     : null;
+  const activeConnection = deviceConnectionDisplay(activeDevice, {
+    operation: deviceOperation,
+    localPulling: pulling,
+  });
   const activeLiveFeed = activeDevice
     ? liveFeed.filter((item) =>
         item.deviceId != null
@@ -601,6 +625,9 @@ export default function Devices() {
             const syncBadge = device.sync_status && device.sync_status.status !== 'disconnected'
               ? SYNC_BADGE[device.sync_status.status]
               : null;
+            const connection = deviceConnectionDisplay(device, {
+              operation: device.operation_status,
+            });
 
             return (
               <button
@@ -614,9 +641,11 @@ export default function Devices() {
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="truncate text-base font-semibold text-slate-900">{device.name}</h3>
-                        {device.is_online
-                          ? <Badge variant="green" dot>Online</Badge>
-                          : <Badge variant="gray">Offline</Badge>}
+                        {connection.state === 'pulling'
+                          ? <Badge variant="yellow" dot>Pulling logs...</Badge>
+                          : connection.state === 'connected'
+                            ? <Badge variant="green" dot>Online</Badge>
+                            : <Badge variant="gray">Offline</Badge>}
                       </div>
                       <p className="mt-2 font-mono text-xs text-slate-500">{device.ip_address}:{device.port}</p>
                       <p className="mt-1 text-xs text-slate-500">
@@ -664,9 +693,11 @@ export default function Devices() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="card-title">{activeDevice.name}</h3>
-                      {activeDevice.is_online
-                        ? <Badge variant="green" dot>Connected</Badge>
-                        : <Badge variant="gray">Offline</Badge>}
+                      {activeConnection.state === 'pulling'
+                        ? <Badge variant="yellow" dot>Pulling logs...</Badge>
+                        : activeConnection.state === 'connected'
+                          ? <Badge variant="green" dot>Connected</Badge>
+                          : <Badge variant="gray">Offline</Badge>}
                       {activeSyncBadge && (
                         <Badge variant={activeSyncBadge.variant} dot={activeSyncBadge.dot}>{activeSyncBadge.label}</Badge>
                       )}
@@ -679,7 +710,11 @@ export default function Devices() {
                   </div>
 
                   <div className="flex max-w-2xl flex-wrap items-center justify-end gap-2">
-                    {!activeDevice.is_online ? (
+                    {activeConnection.state === 'pulling' ? (
+                      <Button variant="secondary" size="sm" disabled loading>
+                        {pullStageLabel || 'Pulling logs...'}
+                      </Button>
+                    ) : activeConnection.canConnect ? (
                       <Button variant="success" size="sm" onClick={() => handleConnect(activeDevice)} loading={connecting}>
                         Connect
                       </Button>
@@ -704,16 +739,18 @@ export default function Devices() {
                       size="sm"
                       onClick={() => testSavedConnection(activeDevice)}
                       loading={testingConnection && connectionTest?.deviceId === activeDevice.id}
+                      disabled={activeConnection.state === 'pulling'}
                     >
                       Test
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => setDeviceSection('users')}>Manage users</Button>
-                    <Button variant="ghost" size="sm" onClick={() => openEdit(activeDevice)}>Edit</Button>
+                    <Button variant="ghost" size="sm" onClick={() => setDeviceSection('users')} disabled={activeConnection.state === 'pulling'}>Manage users</Button>
+                    <Button variant="ghost" size="sm" onClick={() => openEdit(activeDevice)} disabled={activeConnection.state === 'pulling'}>Edit</Button>
                     <Button
                       variant="ghost"
                       size="sm"
                       className="!text-red-600 hover:!bg-red-50"
                       onClick={() => handleDelete(activeDevice.id, activeDevice.name)}
+                      disabled={activeConnection.state === 'pulling'}
                     >
                       Delete
                     </Button>
@@ -774,7 +811,7 @@ export default function Devices() {
 
                 <div className="min-w-0">
                   {deviceSection === 'overview' && (
-                    <DeviceOverviewPanel device={activeDevice} onError={setError} embedded />
+                    <DeviceOverviewPanel device={activeDevice} pullInProgress={activeConnection.state === 'pulling'} onError={setError} embedded />
                   )}
 
                   {deviceSection === 'users' && (
@@ -848,11 +885,15 @@ export default function Devices() {
                               </p>
                             )}
                           </div>
-                          {activeDevice.is_online && (
+                          {activeConnection.state === 'pulling' ? (
+                            <Button variant="secondary" size="sm" loading disabled>
+                              {pullStageLabel || 'Pulling logs...'}
+                            </Button>
+                          ) : activeConnection.canPull ? (
                             <Button variant="secondary" size="sm" onClick={() => handlePullLogs(activeDevice)} loading={pulling}>
                               {pullStageLabel || (deviceLogs.length > 0 ? 'Re-sync logs' : 'Pull logs')}
                             </Button>
-                          )}
+                          ) : null}
                         </div>
                       </div>
 
