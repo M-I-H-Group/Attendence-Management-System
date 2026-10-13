@@ -29,7 +29,7 @@ function safeExcelCell(value) {
   if (typeof value === 'boolean' || value instanceof Date) return value;
   let text = excelSafeText(value);
   // Never interpret user/device-provided strings as formulas or links.
-  if (/^[\s]*[=+@\-]/.test(text)) text = "'" + text.slice(0, EXCEL_MAX_CELL_LENGTH - 1);
+  if (/^[\s]*[=+@]/.test(text)) text = "'" + text.slice(0, EXCEL_MAX_CELL_LENGTH - 1);
   return text;
 }
 
