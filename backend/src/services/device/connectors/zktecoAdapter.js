@@ -138,12 +138,6 @@ class ZKTecoAdapter extends DeviceConnector {
     );
   }
 
-  async deleteDeviceUser() {
-    const error = new Error('Deleting physical biometric users is permanently disabled in AMS. Use the K40 administrator workflow outside AMS if separately authorized.');
-    error.code = 'PHYSICAL_USER_DELETION_DISABLED';
-    throw error;
-  }
-
   async getDeviceUsers() {
     if (!this.connected) throw new Error('Not connected');
     return this._withCommandDevice((device) => device.zk.getUsers());
@@ -154,11 +148,7 @@ class ZKTecoAdapter extends DeviceConnector {
     return this._withCommandDevice((device) => device.zk.restart());
   }
 
-  async clearAttendanceLog() {
-    const error = new Error('Clearing K40 attendance history is disabled in AMS to prevent irreversible evidence loss.');
-    error.code = 'DEVICE_LOG_CLEAR_DISABLED';
-    throw error;
-  }
+
 }
 
 module.exports = ZKTecoAdapter;
