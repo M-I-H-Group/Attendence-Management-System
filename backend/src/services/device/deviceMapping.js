@@ -103,68 +103,6 @@ async function getDeviceUsers(deviceId) {
   }
 }
 
-async function syncEmployeeToDevice(deviceId, employeeId, opts = {}) {
-  const mapping = getMappingByEmployee(deviceId, employeeId);
-  if (!mapping) return { success: false, error: 'No mapping found' };
-  try {
-    const device = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
-    if (!device) return { success: false, error: 'Device not found' };
-    const emp = db().prepare("SELECT first_name || ' ' || last_name AS full_name FROM employees WHERE id = ?").get(employeeId);
-    if (!emp) return { success: false, error: 'Employee not found' };
-    const connector = await connectionManager.ensureConnected(deviceId, device);
-    const deviceUserId = String(mapping.device_user_id);
-    // Never use the enrollment/user ID as an internal UID. Read the actual
-    // physical roster and refuse writes when the intended identity is missing.
-    const deviceUsers = await connector.getDeviceUsers();
-    if (!Array.isArray(deviceUsers?.data)) {
-      throw new Error('K40 user roster could not be verified. No device changes were made.');
-    }
-    const prevUserId = opts?.prevUserId ? String(opts.prevUserId) : null;
-    const lookupId = prevUserId && prevUserId !== deviceUserId ? prevUserId : deviceUserId;
-    let existing = deviceUsers.data.find(u => String(u.userId) === lookupId);
-    if (!existing && prevUserId && prevUserId !== deviceUserId) {
-      existing = deviceUsers.data.find(u => String(u.userId) === deviceUserId);
-    }
-    if (!existing) throw new Error('The mapped device user was not found; refusing to create or overwrite any physical user.');
-    const uid = Number.parseInt(existing.uid, 10);
-    if (!Number.isInteger(uid) || uid <= 0) {
-      throw new Error('K40 returned an invalid internal UID; no device changes were made.');
-    }
-    if (deviceUsers.data.some(u => Number(u.uid) === uid && String(u.userId) !== String(existing.userId))) {
-      throw new Error('Duplicate K40 internal UID found; refusing any physical update.');
-    }
-    const role = existing.role || 0;
-    const cardNo = Math.max(0, Math.min(Number(existing.cardno) || 0, 65535));
-    const password = existing.password || '';
-    const customName = (mapping.device_user_name || '').trim();
-    const rawName = customName || (emp.full_name || '').trim();
-    const deviceName = rawName.slice(0, 24);
-    await connector.setDeviceUser(uid, deviceUserId, deviceName, password, role, cardNo);
-    db().prepare("UPDATE device_user_mapping SET sync_status = 'synced', device_user_name = ? WHERE device_id = ? AND employee_id = ?").run(deviceName, deviceId, employeeId);
-    connectionManager.emitEvent('device:user-updated', {
-      deviceId: Number(deviceId),
-      deviceName: device.name,
-      employeeId: Number(employeeId),
-      deviceUserId,
-      source: 'ams-sync',
-    });
-    return { success: true, message: 'Employee synced to device', device_name: device.name };
-  } catch (err) {
-    db().prepare("UPDATE device_user_mapping SET sync_status = 'failed' WHERE device_id = ? AND employee_id = ?").run(deviceId, employeeId);
-    return { success: false, error: err.message };
-  }
-}
-
-async function syncAllEmployeesToDevice(deviceId) {
-  const mappings = getMappings(deviceId);
-  const results = [];
-  for (const mapping of mappings) {
-    const result = await syncEmployeeToDevice(deviceId, mapping.employee_id);
-    results.push({ employee_id: mapping.employee_id, emp_name: mapping.emp_name, ...result });
-  }
-  return results;
-}
-
 async function importDeviceUsersAsEmployees(deviceId) {
   const device = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
   if (!device) return { success: false, error: 'Device not found' };
@@ -193,65 +131,8 @@ async function importDeviceUsersAsEmployees(deviceId) {
   return { success: true, device_id: deviceId, total: users.length, created: results.filter(r => r.status === 'created').length, results };
 }
 
-function ensureEmployeeMappings(employeeId, deviceId = null) {
-  const emp = db().prepare('SELECT device_enroll_id FROM employees WHERE id = ?').get(employeeId);
-  if (!emp || !emp.device_enroll_id) return;
-  const enrollId = emp.device_enroll_id;
-  const devices = deviceId
-    ? db().prepare('SELECT id FROM device_configs WHERE is_active = 1 AND id = ?').all(deviceId)
-    : db().prepare('SELECT id FROM device_configs WHERE is_active = 1').all();
-  for (const device of devices) {
-    if (getMappingByEmployee(device.id, employeeId)) continue;
-    const nameRow = db().prepare("SELECT first_name || ' ' || last_name AS full_name FROM employees WHERE id = ?").get(employeeId);
-    try { upsertMapping(device.id, employeeId, enrollId, nameRow?.full_name || null, 0); } catch (err) { console.warn(`[deviceMapping] Auto-mapping failed:`, err.message); }
-  }
-}
-
-async function syncEmployeeToAllDevices(employeeId, deviceId = null, opts = {}) {
-  try { ensureEmployeeMappings(employeeId, deviceId); } catch (err) { console.error(`[deviceMapping] ensureEmployeeMappings failed:`, err.message); }
-
-  const employee = db().prepare('SELECT device_enroll_id FROM employees WHERE id = ?').get(employeeId);
-  if (opts.prevUserId && employee?.device_enroll_id && String(opts.prevUserId) !== String(employee.device_enroll_id)) {
-    const affected = db().prepare(
-      'SELECT id, device_id FROM device_user_mapping WHERE employee_id = ? AND CAST(device_user_id AS TEXT) = ?'
-    ).all(employeeId, String(opts.prevUserId));
-    for (const mapping of affected) {
-      if (deviceId && Number(mapping.device_id) !== Number(deviceId)) continue;
-      const conflict = db().prepare(
-        'SELECT id FROM device_user_mapping WHERE device_id = ? AND CAST(device_user_id AS TEXT) = ? AND id <> ?'
-      ).get(mapping.device_id, String(employee.device_enroll_id), mapping.id);
-      if (!conflict) {
-        db().prepare(
-          "UPDATE device_user_mapping SET device_user_id = ?, sync_status = 'pending', updated_at = datetime('now') WHERE id = ?"
-        ).run(String(employee.device_enroll_id), mapping.id);
-      }
-    }
-  }
-
-  const where = deviceId ? 'WHERE dum.employee_id = ? AND dum.device_id = ?' : 'WHERE dum.employee_id = ?';
-  const params = deviceId ? [employeeId, deviceId] : [employeeId];
-  const mappings = db().prepare(
-    `SELECT dum.device_id, d.name AS device_name
-       FROM device_user_mapping dum
-       JOIN device_configs d ON dum.device_id = d.id
-       ${where}`
-  ).all(...params);
-
-  const results = [];
-  for (const mapping of mappings) {
-    try {
-      const result = await syncEmployeeToDevice(mapping.device_id, employeeId, opts);
-      results.push({ device_id: mapping.device_id, device_name: mapping.device_name, ...result });
-    } catch (error) {
-      results.push({ device_id: mapping.device_id, device_name: mapping.device_name, success: false, error: error.message });
-    }
-  }
-  return results;
-}
-
 module.exports = {
   getMappings, getMappingByEmployee, getMappingByDeviceUser,
   upsertMapping, updateEnrollId, removeMapping, updateMapping,
   getUnmappedEmployees, getDeviceUsers, importDeviceUsersAsEmployees,
-  syncEmployeeToDevice, syncAllEmployeesToDevice, syncEmployeeToAllDevices,
 };
