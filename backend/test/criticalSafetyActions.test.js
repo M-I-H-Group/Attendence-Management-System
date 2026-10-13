@@ -18,6 +18,17 @@ test('physical K40 deletion and attendance-clearing commands are entirely absent
     assert.doesNotMatch(code, /\.deleteUser\s*\(|deleteDeviceUser\s*\(|clearAttendanceLog\s*\(/, name);
   }
   assert.doesNotMatch(source('src/services/device/bridgeRuntime.js'), /case ['"]deleteDeviceUser['"]|case ['"]clearAttendanceLog['"]/);
+  for (const name of [
+    'services/device/connectors/zktecoAdapter.js',
+    'services/device/connectors/bridgeZktecoAdapter.js',
+    'services/device/bridgeRuntime.js',
+    'services/device/deviceUserService.js',
+  ]) {
+    const code = source('src/' + name);
+    assert.doesNotMatch(code, /\.setUser\s*\(|setDeviceUser\s*\(|\.restart\s*\(|restartDevice\s*\(/, name);
+  }
+  assert.match(source('src/routes/deviceMappings.js'), /Physical K40 user creation is not available/);
+  assert.match(source('src/routes/deviceMappings.js'), /Physical K40 user editing is not available/);
 });
 
 test('no employee archive action can traverse into a physical user deletion', () => {

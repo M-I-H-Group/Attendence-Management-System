@@ -57,6 +57,11 @@ async function executeRemoteDeviceCommand({ action, deviceId, payload = {}, clie
     }
 
     case 'device.connect': {
+      if (Number(device.is_active) !== 1) {
+        const error = new Error('Device is deactivated in AMS. Reactivate it before connecting.');
+        error.code = 'DEVICE_INACTIVE';
+        throw error;
+      }
       deviceRepository.setAutoSyncEnabled(id, true);
       const result = await connectionManager.connect(id);
       let lifecycleWarning = null;

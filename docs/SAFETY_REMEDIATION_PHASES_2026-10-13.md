@@ -16,7 +16,7 @@ This remediation follows the confirmed incident in which the UI's employee Archi
   `backend/src/controllers/employeeController.js`.
 - Removed employee **Delete / Archive** action from `frontend/src/pages/Employees.jsx`. Replaced old DELETE API routes with inert HTTP **405** responses so cached / older clients cannot delete any user. Physical K40 deletion and attendance-clear commands do not exist in the connector/office Bridge dispatch implementation.
 - Removed legacy employee Sync Device / Push to Device buttons and legacy bulk sync implementation/endpoints/remote command. Employees **Edit** and AMS mapping **Edit** are **database-only**, not implicit physical K40 writes.
-- Explicit **Add/Edit physical K40 device user** controls still perform hardware writes via `setUser`. These are NOT deletion operations, but they require a separate hardware safety acceptance test before production use. They have **not** been exercised with this incident's terminal.
+- Removed physical K40 user **Add/Edit** implementations and UI forms as well as deletion. Direct and Bridge connectors are now limited to reads, connection management, and log streaming. Old physical-user create/edit requests return HTTP 405. AMS-side employee edits, mappings, import and attendance records remain available. No terminal biometric enrollment can be created, edited or deleted from the current connector implementations.
 - Removed **Delete Device** as an AMS configuration-destroying action: the prior UI and delete controller could drop K40 mappings. The replacement **Deactivate / Reactivate** uses `PUT /devices/:id`; mappings and local history are preserved. The old DELETE device API returns 405.
 
 ## Phase 1 — protect attendance evidence — COMMITTED, local validation pending
@@ -35,7 +35,12 @@ This remediation follows the confirmed incident in which the UI's employee Archi
 - Header device counts initialize from authoritative `GET /api/devices` instead of waiting for a realtime event.
 - Added `backend/test/criticalSafetyActions.test.js`, adjusted bridge production safety tests, and added `frontend/test/safetyActions.test.mjs` to the frontend regression suite.
 
-## Phase 3 — follow-up acceptance and remaining hardening — **NOT COMPLETED**
+## Phase 3 — CI diagnosis and final read-only enforcement — IN PROGRESS
+- GitHub isolated test diagnostics for commit `1939e468d8af` found backend **197 pass / 1 failure** and frontend **43 pass / 2 failures**. All three failures were stale test expectations for features intentionally removed: legacy K40 push, All Dates filter, and Unlink Mapping caption. Test files were updated accordingly.
+- Current GitHub CI runs can fail **before runner initialization** (empty step lists, runner name empty). This is an infrastructure/gating failure, not evidence that tests were executed. No green post-remediation CI is yet available.
+- Added explicit server-side refusal to remotely connect a device while it is deactivated, matching the local Connect route.
+
+## Phase 4 — follow-up acceptance and remaining hardening — **NOT COMPLETED**
 
 1. Run targeted tests, full backend suite, frontend lint/test/build. GitHub connector edits are **not test execution**; earlier projects had an intermittent backend auth integration startup timeout, so any test failure must be reviewed rather than ignored.
 2. Verify the latest **Web build** and rebuild the **Electron Desktop installer**. An older running AMS server or installed `.exe` remains unsafe despite GitHub patches; do not restart it without upgrading.
