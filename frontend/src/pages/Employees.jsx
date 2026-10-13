@@ -4,7 +4,6 @@ import { getSocket } from '../services/socket';
 import { useDateSystem } from '../context/DateSystemContext';
 import { adToBs, bsToAd } from '../utils/bikramSambat';
 import BsDatePicker from '../components/ui/BsDatePicker';
-import ConfirmDialog from '../components/ui/ConfirmDialog';
 import Modal from '../components/ui/Modal';
 import Button from '../components/ui/Button';
 import PageHeader from '../components/ui/PageHeader';
@@ -36,7 +35,6 @@ export default function Employees() {
     grace_period_minutes: '', late_threshold_minutes: '',
     working_hours_full_day: '', working_hours_half_day: '',
   });
-  const [deleteDialog, setDeleteDialog] = useState({ open: false, id: null, name: '' });
   const [devicePush, setDevicePush] = useState({});
   const [notice, setNotice] = useState(null);
   const [employeePage, setEmployeePage] = useState(1);
@@ -201,21 +199,6 @@ export default function Employees() {
     }
   }
 
-  function handleDelete(id, name) {
-    setDeleteDialog({ open: true, id, name });
-  }
-
-  async function confirmDelete() {
-    try {
-      await api.delete(`/employees/${deleteDialog.id}`);
-      setDeleteDialog({ open: false, id: null, name: '' });
-      toast.success('Employee archived. Attendance history was preserved.');
-      loadEmployees();
-    } catch (err) {
-      setDeleteDialog({ open: false, id: null, name: '' });
-      setNotice({ type: 'error', text: err.response?.data?.error || 'Delete failed' });
-    }
-  }
 
   async function pushToDevices(emp) {
     setDevicePush(prev => ({ ...prev, [emp.id]: { syncing: true } }));
@@ -433,14 +416,7 @@ export default function Employees() {
                           Sync device
                         </Button>
                         <Button variant="ghost" size="xs" onClick={() => openEdit(emp)}>Edit</Button>
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          className="text-red-600 hover:bg-red-50 hover:text-red-700"
-                          onClick={() => handleDelete(emp.id, `${emp.first_name} ${emp.last_name}`)}
-                        >
-                          Delete
-                        </Button>
+
                       </div>
                     </td>
                   </tr>
@@ -587,15 +563,6 @@ export default function Employees() {
         </form>
       </Modal>
 
-      <ConfirmDialog
-        open={deleteDialog.open}
-        title={`Archive employee "${deleteDialog.name}"`}
-        message="The employee will be removed from the active directory and biometric mappings after device cleanup succeeds. Historical attendance, corrections, and leave records will be preserved."
-        confirmLabel="Archive employee"
-        confirmColor="red"
-        onConfirm={confirmDelete}
-        onCancel={() => setDeleteDialog({ open: false, id: null, name: '' })}
-      />
     </div>
   );
 }
