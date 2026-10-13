@@ -4,6 +4,22 @@ const ZKTecoDevice = require('./zkteco');
 
 const RECONNECT_MIN_MS = 2000;
 const RECONNECT_MAX_MS = 30000;
+const BRIDGE_MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
+const DEVICE_WRITE_ACTIONS = new Set(['setDeviceUser', 'deleteDeviceUser', 'restartDevice', 'clearAttendanceLog']);
+
+function assertSecureBridgeUrl(value) {
+  let url;
+  try { url = new URL(String(value || '')); }
+  catch (_) { throw new Error('AMS bridge address must be a valid ws:// or wss:// URL.'); }
+  if (!['ws:', 'wss:'].includes(url.protocol) || url.username || url.password) {
+    throw new Error('AMS bridge URL must be ws:// or wss:// without embedded credentials.');
+  }
+  const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname.toLowerCase());
+  if (url.protocol === 'ws:' && !isLocal) {
+    throw new Error('Remote AMS Bridge connections require encrypted wss:// (HTTPS).');
+  }
+  return url;
+}
 
 function redactError(error) {
   const message = error?.message || String(error || 'Unknown bridge error');
@@ -31,12 +47,14 @@ class BridgeRuntime extends EventEmitter {
     DeviceClass = ZKTecoDevice,
     logger = null,
     metadata = {},
+    allowDeviceWrites = process.env.AMS_BRIDGE_ALLOW_DEVICE_WRITES === 'true',
   } = {}) {
     super();
     this.url = String(url || '').trim();
     this.token = String(token || '');
     this.WebSocketImpl = WebSocketImpl;
     this.DeviceClass = DeviceClass;
+    this.allowDeviceWrites = allowDeviceWrites === true;
     this.logger = logger;
     this.metadata = {
       appVersion: metadata?.appVersion ? String(metadata.appVersion).slice(0, 64) : null,
@@ -63,9 +81,7 @@ class BridgeRuntime extends EventEmitter {
   }
 
   validateConfiguration() {
-    if (!/^wss?:\/\//i.test(this.url)) {
-      throw new Error('AMS bridge URL must start with ws:// or wss://.');
-    }
+    assertSecureBridgeUrl(this.url);
     if (this.token.length < 24) {
       throw new Error('Bridge key must be at least 24 characters.');
     }
@@ -81,6 +97,7 @@ class BridgeRuntime extends EventEmitter {
       lastActivityAt: this.lastActivityAt,
       lastError: this.lastError,
       localDeviceSessions: this.devices.size,
+      deviceWritesAllowed: this.allowDeviceWrites,
     };
   }
 
@@ -247,6 +264,11 @@ class BridgeRuntime extends EventEmitter {
     const payload = message.payload || {};
 
     if (!config.ip_address) throw new Error('Device IP is required');
+    if (DEVICE_WRITE_ACTIONS.has(message.action) && !this.allowDeviceWrites) {
+      const error = new Error('Device write or destructive commands are disabled on the office Bridge.');
+      error.code = 'BRIDGE_DEVICE_WRITES_DISABLED';
+      throw error;
+    }
 
     this.lastActivityAt = new Date().toISOString();
     this.emit('command', {
@@ -441,6 +463,7 @@ class BridgeRuntime extends EventEmitter {
 
     const socket = new this.WebSocketImpl(this.url, {
       headers: { Authorization: `Bearer ${this.token}` },
+      maxPayload: BRIDGE_MAX_MESSAGE_BYTES,
     });
     this.ws = socket;
 
@@ -513,4 +536,6 @@ module.exports = {
   BridgeRuntime,
   deviceKey,
   redactError,
+  assertSecureBridgeUrl,
+  BRIDGE_MAX_MESSAGE_BYTES,
 };
