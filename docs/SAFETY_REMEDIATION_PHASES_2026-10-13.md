@@ -22,6 +22,7 @@ This remediation follows the confirmed incident in which the UI's employee Archi
 ## Phase 1 — protect attendance evidence — COMMITTED, local validation pending
 
 - Four-slot **Delete Punch** now requires a confirmation dialog, typed reason, and transactional audit through existing attendance controller.
+- Editing an existing time in the four-slot grid no longer sends an immediate PUT with a generic reason. It opens the correction modal and requires a typed operator reason before saving; the backend audit preserves before/after evidence.
 - `punchSession.normalizePunchSequence()` preserves **all original Check In/Out types**. No rule silently converts two Check Ins into an invented Check Out. Suspect sequences are marked `review`.
 - `pairPunchSessions()` computes hours only from consecutive, non-ambiguous IN → OUT evidence. Consecutive same-type punches do not fabricate payable time. Monthly Summary and Excel export labels show review warnings rather than false "auto-fixed" claims.
 - Employee Active/Inactive toggle now warns and confirms because deactivation can make new device punches unmatched.
