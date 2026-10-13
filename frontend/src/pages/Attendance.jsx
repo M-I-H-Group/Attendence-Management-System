@@ -1157,6 +1157,7 @@ export default function Attendance() {
         <FormattedAttendanceTable
           initialFrom={selectedRange.from || toDateStrLocal(new Date(new Date(`${todayLocal()}T00:00:00`).getTime() - 29 * 86400000))}
           initialTo={selectedRange.to || todayLocal()}
+          onDateRangeChange={(from, to) => { setCustomFrom(from); setCustomTo(to); }}
           initialEmployeeId={filterEmp}
           initialDepartmentId={filterDept}
           employees={employees}
