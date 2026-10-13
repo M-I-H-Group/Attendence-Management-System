@@ -3160,3 +3160,21 @@ Operator ran a read-only `Test-Path` / `Get-Item` / `Get-FileHash` PowerShell in
 - Existing DB contents, identity completeness and evidence of deleted physical K40 biometric enrollment remain unverified.
 
 **Required next safe action:** Stop/verify stopped all AMS web/demo and Desktop processes before copying either sql.js file. Create independently labeled, timestamped copies in a separate recovery folder (preferably different storage volume), compute original-before/original-after/copy SHA256 hashes and require three-way equality for each. Preserve any `.bak` images and relevant configuration as separate original evidence, but never restore, overwrite, migrate or open a live writer during the backup. Record backup paths, checksums and any failure; keep originals untouched. Authorize production rollout only after later runtime/manual/device read-only acceptance. **No backup or hardware operation has been performed by the assistant.**
+
+
+## 2026-10-14 00:19 Nepal local — Four AMS recovery evidence files copied and SHA256-verified (operator log)
+
+**Evidence folder:** `E:\AMS-Recovery-Evidence\20261014-001914`. Operator's Windows PowerShell script computed SHA256 for each existing source **before and after** the copy, checked the destination file hash equals both, and printed `Verified : True` for **all four** files. The script writes a `backup-manifest.json` in the same folder. Each file has **954,368 bytes**:
+
+| Evidence label | Backup filename | SHA256 (full) | Result |
+| --- | --- | --- | --- |
+| Installed Desktop primary | `Desktop-ams.db` | `1D2449BE39CB9E8FF23757B8F42082C8E61BB84BF61EE55AF79A546546A7B09A` | Copy hash matches original before and after |
+| Installed Desktop previous image | `Desktop-ams.db.bak` | `C66530A7B32330ACB0C2F741FB567D5A6A69D408BA7266F8DCB1388137E60850` | Copy hash matches original before and after |
+| Cloudflare Demo primary | `Cloudflare-Demo-ams.db` | `F2AA4AEBA693B24D680AF527520326B8BC7F1DDDDB2207A524771FFBFEC58116` | Copy hash matches original before and after |
+| Cloudflare Demo previous image | `Cloudflare-Demo-ams.db.bak` | `F2AA4AEBA693B24D680AF527520326B8BC7F1DDDDB2207A524771FFBFEC58116` | Copy hash matches original before and after |
+
+**Source files:** `%APPDATA%\MIH Group\AMS\data\ams.db[.bak]` and `%LOCALAPPDATA%\AMS-Cloudflare-Demo\ams.db[.bak]`, respectively. The two primary files have different hashes despite identical sizes. The installed Desktop previous image also differs from its current primary. The Cloudflare Demo primary and its `.bak` have identical hashes. Preserve all four independently; no evidence is interchangeable with another.
+
+**What this proves:** The operator reports successful copies with source stability and byte-for-byte hash equality, plus a written manifest. The assistant did **not** execute PowerShell or independently open these files. Confirmation that all AMS writer processes were stopped during copying is **not** present in the transcript, and SHA256 equality by itself is **not** a SQLite `integrity_check`, valid application schema check, physical biometric enrollment recovery, or proven off-disk disaster recovery.
+
+**Next safe step:** Use an isolated read-only SQL.js/SQLite loader on the **evidence copies alone** to execute `PRAGMA integrity_check` and report table counts only; do not invoke application `initDatabase()` (it may recover/migrate/save a DB) and do not open originals via AMS. Independently verify old Web/Desktop instances cannot reach the K40; investigate affected enrollments via authorized read-only procedures. Next, safe disposable-data/browser/Desktop manual acceptance and real Excel verification. Keep draft PR #12 unmerged and no production restart/installer.
