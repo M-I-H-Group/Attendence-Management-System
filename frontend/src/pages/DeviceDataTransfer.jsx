@@ -69,6 +69,9 @@ function DeviceDataTransferPanel() {
   const [preview, setPreview] = useState(null);
   const [importResult, setImportResult] = useState(null);
   const [selectedUserIds, setSelectedUserIds] = useState(new Set());
+  const [approvedExistingLinks, setApprovedExistingLinks] = useState(new Set());
+  const [acknowledgeSource, setAcknowledgeSource] = useState(false);
+  const [confirmationText, setConfirmationText] = useState('');
   const [userSearch, setUserSearch] = useState('');
   const fileInputRef = useRef(null);
   const toast = useToast();
@@ -125,6 +128,9 @@ function DeviceDataTransferPanel() {
     setPackageData(null);
     setImportResult(null);
     setSelectedUserIds(new Set());
+    setApprovedExistingLinks(new Set());
+    setAcknowledgeSource(false);
+    setConfirmationText('');
     setUserSearch('');
     try {
       if (file.size > MAX_FILE_BYTES) throw new Error('The selected file is larger than the supported 25 MB limit.');
@@ -133,11 +139,8 @@ function DeviceDataTransferPanel() {
       setPackageData(parsed);
       const nextPreview = response.data?.preview || null;
       setPreview(nextPreview);
-      setSelectedUserIds(new Set(
-        (nextPreview?.users?.items || [])
-          .filter((user) => user.importable !== false)
-          .map((user) => String(user.device_user_id))
-      ));
+      // No employees are selected automatically from an unverified device file.
+      setSelectedUserIds(new Set());
     } catch (fileError) {
       setError(responseErrorMessage(fileError, fileError.message || 'Unable to read this device-data file.'));
     } finally {
@@ -146,7 +149,8 @@ function DeviceDataTransferPanel() {
   }
 
   async function importData() {
-    if (!packageData || selectedUserIds.size === 0) return;
+    if (!packageData || selectedUserIds.size === 0 || !acknowledgeSource ||
+        confirmationText !== 'IMPORT DEVICE DATA' || missingExistingApprovals) return;
     setImporting(true);
     setError('');
     try {
@@ -155,9 +159,21 @@ function DeviceDataTransferPanel() {
         options: {
           create_unmapped_employees: true,
           selected_device_user_ids: Array.from(selectedUserIds),
+          preview_token: preview.preview_token,
+          confirmation_text: confirmationText,
+          acknowledge_unverified_source: acknowledgeSource,
+          approved_existing_links: previewUsers
+            .filter((user) => selectedUserIds.has(String(user.device_user_id)) && user.import_status === 'link_existing')
+            .map((user) => ({ device_user_id: String(user.device_user_id), employee_code: user.employee_code })),
         },
       });
       setImportResult(response.data?.result || null);
+      setPreview(null);
+      setPackageData(null);
+      setSelectedUserIds(new Set());
+      setApprovedExistingLinks(new Set());
+      setAcknowledgeSource(false);
+      setConfirmationText('');
       toast.success('Selected device users and attendance data imported.');
       await loadPage();
     } catch (importError) {
@@ -169,6 +185,10 @@ function DeviceDataTransferPanel() {
 
   const previewUsers = preview?.users?.items || [];
   const importableUsers = previewUsers.filter((user) => user.importable !== false);
+  const selectedExistingLinks = previewUsers.filter((user) =>
+    user.import_status === 'link_existing' && selectedUserIds.has(String(user.device_user_id)));
+  const missingExistingApprovals = selectedExistingLinks.some((user) =>
+    !approvedExistingLinks.has(String(user.device_user_id)));
   const filteredUsers = useMemo(() => {
     const query = userSearch.trim().toLowerCase();
     if (!query) return previewUsers;
@@ -181,7 +201,24 @@ function DeviceDataTransferPanel() {
   }, [previewUsers, userSearch]);
 
   function toggleUser(deviceUserId) {
+    const key = String(deviceUserId);
+    if (selectedUserIds.has(key)) {
+      setApprovedExistingLinks((current) => {
+        const next = new Set(current);
+        next.delete(key);
+        return next;
+      });
+    }
     setSelectedUserIds((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  function toggleExistingApproval(deviceUserId) {
+    setApprovedExistingLinks((current) => {
       const next = new Set(current);
       const key = String(deviceUserId);
       if (next.has(key)) next.delete(key);
@@ -266,7 +303,7 @@ function DeviceDataTransferPanel() {
                     {number(preview.counts.users)} users · {number(preview.counts.attendance)} punches
                   </p>
                 </div>
-                <Badge variant="green" dot>File verified</Badge>
+                <Badge variant="yellow">Checksum valid — sender unverified</Badge>
               </div>
             </div>
           )}
@@ -316,10 +353,16 @@ function DeviceDataTransferPanel() {
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => setSelectedUserIds(new Set(importableUsers.map((user) => String(user.device_user_id))))}
-                disabled={importableUsers.length === 0 || selectedUserIds.size === importableUsers.length}
+                onClick={() => setSelectedUserIds((current) => new Set([
+                  ...current,
+                  ...importableUsers.filter((user) => user.import_status !== 'link_existing')
+                    .map((user) => String(user.device_user_id)),
+                ]))}
+                disabled={importableUsers.filter((user) =>
+                  user.import_status !== 'link_existing' &&
+                  !selectedUserIds.has(String(user.device_user_id))).length === 0}
               >
-                Select all
+                Select new/unlinked
               </Button>
               <Button
                 variant="ghost"
@@ -339,9 +382,9 @@ function DeviceDataTransferPanel() {
               const status = USER_STATUS[user.import_status] || USER_STATUS.needs_review;
               const checked = selectedUserIds.has(String(user.device_user_id));
               return (
-                <label
+                <div
                   key={user.device_user_id}
-                  className={`flex gap-3 px-5 py-4 ${user.importable === false ? 'cursor-not-allowed bg-red-50/60' : 'cursor-pointer hover:bg-slate-50'}`}
+                  className={`flex gap-3 px-5 py-4 ${user.importable === false ? 'bg-red-50/60' : 'hover:bg-slate-50'}`}
                 >
                   <input
                     type="checkbox"
@@ -361,22 +404,54 @@ function DeviceDataTransferPanel() {
                       {user.employee_code ? ` · AMS ID ${user.employee_code}` : ''}
                       {` · ${number(user.attendance_count)} punch${Number(user.attendance_count) === 1 ? '' : 'es'}`}
                     </span>
+                    {user.import_status === 'link_existing' && (
+                      <span className="mt-2 flex items-start gap-2 text-sm text-amber-900">
+                        <input
+                          type="checkbox"
+                          className="mt-1 h-4 w-4 shrink-0"
+                          checked={approvedExistingLinks.has(String(user.device_user_id))}
+                          disabled={!checked}
+                          onChange={() => toggleExistingApproval(user.device_user_id)}
+                          aria-label={`Approve existing AMS identity ${user.employee_code} for device user ${user.device_user_id}`}
+                        />
+                        <span>I've verified the destination employee: <strong>{user.employee_name}</strong> ({user.employee_code}). This is the same person on the K40.</span>
+                      </span>
+                    )}
                     {user.importable === false && (
                       <span className="mt-1 block text-sm text-red-700">This user conflicts with an existing AMS mapping and was not selected.</span>
                     )}
                   </span>
-                </label>
+                </div>
               );
             })}
           </div>
 
-          <div className="flex flex-col gap-3 border-t border-slate-200 p-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-3 border-t border-slate-200 p-5">
+            <label className="flex items-start gap-2 text-sm text-slate-700">
+              <input type="checkbox" checked={acknowledgeSource}
+                onChange={(event) => setAcknowledgeSource(event.target.checked)} />
+              I independently checked this file came from the correct office. Its checksum is not a signature.
+            </label>
+            <label className="block text-sm text-slate-700">
+              Type <strong>IMPORT DEVICE DATA</strong> to confirm
+              <input className="input mt-1 block w-full sm:max-w-sm"
+                value={confirmationText}
+                onChange={(event) => setConfirmationText(event.target.value)}
+                placeholder="IMPORT DEVICE DATA"
+                autoComplete="off"
+                aria-label="Device data import confirmation" />
+            </label>
+            {missingExistingApprovals && (
+              <p className="text-sm text-amber-800">Review and approve each proposed existing employee link.</p>
+            )}
             <p className="text-sm text-slate-600">
               {selectedUserIds.size === 0
                 ? 'Select at least one user to continue.'
                 : `${number(selectedUserIds.size)} user${selectedUserIds.size === 1 ? '' : 's'} selected. Their employees and attendance will be available on this PC.`}
             </p>
-            <Button onClick={importData} loading={importing} disabled={selectedUserIds.size === 0}>
+            <Button onClick={importData} loading={importing}
+              disabled={selectedUserIds.size === 0 || missingExistingApprovals ||
+                !acknowledgeSource || confirmationText !== 'IMPORT DEVICE DATA'}>
               {importing ? 'Importing selected users…' : `Import ${number(selectedUserIds.size)} selected`}
             </Button>
           </div>
