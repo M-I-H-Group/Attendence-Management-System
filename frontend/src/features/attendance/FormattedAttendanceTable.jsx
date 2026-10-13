@@ -19,6 +19,15 @@ const SLOT_META = {
   out2: { label: 'OUT 2', type: 'OUT', optionKey: 'out' },
 };
 
+const K40_STATUS_LABELS = {
+  0: 'Check In',
+  1: 'Check Out',
+  2: 'Break Out',
+  3: 'Break In',
+  4: 'Overtime In',
+  5: 'Overtime Out',
+};
+
 const SORTABLE_COLUMNS = [
   ['employee', 'EMPLOYEE'],
   ['date', 'DATE (AD)'],
@@ -954,6 +963,12 @@ export default function FormattedAttendanceTable({
 
       {tableTab === 'exceptions' && (
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <p className="border-b border-slate-100 px-5 py-3 text-xs text-slate-600">
+            Device status is the original K40 punch state saved during import (0 = Check In, 1 = Check Out).
+            An anomaly means the stored punch differs from the table’s expected sequence;
+            it does not prove a user pressed the wrong button.
+            If the K40 state was Check Out but the stored type is Check In, report a mapping discrepancy.
+          </p>
           {exceptions.length === 0 ? (
             <EmptyState title="No attendance anomalies" message="The automatic four-slot mapping found no anomalies in this range." />
           ) : (
@@ -964,7 +979,8 @@ export default function FormattedAttendanceTable({
                     <th className="th">Date</th>
                     <th className="th">Employee</th>
                     <th className="th">Time</th>
-                    <th className="th">Type</th>
+                    <th className="th">Stored Type</th>
+                    <th className="th">K40 Raw State</th>
                     <th className="th">Slot</th>
                     <th className="th">Reason</th>
                   </tr>
@@ -976,6 +992,11 @@ export default function FormattedAttendanceTable({
                       <td className="td"><span className="font-medium text-slate-800">{exception.employee_name}</span><span className="ml-2 font-mono text-[10px] text-slate-400">{exception.emp_code}</span></td>
                       <td className="td font-mono text-xs">{timeInput(exception.timestamp) || '—'}</td>
                       <td className="td text-xs">{exception.type || '—'}</td>
+                      <td className="td text-xs">
+                        {exception.device_raw_state === null || exception.device_raw_state === undefined
+                          ? 'Not available'
+                          : `${exception.device_raw_state} · ${K40_STATUS_LABELS[Number(exception.device_raw_state)] || 'Unknown'}`}
+                      </td>
                       <td className="td font-mono text-xs">{exception.slot || '—'}</td>
                       <td className="td text-sm text-slate-600">{exception.reason}</td>
                     </tr>
