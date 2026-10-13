@@ -3002,3 +3002,8 @@ git pull --ff-only
 node --test backend/test/bridgeRuntime.test.js backend/test/bridgeProductionSafety.test.js
 npm run bridge:check
 ```
+
+
+### 2026-10-13 — Phase 4 office Windows focused test confirmed, Bridge build dependency blocker
+
+Operator fast-forwarded `E:\AMS-cloud-relay-test` to `2df4769` and ran `node --test backend/test/bridgeRuntime.test.js backend/test/bridgeProductionSafety.test.js`: **11/11 passed, 0 failed** (WSS enforcement, private IP/port restrictions, optional IP allowlist, write prohibition, long-history timeout, reconnection and redaction). `npm run bridge:check` passed initial source `node --check` gates but failed at `bridge-desktop/scripts/build-main.js` with **Cannot find module 'esbuild'**. Operator's current `node --version` is **v24.19.0**, outside repo's supported `>=22.12.0 <23` range. This is an **uninstalled Bridge dev dependency**/unsupported runtime blocker, not evidence of a compile failure in Phase 4 changes. Next: restore supported Node22 (possibly `E:\AMS-phase16\.local\node-toolchain\node-v22.23.3-win-x64` if available), run `npm ci --prefix bridge-desktop`, then `npm run bridge:check`. No installer build or public hosted-WSS K40 pilot verified; no production deployment or merge.
