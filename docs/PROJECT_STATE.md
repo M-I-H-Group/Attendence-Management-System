@@ -3147,3 +3147,16 @@ The operator executed `powershell -NoProfile -ExecutionPolicy Bypass -File .\scr
 **Scope/limits:** The script uses disposable SQLite and never starts a deployed backend, connects to a physical K40, builds an Electron installer or opens Excel. It is not real browser clicking, database disaster recovery, Cloudflare or a physical biometric-template safety certification. The Vite bundle-size warning is a performance follow-up, not a safety-test failure.
 
 **Next phase — preserve live evidence and operator acceptance, NO deploy/merge yet:** Confirm that old installed Web/Desktop services and any Quick Tunnel remain stopped before connecting real hardware. With services stopped, identify each actual database and make protected checksum-verified copies **without modifying originals** (web/demo and Desktop are separate); separately inventory affected K40 identities/template backups with an authorized administrator. Then test the new build on disposable DB and simulated/non-destructive device workflows, verify Excel opening, Punch Details vs Attendance Table vs Monthly Summary, all high-impact UI actions, and investigate the 2026-10-13 14:08 raw K40 status. Resolve CI runner infrastructure, collect installer provenance, and require explicit approval before merge or deployment. No previous loss of fingerprints has been reversed by source changes.
+
+
+## 2026-10-13 — Phase 0 live DB discovery, evidence copy still pending
+
+Operator ran a read-only `Test-Path` / `Get-Item` / `Get-FileHash` PowerShell inventory and reported **two existing SQLite files**:
+
+- **Packaged Windows Desktop:** `%APPDATA%\MIH Group\AMS\data\ams.db`, 954,368 bytes, Windows local LastWriteTime 2026-10-13 **13:00:22**.
+- **Cloudflare Demo:** `%LOCALAPPDATA%\AMS-Cloudflare-Demo\ams.db`, 954,368 bytes, Windows local LastWriteTime 2026-10-13 **15:48:32**.
+- The test checkout `E:\AMS-cloud-relay-test\backend\data\ams.db` yielded no found-file row.
+- **SHA256 hashes were not visible in the supplied terminal rendering**, possibly because PowerShell formatted mixed objects as one table. Equal sizes are not evidence of equal database contents, and neither file has yet been copied or integrity-checked in the current phase.
+- Existing DB contents, identity completeness and evidence of deleted physical K40 biometric enrollment remain unverified.
+
+**Required next safe action:** Stop/verify stopped all AMS web/demo and Desktop processes before copying either sql.js file. Create independently labeled, timestamped copies in a separate recovery folder (preferably different storage volume), compute original-before/original-after/copy SHA256 hashes and require three-way equality for each. Preserve any `.bak` images and relevant configuration as separate original evidence, but never restore, overwrite, migrate or open a live writer during the backup. Record backup paths, checksums and any failure; keep originals untouched. Authorize production rollout only after later runtime/manual/device read-only acceptance. **No backup or hardware operation has been performed by the assistant.**
