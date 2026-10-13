@@ -193,6 +193,10 @@ forward or expose physical K40 TCP/UDP port 4370 to the internet.
   before launching AMS Bridge. Multiple approved device IPs may be
   comma-separated. Restart the Bridge process to apply changes.
   This permits only the named device IPs, including in Device Test.
+- **K40 command port pinned:** default is **4370 only**. For terminals
+  intentionally configured to use another port, specify the office-local
+  environment variable `AMS_BRIDGE_ALLOWED_DEVICE_PORTS=4370,4371` with
+  precisely approved ports, then restart the Bridge process.
 - **Physical device writes disabled by default.** `setDeviceUser`,
   `deleteDeviceUser`, `restartDevice`, and `clearAttendanceLog` are
   blocked by the office Bridge, even if the hosted server requests them.
@@ -207,7 +211,9 @@ forward or expose physical K40 TCP/UDP port 4370 to the internet.
 - **Attendance pull timeout:** derived from two bounded K40 read attempts
   controlled by `DEVICE_PULL_TIMEOUT_SECONDS` (default 180 seconds), plus
   handshake overhead, instead of the previous 45-second response deadline.
-  Slow-device and long-history tests are still required.
+  Slow-device and long-history tests are still required. If overriding
+  `DEVICE_PULL_TIMEOUT_SECONDS`, configure matching limits on the hosted
+  backend and office Bridge; they run as separate processes/computers.
 - **No RBAC:** AMS currently grants the same business access to all logged-in
   users. Keep host enrollment, Bridge tokens, authenticated device access and
   administrative operations restricted operationally. Do not treat a single
