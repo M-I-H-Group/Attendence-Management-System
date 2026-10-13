@@ -133,3 +133,15 @@ The operator's PowerShell log reports `Verified: True` for `Desktop-ams.db`, `De
 **Still unverified:** no independent evidence in the transcript that both old app/backend writers were stopped at the moment of copy; no SQLite `PRAGMA integrity_check` has run on the copied files; no demonstration of restore-readability, absence of hidden data corruption, live roster safety, or completeness of fingerprint templates. The incident is not closed and the source-safety PASS does not authorize deployment.
 
 **Next:** perform isolated, **read-only, in-memory** SQLite integrity inspection on the **copies**, not originals. Preserve all four copied images and `backup-manifest.json`. Complete manual browser/Desktop safety matrix and CI runner investigation after evidence validation; keep existing old app offline from K40 and hold draft PR unmerged.
+
+
+## 2026-10-14 — Offline SQL.js copy integrity VERIFIED (four of four)
+
+Operator used Node/sql.js to load **only the four evidence copies** into isolated in-memory SQLite databases. All four returned `PRAGMA integrity_check = OK` and `PRAGMA foreign_key_check` with **zero violations**. Counts:
+
+- Installed Desktop primary and its `.bak`: `employees=4`, `attendance_records=402`, `device_user_mapping=4`, `raw_device_events=622`.
+- Cloudflare Demo primary and its `.bak`: `employees=4`, `attendance_records=407`, `device_user_mapping=2`, `raw_device_events=627`.
+
+This confirms the **backup-copy and offline SQLite structural-integrity sub-gates PASSED**. It does **not** establish why Demo has +5 stored punches, +5 raw events and two fewer mappings than Desktop; copying either DB over the other would be unsafe and is **not authorized**. The original biometric-template loss is unrelated to SQLite-integrity validity and remains an open incident.
+
+**Next:** preserve evidence and diagnose dates/device-event status using the read-only backup copies. The original applications' stopped state, physical K40 roster/template availability, deployed-binary version, source-of-truth reconciliation, runtime UI clicks, actual Excel opening and GitHub CI runner availability are separately pending. No merge or deployment.
