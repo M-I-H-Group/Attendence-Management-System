@@ -416,7 +416,13 @@ async function importDeviceData(req, res) {
     return res.json({ message: 'Device data imported.', result });
   } catch (error) {
     console.error('Import device data error:', error.message);
-    return res.status(error.statusCode || 400).json({ error: error.message || 'Unable to import device data.' });
+    return res.status(error.statusCode || 400).json({
+      error: error.message || 'Unable to import device data.',
+      code: error.code || undefined,
+      partial_import: error.partialImport === true,
+      committed_batches: error.partialImport === true ? error.committedBatches : undefined,
+      backup_verified: error.partialImport === true ? error.backupVerified === true : undefined,
+    });
   }
 }
 
