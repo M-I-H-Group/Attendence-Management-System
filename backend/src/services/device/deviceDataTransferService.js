@@ -316,10 +316,6 @@ function prepareUsers(packageData, device, usersToPrepare, { createUnmappedEmplo
       const employeeCode = hintedCode || (createUnmappedEmployees
         ? generatedEmployeeCode(packageData.data.source.transfer_key, deviceUserId)
         : '');
-      if (!employeeCode) {
-        summary.needs_review += 1;
-        continue;
-      }
 
       const existingUserMapping = db().prepare(`
         SELECT dum.*, e.employee_id AS employee_code
@@ -329,12 +325,18 @@ function prepareUsers(packageData, device, usersToPrepare, { createUnmappedEmplo
            AND CAST(dum.device_user_id AS TEXT) = ?
       `).get(device.id, deviceUserId);
       if (existingUserMapping) {
-        if (String(existingUserMapping.employee_code) === employeeCode) {
+        // If a package omitted an employee hint, retain the locally verified
+        // device mapping instead of replacing it with a generated code.
+        if (!hintedCode || String(existingUserMapping.employee_code) === hintedCode) {
           summary.already_linked += 1;
           summary.linked_existing += 1;
         } else {
           summary.conflicts += 1;
         }
+        continue;
+      }
+      if (!employeeCode) {
+        summary.needs_review += 1;
         continue;
       }
 
