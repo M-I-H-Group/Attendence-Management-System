@@ -107,7 +107,9 @@ function cleanPunches(records, correctionWindowMinutes = 10) {
           exceptions.push({
             timestamp: sorted[index].check_time,
             type: sorted[index].check_type,
-            reason: `Double-tap ${slot} (within ${correctionWindowMinutes}min window)`,
+            device_raw_state: sorted[index].device_raw_state ?? null,
+            source: sorted[index].source || null,
+            reason: `Repeated ${sorted[index].check_type} for ${slot} (within ${correctionWindowMinutes}min)`,
             slot,
           });
           index += 1;
@@ -130,7 +132,9 @@ function cleanPunches(records, correctionWindowMinutes = 10) {
         exceptions.push({
           timestamp: mispress.check_time,
           type: mispress.check_type,
-          reason: `Mis-press ${mispress.check_type} at slot ${slot}, corrected by ${candidate.check_type}`,
+          device_raw_state: mispress.device_raw_state ?? null,
+          source: mispress.source || null,
+          reason: `Unexpected ${mispress.check_type} where ${expectedType} was expected at ${slot}; a ${candidate.check_type} punch followed within ${correctionWindowMinutes}min. Review device punch status.`,
           slot,
         });
         slots[slot] = candidate;
@@ -144,7 +148,9 @@ function cleanPunches(records, correctionWindowMinutes = 10) {
       exceptions.push({
         timestamp: mispress.check_time,
         type: mispress.check_type,
-        reason: `Mis-press ${mispress.check_type} at slot ${slot}, never corrected within ${correctionWindowMinutes}min`,
+        device_raw_state: mispress.device_raw_state ?? null,
+        source: mispress.source || null,
+        reason: `Stored ${mispress.check_type} where ${expectedType} was expected at ${slot}; no ${expectedType} followed within ${correctionWindowMinutes}min. Check the K40 status before correcting the record.`,
         slot,
       });
     }
@@ -155,6 +161,8 @@ function cleanPunches(records, correctionWindowMinutes = 10) {
     exceptions.push({
       timestamp: remaining.check_time,
       type: remaining.check_type,
+      device_raw_state: remaining.device_raw_state ?? null,
+      source: remaining.source || null,
       reason: 'Extra punch after all 4 slots filled',
       slot: 'overflow',
     });
@@ -307,7 +315,14 @@ function fetchAttendanceRecords({ from, to, employeeId, departmentId }) {
               WHERE rde.attendance_record_id = ar.id
               ORDER BY rde.id DESC
               LIMIT 1
-           ) AS verify_mode
+           ) AS verify_mode,
+           (
+             SELECT rde.raw_state
+               FROM raw_device_events rde
+              WHERE rde.attendance_record_id = ar.id
+              ORDER BY rde.id DESC
+              LIMIT 1
+           ) AS device_raw_state
       FROM attendance_records ar
       JOIN employees e ON e.id = ar.employee_id
       LEFT JOIN departments d ON d.id = e.department_id
