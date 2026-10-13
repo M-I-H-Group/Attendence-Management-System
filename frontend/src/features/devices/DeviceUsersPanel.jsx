@@ -29,16 +29,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [selectedId, setSelectedId] = useState(null);
-  const [showCreate, setShowCreate] = useState(false);
   const [showBulkImport, setShowBulkImport] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [formError, setFormError] = useState('');
-  const [createForm, setCreateForm] = useState({ device_user_id: '', name: '', privilege: '0', card_no: '', new_password: '' });
-  const [showEdit, setShowEdit] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [editError, setEditError] = useState('');
-  const [editOriginalId, setEditOriginalId] = useState('');
-  const [editForm, setEditForm] = useState({ device_user_id: '', name: '', privilege: '0', card_no: '', new_password: '' });
   const [showLink, setShowLink] = useState(false);
   const [linking, setLinking] = useState(false);
   const [linkEmployeeId, setLinkEmployeeId] = useState('');
@@ -151,80 +142,6 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
     }
   }
 
-  function openEditUser(user) {
-    if (!user || user.mapping_status === 'ams_only') return;
-    setEditOriginalId(user.device_user_id);
-    setEditForm({
-      device_user_id: String(user.device_user_id || ''),
-      name: user.name || '',
-      privilege: String(user.privilege ?? 0),
-      card_no: user.card_no == null ? '' : String(user.card_no),
-      new_password: '',
-    });
-    setEditError('');
-    setShowEdit(true);
-  }
-
-  async function updateUser(e) {
-    e.preventDefault();
-    setEditing(true);
-    setEditError('');
-    try {
-      const payload = {
-        device_user_id: editForm.device_user_id,
-        name: editForm.name,
-        privilege: Number(editForm.privilege),
-        card_no: editForm.card_no === '' ? 0 : Number(editForm.card_no),
-        ...(editForm.new_password ? { new_password: editForm.new_password } : {}),
-      };
-      const res = await api.put(
-        `/devices/${device.id}/users/${encodeURIComponent(editOriginalId)}`,
-        payload
-      );
-      setShowEdit(false);
-      setEditForm((current) => ({ ...current, new_password: '' }));
-      setSelectedId(res.data?.user?.device_user_id || editForm.device_user_id);
-      await loadUsers();
-    } catch (err) {
-      const details = err.response?.data?.details;
-      const firstDetail = details && Object.values(details)[0];
-      setEditError(firstDetail || err.response?.data?.error || 'Failed to update device user');
-    } finally {
-      setEditing(false);
-    }
-  }
-
-  function openCreateUser() {
-    setCreateForm({ device_user_id: '', name: '', privilege: '0', card_no: '', new_password: '' });
-    setFormError('');
-    setShowCreate(true);
-  }
-
-  async function createUser(e) {
-    e.preventDefault();
-    setCreating(true);
-    setFormError('');
-    try {
-      const payload = {
-        device_user_id: createForm.device_user_id,
-        name: createForm.name,
-        privilege: Number(createForm.privilege),
-        card_no: createForm.card_no === '' ? 0 : Number(createForm.card_no),
-        ...(createForm.new_password ? { new_password: createForm.new_password } : {}),
-      };
-      await api.post(`/devices/${device.id}/users`, payload);
-      setShowCreate(false);
-      setCreateForm((current) => ({ ...current, new_password: '' }));
-      await loadUsers();
-    } catch (err) {
-      const details = err.response?.data?.details;
-      const firstDetail = details && Object.values(details)[0];
-      setFormError(firstDetail || err.response?.data?.error || 'Failed to create device user');
-    } finally {
-      setCreating(false);
-    }
-  }
-
 
   useEffect(() => {
     const socket = getSocket();
@@ -284,7 +201,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
   }, [result.users, search, status]);
 
   const selected = (result.users || []).find((user) => String(user.device_user_id) === String(selectedId)) || null;
-  const detailsBlockedByAction = showLink || showImport || showEdit || unlinkDialog.open;
+  const detailsBlockedByAction = showLink || showImport || unlinkDialog.open;
 
   if (!device) return null;
 
@@ -307,9 +224,6 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
           <Button variant="secondary" size="sm" onClick={() => setShowBulkImport(true)}
             disabled={!device.is_online}>
             Bulk import to AMS
-          </Button>
-          <Button size="sm" onClick={openCreateUser} disabled={!device.is_online}>
-            Add device user
           </Button>
         </div>
       </div>
@@ -422,7 +336,6 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
         onLink={() => openLinkUser(selected)}
         onImport={() => openImportUser(selected)}
         onUnlink={() => setUnlinkDialog({ open: true, user: selected })}
-        onEdit={() => openEditUser(selected)}
       />
 
       <ConfirmDialog
@@ -486,82 +399,6 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
 
 
 
-      <Modal
-        open={showEdit}
-        title="Edit Biometric Device User"
-        subtitle={`Update the physical record on ${device.name}. The terminal is read again before success is reported.`}
-        onClose={() => !editing && setShowEdit(false)}
-        width="max-w-xl"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setShowEdit(false)} disabled={editing}>Cancel</Button>
-            <Button type="submit" form="editDeviceUserForm" loading={editing}>Update & Verify</Button>
-          </>
-        }
-      >
-        <form id="editDeviceUserForm" onSubmit={updateUser} className="space-y-4">
-          {editError && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{editError}</div>}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Input label="Device User ID *" required className="font-mono" value={editForm.device_user_id} onChange={(e) => setEditForm({ ...editForm, device_user_id: e.target.value })} />
-            <Input label="Name on Device *" required maxLength={24} value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
-            <Select label="Privilege" value={editForm.privilege} onChange={(e) => setEditForm({ ...editForm, privilege: e.target.value })}>
-              <option value="0">User</option>
-              <option value="2">Registrar</option>
-              <option value="6">Administrator</option>
-              <option value="14">Super Admin</option>
-            </Select>
-            <Input label="Card Number" type="number" min="0" max="65535" value={editForm.card_no} onChange={(e) => setEditForm({ ...editForm, card_no: e.target.value })} />
-            <Input label="Set New Device PIN" type="password" revealable inputMode="numeric"
-              autoComplete="new-password" maxLength={8}
-              value={editForm.new_password}
-              onChange={(e) => setEditForm({ ...editForm, new_password: e.target.value })}
-              hint="Optional: 1–8 digits. Leave empty to keep the existing PIN. AMS never displays the current device PIN." />
-          </div>
-          {editOriginalId !== editForm.device_user_id && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-700">
-              Changing the Device User ID also updates this device's AMS mapping after the device confirms the new ID.
-            </div>
-          )}
-        </form>
-      </Modal>
-
-
-      <Modal
-        open={showCreate}
-        title="Add User to Biometric Device"
-        subtitle={`Create a physical user on ${device.name}. This does not create attendance records.`}
-        onClose={() => !creating && setShowCreate(false)}
-        width="max-w-xl"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setShowCreate(false)} disabled={creating}>Cancel</Button>
-            <Button type="submit" form="createDeviceUserForm" loading={creating}>Create & Verify</Button>
-          </>
-        }
-      >
-        <form id="createDeviceUserForm" onSubmit={createUser} className="space-y-4">
-          {formError && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{formError}</div>}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Input label="Device User ID *" required className="font-mono" value={createForm.device_user_id} onChange={(e) => setCreateForm({ ...createForm, device_user_id: e.target.value })} hint="Numeric ID between 1 and 3000." />
-            <Input label="Name on Device *" required maxLength={24} value={createForm.name} onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })} hint="Maximum 24 characters." />
-            <Select label="Privilege" value={createForm.privilege} onChange={(e) => setCreateForm({ ...createForm, privilege: e.target.value })}>
-              <option value="0">User</option>
-              <option value="2">Registrar</option>
-              <option value="6">Administrator</option>
-              <option value="14">Super Admin</option>
-            </Select>
-            <Input label="Card Number" type="number" min="0" max="65535" value={createForm.card_no} onChange={(e) => setCreateForm({ ...createForm, card_no: e.target.value })} hint="Optional. Leave blank for none." />
-            <Input label="Device PIN (optional)" type="password" revealable inputMode="numeric"
-              autoComplete="new-password" maxLength={8}
-              value={createForm.new_password}
-              onChange={(e) => setCreateForm({ ...createForm, new_password: e.target.value })}
-              hint="1–8 digits. New device PIN is not shown again after saving." />
-          </div>
-          <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-xs text-blue-700">
-            The backend writes this user to the physical device, reads the device again, and only reports success after the new user is confirmed.
-          </div>
-        </form>
-      </Modal>
 
     </section>
   );
