@@ -2,6 +2,7 @@ const { getDb } = require('../../config/database');
 const deviceRepository = require('../../repositories/deviceRepository');
 const connectionManager = require('./connectionManager');
 const { reprocessUnmatchedEventsForDeviceUser } = require('./syncService');
+const { unlinkMappingRecord } = require('./deviceMappingCleanup');
 const { buildDeviceUserDto, validateDeviceUserPayload, sanitizeDeviceUser } = require('./deviceUserContract');
 
 function db() { return getDb(); }
@@ -338,28 +339,35 @@ async function linkDeviceUserToEmployee(deviceId, deviceUserId, employeeId) {
 }
 
 async function unlinkDeviceUser(deviceId, deviceUserId) {
-  const device = deviceRepository.findById(deviceId);
-  if (!device) {
-    const error = new Error('Device not found.');
-    error.statusCode = 404;
-    throw error;
-  }
-  const mapping = db().prepare(
-    'SELECT * FROM device_user_mapping WHERE device_id = ? AND device_user_id = ?'
-  ).get(deviceId, String(deviceUserId));
-  if (!mapping) {
-    const error = new Error('Mapping not found.');
-    error.statusCode = 404;
-    throw error;
-  }
-  db().prepare('DELETE FROM device_user_mapping WHERE id = ?').run(mapping.id);
-  connectionManager.emitEvent('device:user-unmapped', {
-    deviceId: Number(deviceId),
-    deviceName: device.name,
-    deviceUserId: String(deviceUserId),
-    employeeId: Number(mapping.employee_id),
+  return withDeviceMutation(deviceId, async () => {
+    const device = deviceRepository.findById(deviceId);
+    if (!device) {
+      const error = new Error('Device not found.');
+      error.statusCode = 404;
+      throw error;
+    }
+    const mapping = db().prepare(
+      'SELECT * FROM device_user_mapping WHERE device_id = ? AND device_user_id = ?'
+    ).get(deviceId, String(deviceUserId));
+    if (!mapping) {
+      const error = new Error('Mapping not found.');
+      error.statusCode = 404;
+      throw error;
+    }
+    const cleaned = unlinkMappingRecord(db(), mapping);
+    if (!cleaned.removed) throw new Error('Mapping changed before it could be removed.');
+    connectionManager.emitEvent('device:user-unmapped', {
+      deviceId: Number(deviceId),
+      deviceName: device.name,
+      deviceUserId: String(deviceUserId),
+      employeeId: Number(mapping.employee_id),
+    });
+    return {
+      device_user_id: String(deviceUserId),
+      employee_id: Number(mapping.employee_id),
+      enrollment_cleared: cleaned.enrollment_cleared,
+    };
   });
-  return { device_user_id: String(deviceUserId), employee_id: Number(mapping.employee_id) };
 }
 
 function nextGeneratedEmployeeCode() {
@@ -515,12 +523,30 @@ async function bulkImportUsers(deviceId, { preview_token, selected_user_ids } = 
     const selected = selectBulkRows(plan, preview_token, selected_user_ids);
     if (!selected.length) return { created: 0, results: [] };
     const results = applyBulkRows(db(), deviceId, selected);
-    // Deliberately do not trigger unmatched attendance reprocessing, K40 writes,
-    // device deletion, fingerprint changes, or attendance mutation here.
+
+    // Newly created mappings can resolve *already staged* unmatched device
+    // events. This reads only local evidence, never performs K40 commands.
+    // Individual reconciliation errors must not undo successfully committed
+    // employee and mapping rows; return diagnostics for operators instead.
+    const attendance = { retried: 0, imported: 0, duplicate: 0, unmatched: 0, errors: 0 };
+    for (const result of results) {
+      const recovered = await reconcileMappedAttendance(deviceId, result.device_user_id);
+      result.attendance_reconciliation = {
+        retried: recovered.retried || 0,
+        imported: recovered.imported || 0,
+        duplicate: recovered.duplicate || 0,
+        unmatched: recovered.unmatched || 0,
+        errors: recovered.errors || 0,
+        ...(recovered.error ? { warning: recovered.error } : {}),
+      };
+      for (const key of Object.keys(attendance)) {
+        attendance[key] += result.attendance_reconciliation[key] || 0;
+      }
+    }
     connectionManager.emitEvent('device:users-bulk-imported', {
-      deviceId: Number(deviceId), created: results.length,
+      deviceId: Number(deviceId), created: results.length, attendance,
     });
-    return { success: true, device_id: Number(deviceId), created: results.length, results };
+    return { success: true, device_id: Number(deviceId), created: results.length, attendance, results };
   });
 }
 
