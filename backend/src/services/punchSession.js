@@ -15,24 +15,38 @@ function dedupePunches(times = [], minGapMs) {
 }
 
 function pairPunchSessions(checkInTimes = [], checkOutTimes = [], minGapMs) {
-  const ins = dedupePunches(checkInTimes, minGapMs);
-  const outs = dedupePunches(checkOutTimes, minGapMs);
+  // Only adjacent IN -> OUT pairs represent a confirmed working session.
+  // Repeated IN makes the current session ambiguous: do not invent an OUT or
+  // calculate hours until a later, unambiguous IN -> OUT pair begins.
+  const events = [
+    ...dedupePunches(checkInTimes, minGapMs).map((time) => ({ time, type: 'in' })),
+    ...dedupePunches(checkOutTimes, minGapMs).map((time) => ({ time, type: 'out' })),
+  ].sort((a, b) => a.time - b.time || (a.type === 'out' ? -1 : 1));
+
   const sessions = [];
+  let pendingIn = null;
+  let ambiguous = false;
 
-  const len = Math.min(ins.length, outs.length);
-  for (let i = 0; i < len; i += 1) {
-    sessions.push({ in: ins[i], out: outs[i] });
+  for (const event of events) {
+    if (event.type === 'in') {
+      if (ambiguous) continue;
+      if (pendingIn) {
+        pendingIn = null;
+        ambiguous = true;
+      } else {
+        pendingIn = event.time;
+      }
+    } else if (ambiguous) {
+      // Consume the uncertain group's checkout without treating it as proof
+      // that either previous Check In was correct.
+      ambiguous = false;
+      pendingIn = null;
+    } else if (pendingIn) {
+      if (event.time > pendingIn) sessions.push({ in: pendingIn, out: event.time });
+      pendingIn = null;
+    }
   }
-
-  // An unmatched trailing check-in starts an open session (employee still
-  // clocked in). Orphan check-outs (more check-outs than check-ins, e.g. a
-  // check-out belonging to a punch made the previous evening) are dropped:
-  // they have no check-in to pair with, so treating them as a session start
-  // would corrupt the session timeline and computed hours.
-  if (ins.length > outs.length) {
-    sessions.push({ in: ins[outs.length], out: null });
-  }
-
+  if (pendingIn && !ambiguous) sessions.push({ in: pendingIn, out: null });
   return sessions;
 }
 
