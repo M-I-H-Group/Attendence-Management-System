@@ -3,6 +3,7 @@ const { WebSocketServer, WebSocket } = require('ws');
 
 const DEFAULT_PATH = '/device-bridge';
 const DEFAULT_TIMEOUT_MS = 15000;
+const MAX_BRIDGE_PAYLOAD_BYTES = 32 * 1024 * 1024;
 
 function safeEqual(left, right) {
   const a = Buffer.from(String(left || ''));
@@ -33,7 +34,7 @@ class BridgeHub {
     }
 
     this.attached = true;
-    this.wss = new WebSocketServer({ noServer: true });
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: MAX_BRIDGE_PAYLOAD_BYTES });
 
     httpServer.on('upgrade', (request, socket, head) => {
       let pathname = '';
