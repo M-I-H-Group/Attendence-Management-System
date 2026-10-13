@@ -1,5 +1,5 @@
 const { getDb } = require('../config/database');
-const { ExcelJS, safeExcelCell, requireExcelFormat, sendExcelWorkbook } = require('../services/excelExport');
+const { ExcelJS, safeExcelCell, completePageMargins, requireExcelFormat, sendExcelWorkbook } = require('../services/excelExport');
 function db() { return getDb(); }
 const employeeRepository = require('../repositories/employeeRepository');
 const { getCachedSettings, getShiftStartHour, getShiftStartMinute, isWeekend, getEmployeeShift, getPunchSessionPolicy, getDuplicatePunchGapMs, isBs, getSandwichPolicy, todayInTimezone } = require('../services/settings');
@@ -676,7 +676,7 @@ async function exportAttendance(req, res) {
     if (exportData !== 'raw') {
       // ── Sheet 1: Daily Records ──
       const ws1 = wb.addWorksheet('Daily Records', {
-        pageSetup: { orientation: 'landscape', fitToPage: true, margins: { top: 0.5, right: 0.5, bottom: 0.5, left: 0.5 } },
+        pageSetup: { orientation: 'landscape', fitToPage: true, margins: completePageMargins({ top: 0.5, right: 0.5, bottom: 0.5, left: 0.5 }) },
       });
 
       const summaryHeaders = ['Date', 'Employee ID', 'Name', 'Department', 'Designation', 'Shift Start', 'Shift End', 'Check In', 'Check Out', 'Check In 2', 'Check Out 2', 'OT Check In', 'OT Check Out', 'Regular Hours', 'OT Hours', 'Total Hours', 'Status', 'Late'];
@@ -765,7 +765,7 @@ async function exportFormattedAttendance(req, res) {
       pageSetup: {
         orientation: 'landscape',
         fitToPage: true,
-        margins: { top: 0.4, right: 0.4, bottom: 0.4, left: 0.4 },
+        margins: completePageMargins({ top: 0.4, right: 0.4, bottom: 0.4, left: 0.4 }),
       },
     });
     const widths = [26, 13, 20, 14, 18, 16, 12, 12, 12, 12, 12, 11, 11, 11, 11, 22, 24, 14];
