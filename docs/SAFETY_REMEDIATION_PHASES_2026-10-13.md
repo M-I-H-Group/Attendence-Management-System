@@ -48,9 +48,9 @@ This remediation follows the confirmed incident in which the UI's employee Archi
 3. Make a protected backup of the current AMS SQLite DB before any import, cleanup, or restoration attempts. The currently referenced web-demo file is `%LOCALAPPDATA%\AMS-Cloudflare-Demo\ams.db`; installed Desktop AMS uses a separate DB directory. **Do not overwrite either database in an attempt to restore device fingerprints.**
 4. Verify physical K40 user roster and original biometric/template backups using the device's authorized admin workflow only. Fingerprint data cannot be restored from an AMS employee row or attendance export; re-enrollment may be necessary if no proper biometric backup exists.
 5. **Still needs exact file/hardware evidence:** previous Excel "repair workbook" warning (original `.xlsx` + recovery log), device-data transfer's intentionally recoverable **per-chunk** commits (atomic whole-package behavior requires redesign), and real K40 checkout status `0/1` at 14:08. Do not silently correct/payroll-classify those punches.
-6. Desktop-only remote gateway/pairing actions and all create/edit hardware workflows still need controlled end-to-end acceptance with **disposable test identities**; never use an existing employee's fingerprint as test data.
+6. Desktop-only remote gateway/pairing workflows still need controlled end-to-end acceptance. AMS no longer exposes K40 hardware Add/Edit/Delete actions; never use existing fingerprints or users as test data.
 
-## Do not perform before Phase 3 passes
+## Do not perform before Phase 4 acceptance passes
 
 - Running an out-of-date AMS backend or installer against the production device;
 - biometric enroll/delete/clear/reset/overwrite operations;
@@ -62,9 +62,9 @@ This remediation follows the confirmed incident in which the UI's employee Archi
 ### Safe Windows verification command (backend stopped)
 
 ```powershell
-cd E:\\AMS-cloud-relay-test
+cd E:\AMS-cloud-relay-test
 git pull --ff-only
-powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\verify-safety-release.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-safety-release.ps1
 ```
 
 **Do not rebuild and launch the production Desktop installer or restart the live backend solely because a GitHub commit succeeded.** Confirm this test gate and a protected AMS database backup first. A passing gate is source/test verification, not proof of fingerprint restoration or real-device safety.
