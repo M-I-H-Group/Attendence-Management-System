@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import api from '../services/api';
 import { useDateSystem } from '../context/DateSystemContext';
-import { todayLocal, toDateStrLocal } from '../utils/date';
-import { adToBs, bsToAd, daysInBsMonth } from '../utils/bikramSambat';
+import { todayLocal } from '../utils/date';
+import { adToBs, bsToAd } from '../utils/bikramSambat';
 import BsDatePicker from '../components/ui/BsDatePicker';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
 import Modal from '../components/ui/Modal';
@@ -17,7 +17,7 @@ import { useToast } from '../context/ToastContext';
 import FormattedAttendanceTable from '../features/attendance/FormattedAttendanceTable';
 import AttendanceHistoryPanel from '../features/attendance/AttendanceHistoryPanel';
 import { getSocket } from '../services/socket';
-import { attendanceSourceLabel, getLastThreeMonthsRange, isLastThreeMonthsPreset } from '../utils/recordsPresentation';
+import { attendanceSourceLabel, attendanceRangeError } from '../utils/recordsPresentation';
 import { downloadExcelResponse, excelExportError } from '../utils/downloadExcel';
 
 const ICONS = {
@@ -43,7 +43,8 @@ export default function Attendance() {
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [date, setDate] = useState(requestedRange ? requestedTo : todayLocal());
-  const [period, setPeriod] = useState(requestedRange ? 'custom' : 'all');
+  // A single explicit From/To range drives Punch Details and Attendance Table.
+  // There are no hidden preset-period filters or separate Apply buttons.
   const [customFrom, setCustomFrom] = useState(requestedRange ? requestedFrom : todayLocal());
   const [customTo, setCustomTo] = useState(requestedRange ? requestedTo : todayLocal());
   const [filterDept, setFilterDept] = useState('');
@@ -171,61 +172,45 @@ export default function Attendance() {
   }
 
   function getSelectedRange() {
-    if (period === 'all') return { from: null, to: null };
-    if (period === 'custom') return { from: customFrom, to: customTo };
-    if (!date) return { from: null, to: null };
-    if (period === 'day') return { from: date, to: date };
-
-    const selectedDate = new Date(`${date}T00:00:00`);
-    if (period === 'week') {
-      const monday = new Date(selectedDate);
-      monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-      const sunday = new Date(monday);
-      sunday.setDate(sunday.getDate() + 6);
-      return { from: toDateStrLocal(monday), to: toDateStrLocal(sunday) };
-    }
-
-    if (isBs) {
-      const [year, month] = adToBs(date).split('-').map(Number);
-      return {
-        from: bsToAd(`${year}-${String(month).padStart(2, '0')}-01`),
-        to: bsToAd(`${year}-${String(month).padStart(2, '0')}-${String(daysInBsMonth(year, month)).padStart(2, '0')}`),
-      };
-    }
-
-    const year = selectedDate.getFullYear();
-    const month = selectedDate.getMonth();
-    return {
-      from: `${year}-${String(month + 1).padStart(2, '0')}-01`,
-      to: toDateStrLocal(new Date(year, month + 1, 0)),
-    };
+    return { from: customFrom, to: customTo };
   }
+
+  // Changing either date immediately updates the visible range. If the new
+  // boundary crosses the other, move the other boundary to the same day.
+  function changeRangeBoundary(field, next) {
+    if (field === 'from') {
+      setCustomFrom(next);
+      if (next && customTo && next > customTo) setCustomTo(next);
+    } else {
+      setCustomTo(next);
+      if (next && customFrom && next < customFrom) setCustomFrom(next);
+    }
+  }
+
 
   async function loadRecords() {
     const requestId = ++recordsRequestRef.current;
-    if (recordView === 'formatted') {
+    if (recordView !== 'records') {
       setLoading(false);
       return true;
     }
     const range = getSelectedRange();
-    if (period !== 'all' && (!range.from || !range.to || range.from > range.to)) {
-      setRecordsLoadError('Choose a valid date range, then retry.');
+    const invalidRange = attendanceRangeError(range.from, range.to);
+    if (invalidRange) {
+      setRecordsLoadError(invalidRange);
+      setRecords([]);
       setLoading(false);
       return false;
     }
-    const requestScope = JSON.stringify([recordView, period, range.from, range.to, filterDept, filterEmp, recordPage]);
+    const requestScope = JSON.stringify([recordView, range.from, range.to, filterDept, filterEmp, recordPage]);
     try {
       setLoading(true);
-      const isRawRecordView = recordView === 'records';
       const params = {
-        page: isRawRecordView ? recordPage : 1,
-        page_size: isRawRecordView ? 250 : 5000,
+        page: recordPage,
+        page_size: 250,
+        from: range.from,
+        to: range.to,
       };
-      if (period === 'day' && range.from) params.date = range.from;
-      else {
-        if (range.from) params.from = range.from;
-        if (range.to) params.to = range.to;
-      }
       if (filterEmp) params.employee_id = filterEmp;
       if (filterDept) params.department_id = filterDept;
       const res = await api.get('/attendance', { params });
@@ -301,8 +286,8 @@ export default function Attendance() {
   }
 
   useEffect(() => { loadMeta(); }, [metaRefreshToken]);
-  useEffect(() => { setRecordPage(1); }, [date, period, customFrom, customTo, filterDept, filterEmp, isBs, recordView]);
-  useEffect(() => { loadRecords(); }, [date, period, customFrom, customTo, filterDept, filterEmp, isBs, recordView, recordPage, recordsRefreshToken]);
+  useEffect(() => { setRecordPage(1); }, [customFrom, customTo, filterDept, filterEmp, recordView]);
+  useEffect(() => { loadRecords(); }, [customFrom, customTo, filterDept, filterEmp, recordView, recordPage, recordsRefreshToken]);
   useEffect(() => {
     if (recordView === 'day') loadDailySummary();
   }, [date, filterDept, recordView, recordsRefreshToken]);
@@ -346,7 +331,7 @@ export default function Attendance() {
       socket.off('device:user-unmapped', handleEmployeeMapping);
     };
   }, []);
-  useEffect(() => { setSelected(new Set()); }, [date, period, customFrom, customTo, filterDept, filterEmp, recordPage]);
+  useEffect(() => { setSelected(new Set()); }, [customFrom, customTo, filterDept, filterEmp, recordPage]);
   useEffect(() => {
     if (settings) {
       setBulkForm(prev => ({
@@ -528,25 +513,20 @@ export default function Attendance() {
   }
 
   async function handleExportAttendance() {
-    if (period !== 'all' && (!selectedRange.from || !selectedRange.to || rangeValidationError)) {
-      setError(rangeValidationError || 'Select a valid date range.');
+    if (rangeValidationError) {
+      setError(rangeValidationError);
       return;
     }
     setExporting(true);
     setError('');
     try {
       const params = { format: 'xlsx', data: exportData };
-      if (period === 'all') params.all = '1';
-      else {
-        params.startDate = selectedRange.from;
-        params.endDate = selectedRange.to;
-      }
+      params.startDate = selectedRange.from;
+      params.endDate = selectedRange.to;
       if (filterDept) params.department_id = filterDept;
       if (filterEmp) params.employee_id = filterEmp;
       const response = await api.get('/reports/export-attendance', { params, responseType: 'blob' });
-      const filename = period === 'all'
-        ? 'attendance_all_dates.xlsx'
-        : `attendance_${selectedRange.from}_to_${selectedRange.to}.xlsx`;
+      const filename = `attendance_${selectedRange.from}_to_${selectedRange.to}.xlsx`;
       await downloadExcelResponse(response, filename);
       toast.success('Excel attendance export downloaded.');
     } catch (error) {
@@ -557,22 +537,16 @@ export default function Attendance() {
   }
 
   const selectedRange = getSelectedRange();
-  const recordsScopeStale = Boolean(recordsLoadedScope && recordsLoadedScope !== JSON.stringify([recordView, period, selectedRange.from, selectedRange.to, filterDept, filterEmp, recordPage]));
+  const recordsScopeStale = Boolean(recordsLoadedScope && recordsLoadedScope !== JSON.stringify([recordView, selectedRange.from, selectedRange.to, filterDept, filterEmp, recordPage]));
   const summaryScopeStale = Boolean(summaryLoadedScope && summaryLoadedScope !== JSON.stringify([date, filterDept]));
   const recordsUnsafeToEdit = Boolean(recordsLoadError || recordsScopeStale || loading);
   const summaryUnsafeToEdit = Boolean(summaryLoadError || summaryScopeStale || loadingSummary);
-  const rangeLabel = period === 'all'
-    ? 'All dates'
-    : !selectedRange.from || !selectedRange.to
-      ? 'Select date range'
-      : selectedRange.from === selectedRange.to
+  const rangeLabel = !selectedRange.from || !selectedRange.to
+    ? 'Select date range'
+    : selectedRange.from === selectedRange.to
       ? fmtDate(selectedRange.from)
       : `${fmtDate(selectedRange.from)} – ${fmtDate(selectedRange.to)}`;
-  const rangeValidationError = period !== 'all' && (!selectedRange.from || !selectedRange.to)
-    ? 'Select both dates to view attendance records.'
-    : period === 'custom' && selectedRange.from > selectedRange.to
-      ? 'The start date must be on or before the end date.'
-      : '';
+  const rangeValidationError = attendanceRangeError(selectedRange.from, selectedRange.to);
   const filteredDailySummary = dailySummary.filter(emp => !filterEmp || String(emp.employee_id) === filterEmp);
   const employeeSummary = Array.from(records.reduce((groups, record) => {
     const current = groups.get(record.employee_id) || {
@@ -597,7 +571,7 @@ export default function Attendance() {
     return groups;
   }, new Map()).values()).map(employee => ({ ...employee, days: employee.dates.size }));
   const matrixDates = [];
-  if (selectedRange.from && selectedRange.to && selectedRange.from <= selectedRange.to && period !== 'all') {
+  if (selectedRange.from && selectedRange.to && selectedRange.from <= selectedRange.to) {
     const first = new Date(`${selectedRange.from}T00:00:00`);
     const last = new Date(`${selectedRange.to}T00:00:00`);
     const span = Math.round((last - first) / 86400000) + 1;
@@ -704,52 +678,7 @@ export default function Attendance() {
 
   const tabBtn = (active) => `${active ? 'tab tab-active' : 'tab'} whitespace-nowrap`;
 
-  function selectPreset(preset) {
-    if (preset === 'custom') {
-      const today = todayLocal();
-      // Reuse a valid range when possible. Otherwise start with the last 30 days.
-      if (!customFrom || !customTo || customFrom > customTo || period === 'all') {
-        setCustomFrom(addDays(today, -29));
-        setCustomTo(today);
-      }
-      setPeriod('custom');
-      setRecordView('records');
-      return;
-    }
-    if (preset === 'all') {
-      setPeriod('all');
-      setRecordPage(1);
-      setRecordView('records');
-      return;
-    }
-    const today = todayLocal();
-    setDate(today);
-
-    if (preset === 'today') {
-      setPeriod('day');
-      if (recordView === 'employees') setRecordView('records');
-      return;
-    }
-    if (preset === 'week') {
-      setPeriod('week');
-      setRecordView('records');
-      return;
-    }
-    if (preset === 'month') {
-      setPeriod('month');
-      setRecordView('records');
-      return;
-    }
-    if (preset === 'last3') {
-      const range = getLastThreeMonthsRange(today);
-      setCustomFrom(range.from);
-      setCustomTo(range.to);
-      setPeriod('custom');
-      setRecordView('records');
-    }
-  }
-
-  const pageDateLabel = period === 'day' && date
+  const pageDateLabel = recordView === 'day' && date
     ? new Date(`${date}T00:00:00`).toLocaleDateString('en-US', {
         weekday: 'long',
         month: 'long',
@@ -844,10 +773,7 @@ export default function Attendance() {
                 type="button"
                 aria-pressed={recordView === 'day'}
                 onClick={() => {
-                  if (period !== 'day') {
-                    setDate(selectedRangeTo || todayLocal());
-                    setPeriod('day');
-                  }
+                  setDate(selectedRangeTo || todayLocal());
                   setRecordView('day');
                 }}
                 className={tabBtn(recordView === 'day')}
@@ -1552,7 +1478,7 @@ export default function Attendance() {
                         return (
                           <td key={day} className={`td min-w-28 px-2 text-center ${dayRecords.length ? 'bg-emerald-50/50' : ''}`}>
                             <button type="button" disabled={!dayRecords.length}
-                              onClick={() => { setDate(day); setPeriod('day'); setRecordView('day'); }}
+                              onClick={() => { setDate(day); setRecordView('day'); }}
                               aria-label={dayRecords.length ? `${formatEnglishDate(day)} ${formatBsDate(day)}, ${checkIns.length} check-ins, ${checkOuts.length} check-outs. Open day summary.` : `${formatEnglishDate(day)} ${formatBsDate(day)}, no punches recorded`}
                               className={`flex w-full flex-col items-center gap-0.5 rounded px-1 py-1 text-[10px] ${dayRecords.length ? 'hover:bg-emerald-100' : 'cursor-default text-gray-300'}`}>
                               {firstIn && <span className="text-emerald-700">IN {formatClock(firstIn)}</span>}
