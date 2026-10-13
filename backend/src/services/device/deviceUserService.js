@@ -192,55 +192,6 @@ async function updateDeviceUser(deviceId, currentDeviceUserId, payload) {
 }
 
 
-async function deleteDeviceUser(deviceId, deviceUserId, { removeMapping = false } = {}) {
-  return withDeviceMutation(deviceId, async () => {
-    const { device, connector, users } = await getConnectorAndRawUsers(deviceId);
-    const existing = findRawUser(users, deviceUserId);
-    if (!existing) {
-      const error = new Error('Device user not found.');
-      error.statusCode = 404;
-      throw error;
-    }
-
-    const mapping = db().prepare(
-      'SELECT * FROM device_user_mapping WHERE device_id = ? AND device_user_id = ?'
-    ).get(deviceId, String(existing.userId)) || null;
-
-    const uid = Number.parseInt(existing.uid, 10);
-    if (!Number.isInteger(uid) || uid <= 0) throw new Error('Device returned an invalid internal UID.');
-    await connector.deleteDeviceUser(uid);
-
-    const verifyResult = await connector.getDeviceUsers();
-    if (findRawUser(verifyResult?.data || [], deviceUserId)) {
-      throw new Error('Device still reports the user after deletion.');
-    }
-
-    if (mapping) {
-      if (removeMapping) {
-        db().prepare('DELETE FROM device_user_mapping WHERE id = ?').run(mapping.id);
-      } else {
-        db().prepare(
-          "UPDATE device_user_mapping SET sync_status = 'pending', updated_at = datetime('now') WHERE id = ?"
-        ).run(mapping.id);
-      }
-    }
-
-    connectionManager.emitEvent('device:user-deleted', {
-      deviceId: Number(deviceId),
-      deviceName: device.name,
-      deviceUserId: String(deviceUserId),
-      mappingRetained: !!mapping && !removeMapping,
-    });
-
-    return {
-      device_user_id: String(deviceUserId),
-      deleted_from_device: true,
-      mapping_retained: !!mapping && !removeMapping,
-    };
-  });
-}
-
-
 function findPhysicalUserOrThrow(users, deviceUserId) {
   const user = findRawUser(users, deviceUserId);
   if (!user) {
@@ -545,7 +496,6 @@ module.exports = {
   getDeviceReconciliation,
   createDeviceUser,
   updateDeviceUser,
-  deleteDeviceUser,
   linkDeviceUserToEmployee,
   unlinkDeviceUser,
   importDeviceUserAsEmployee,
