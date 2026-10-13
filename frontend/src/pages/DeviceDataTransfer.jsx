@@ -174,10 +174,25 @@ function DeviceDataTransferPanel() {
       setApprovedExistingLinks(new Set());
       setAcknowledgeSource(false);
       setConfirmationText('');
-      toast.success('Selected device users and attendance data imported.');
+      const attendance = response.data?.result?.attendance || {};
+      if (Number(attendance.errors || 0) > 0 || Number(attendance.unmatched || 0) > 0 ||
+          Number(attendance.unknown_state || 0) > 0) {
+        toast.warning('Import saved some records, but other punches need review. Check the import summary.');
+      } else {
+        toast.success('Selected device users and attendance data imported.');
+      }
       await loadPage();
     } catch (importError) {
-      setError(responseErrorMessage(importError, 'Unable to import this device-data file.'));
+      const responseData = importError?.response?.data;
+      const message = responseErrorMessage(importError, 'Unable to import this device-data file.');
+      if (responseData?.partial_import === true) {
+        const batches = Number(responseData.committed_batches || 0);
+        setError(`Partial import: ${batches} batch${batches === 1 ? '' : 'es'} of attendance data were already saved in AMS. ${message} The earlier data remains. Check the stored records and review mappings before retrying this file.`);
+        toast.warning('Import stopped after partial changes. Previously saved attendance was not rolled back.');
+        await loadPage();
+      } else {
+        setError(message);
+      }
     } finally {
       setImporting(false);
     }
@@ -447,6 +462,12 @@ function DeviceDataTransferPanel() {
             {missingExistingApprovals && (
               <p className="text-sm text-amber-800">Review and approve each proposed existing employee link.</p>
             )}
+            <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              Import safety: AMS creates a verified recovery snapshot first, but saves attendance
+              in small batches. If the transfer stops partway through, earlier batches remain in
+              AMS. Do not assume a failed transfer means zero records were saved. Review the
+              results before retrying the same file.
+            </p>
             <p className="text-sm text-slate-600">
               {selectedUserIds.size === 0
                 ? 'Select at least one user to continue.'
@@ -463,8 +484,10 @@ function DeviceDataTransferPanel() {
 
       {importResult && (
         <Alert
-          variant={Number(importResult.attendance.errors) > 0 || Number(importResult.attendance.unmatched) > 0 ? 'warning' : 'success'}
-          title={Number(importResult.attendance.imported) > 0 ? 'Import complete — records are ready' : 'Import complete'}
+          variant={Number(importResult.attendance.errors) > 0 || Number(importResult.attendance.unmatched) > 0 || Number(importResult.attendance.unknown_state) > 0 ? 'warning' : 'success'}
+          title={Number(importResult.attendance.errors) > 0 || Number(importResult.attendance.unmatched) > 0 || Number(importResult.attendance.unknown_state) > 0
+            ? 'Import finished — some punches need review'
+            : 'Import complete — records ready'}
           className="mt-5"
           actions={importResult.date_range?.from ? (
             <Button variant="secondary" size="sm" onClick={viewImportedRecords}>View imported records</Button>
