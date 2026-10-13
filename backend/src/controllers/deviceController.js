@@ -367,9 +367,14 @@ async function exportDeviceData(req, res) {
       .replace(/^-+|-+$/g, '')
       .slice(0, 50) || 'device';
     const date = packageData.exported_at.slice(0, 10);
+    // Bound the actual wire/download bytes before sending any response headers.
+    const bytes = deviceDataTransferService.serializeDeviceDataPackage(packageData);
     res.setHeader('Content-Type', 'application/vnd.mih.ams-device-data+json');
     res.setHeader('Content-Disposition', `attachment; filename="${safeName}-${date}.ams-device-data.json"`);
-    return res.send(Buffer.from(JSON.stringify(packageData, null, 2), 'utf8'));
+    res.setHeader('Content-Length', String(bytes.length));
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(bytes);
   } catch (error) {
     console.error('Export device data error:', error.message);
     return res.status(error.statusCode || 502).json({ error: error.message || 'Unable to export device data.' });
