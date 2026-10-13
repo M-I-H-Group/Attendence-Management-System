@@ -131,4 +131,29 @@ function applyBulkRows(database, deviceId, selected) {
   return results;
 }
 
-module.exports = { MAX_BULK_USERS, buildBulkPreview, selectBulkRows, applyBulkRows };
+
+async function reconcileBulkImportedAttendance(results, reconcileUser) {
+  const attendance = { retried: 0, imported: 0, duplicate: 0, unmatched: 0, errors: 0 };
+  for (const result of results) {
+    let recovered;
+    try {
+      recovered = await reconcileUser(result.device_user_id);
+    } catch (error) {
+      recovered = { retried: 0, imported: 0, errors: 1, error: error.message };
+    }
+    result.attendance_reconciliation = {
+      retried: Number(recovered?.retried || 0),
+      imported: Number(recovered?.imported || 0),
+      duplicate: Number(recovered?.duplicate || 0),
+      unmatched: Number(recovered?.unmatched || 0),
+      errors: Number(recovered?.errors || 0),
+      ...(recovered?.error ? { warning: recovered.error } : {}),
+    };
+    for (const key of Object.keys(attendance)) {
+      attendance[key] += result.attendance_reconciliation[key];
+    }
+  }
+  return attendance;
+}
+
+module.exports = { MAX_BULK_USERS, buildBulkPreview, selectBulkRows, applyBulkRows, reconcileBulkImportedAttendance };
