@@ -137,12 +137,43 @@ export default function DeviceBulkImportModal({ open, device, onClose, onImporte
           </>
         )}
         {summary && (
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4">
-            <p className="font-semibold text-emerald-900">{summary.created} AMS employees created.</p>
-            <p className="mt-1 text-sm text-emerald-800">
-              Only AMS employee rows and corresponding mappings were created. No device attendance or
-              biometric templates were edited.
+          <div className="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4">
+            <p className="font-semibold text-emerald-900">{summary.created} AMS employees created and mapped.</p>
+            <p className="text-sm text-emerald-800">
+              {summary.attendance?.imported || 0} previously unmatched attendance punches added to Records
+              from local staged K40 data ({summary.attendance?.retried || 0} reviewed).
+              {summary.attendance?.errors > 0 && (
+                <span className="ml-1 font-semibold text-amber-800">
+                  {summary.attendance.errors} reconciliation errors; review Records and backend logs.
+                </span>
+              )}
             </p>
+            <p className="text-xs text-emerald-800">
+              To import attendance still stored only on the physical K40, use Devices → Pull logs after closing this dialog.
+              No K40 user or fingerprint was modified.
+            </p>
+            <div className="max-h-44 overflow-auto rounded-lg border border-emerald-200 bg-white">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-slate-50">
+                  <tr>
+                    <th className="p-2">Device ID</th>
+                    <th className="p-2">AMS employee</th>
+                    <th className="p-2">Code</th>
+                    <th className="p-2">Recovered logs</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(summary.results || []).map((row) => (
+                    <tr key={row.device_user_id} className="border-t border-slate-100">
+                      <td className="p-2 font-mono">{row.device_user_id}</td>
+                      <td className="p-2">{row.employee_name}</td>
+                      <td className="p-2 font-mono">{row.employee_id}</td>
+                      <td className="p-2">{row.attendance_reconciliation?.imported || 0}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>
