@@ -6,7 +6,7 @@ import { adToBs, bsToAd } from '../../utils/bikramSambat';
 import BsDatePicker from '../../components/ui/BsDatePicker';
 import Button from '../../components/ui/Button';
 import Modal from '../../components/ui/Modal';
-import { DEFAULT_FORMATTED_SORT, nextFormattedSort, visibleFormattedRecords } from '../../utils/recordsPresentation';
+import { DEFAULT_FORMATTED_SORT, nextFormattedSort, visibleFormattedRecords, employeesWithoutFormattedPunches } from '../../utils/recordsPresentation';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import EmptyState from '../../components/ui/EmptyState';
 import { LoadingScreen } from '../../components/ui/Spinner';
@@ -614,19 +614,8 @@ export default function FormattedAttendanceTable({
     return leftName.localeCompare(rightName, undefined, { numeric: true, sensitivity: 'base' });
   }), [employees]);
 
-  // A saved punch is required for an editable attendance-day row. Keep employees
-  // without punches visible in a separate read-only roster instead of silently
-  // hiding everyone except the one mapped employee who has attendance data.
-  const employeesWithPunches = new Set(allRows.map((record) => String(record.employee_id)));
-  const eligibleEmployees = sortedEmployees.filter((employee) => (
-    (!filters.employeeId || String(employee.id) === String(filters.employeeId)) &&
-    (!filters.departmentId || String(employee.department_id) === String(filters.departmentId)) &&
-    (employee.is_active !== false && employee.is_active !== 0 && employee.is_active !== '0'
-      || String(employee.id) === String(filters.employeeId))
-  ));
-  const employeesWithoutPunches = eligibleEmployees.filter((employee) => (
-    !employeesWithPunches.has(String(employee.id))
-  ));
+  // Do not manufacture attendance rows for users who have no punches.
+  const employeesWithoutPunches = employeesWithoutFormattedPunches(allRows, sortedEmployees, filters);
   const hasEmployeeFilter = Boolean(filters.employeeId || filters.departmentId);
 
   function clearEmployeeFilters() {
