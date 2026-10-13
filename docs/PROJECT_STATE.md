@@ -3061,3 +3061,16 @@ On `feature/ams-iot-transfer-hardening`, the web/desktop shared frontend and bac
 - This frontend is shared by hosted web and built Windows Desktop; web requires rebuilding `frontend/dist` and restarting the Node backend for the export fix, while an installed Desktop app requires a new installer/update. No production DB, K40 write or deploy was performed.
 - Changes committed, but **local Node 22 frontend lint/build, backend/frontend tests and physical Excel acceptance have not been executed** in this environment. Do not mark the issues hardware/Excel-verified until the user completes a follow-up smoke test.
 
+
+
+## 2026-10-13 checkpoint — K40 bulk import + unmapping consistency
+
+Feature branch `feature/ams-iot-transfer-hardening` (not merged/deployed):
+- Device bulk import previously inserted only `employees` and `device_user_mapping` rows without retrying existing `raw_device_events` with `ingest_status='unmatched'`. Now it reprocesses those **locally staged** events for each newly created mapping, surfaces imported/unmatched/error counts, and lists created AMS identities. Partial reconciliation errors return explicit warnings without rolling back already committed identity rows.
+- K40 attendance **only on the physical terminal** cannot be recovered by mapping alone; the bulk result now provides a user-initiated **Pull K40 attendance into Records** action, reusing the existing pull-logs endpoint. This triggers no automatic fingerprint/user changes and does not silently read device history without the operator's click.
+- Device Users, Attendance/Records and Employees views subscribe to `device:users-bulk-imported` and relevant mapped/unmapped updates so lists refresh across signed-in clients.
+- Unlink previously removed `device_user_mapping` but left its legacy `employees.device_enroll_id`; bulk preview could then consider that K40 ID a conflict. Shared `unlinkMappingRecord` helper now atomically removes the mapping and clears legacy enrollment only if matching the removed ID and no other device mapping for that employee requires the ID. Both the Device Users unlink route and legacy mapping delete route use this helper.
+- **Data protection:** unmapping does **not** delete the AMS employee row, previously imported attendance, or physical K40 user. For an unwanted local employee, employee archival/removal is a distinct explicitly confirmed action; do not conflate unlinking with history deletion or claim old attendance vanishes.
+- New regression files: `backend/test/deviceMappingCleanup.test.js`, extra `backend/test/deviceBulkImport.test.js` cases, and `frontend/test/deviceBulkImportFlow.test.mjs` added to `frontend test:records`.
+- Changes were committed via GitHub connector. Full Node 22 tests, lint, web build, Cloudflare verification and live K40 read-only acceptance remain pending. No live database or K40 was modified.
+
