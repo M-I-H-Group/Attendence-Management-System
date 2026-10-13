@@ -511,6 +511,10 @@ async function importDeviceDataPackage(packageData, options = {}) {
         'Earlier punches remain in AMS; review the import counts and retry this file safely.'
       );
       partial.statusCode = 409;
+      partial.code = 'DEVICE_IMPORT_PARTIAL';
+      partial.partialImport = true;
+      partial.committedBatches = Number(error.committedDeviceImportBatches);
+      partial.backupVerified = true;
       throw partial;
     }
     throw error;
