@@ -505,7 +505,7 @@ async function getDeviceReconciliation(deviceId) {
 }
 
 
-const { buildBulkPreview, selectBulkRows, applyBulkRows } = require('./deviceBulkImport');
+const { buildBulkPreview, selectBulkRows, applyBulkRows, reconcileBulkImportedAttendance } = require('./deviceBulkImport');
 
 async function bulkImportPreview(deviceId) {
   const users = await getDeviceUsers(deviceId);
@@ -528,21 +528,10 @@ async function bulkImportUsers(deviceId, { preview_token, selected_user_ids } = 
     // events. This reads only local evidence, never performs K40 commands.
     // Individual reconciliation errors must not undo successfully committed
     // employee and mapping rows; return diagnostics for operators instead.
-    const attendance = { retried: 0, imported: 0, duplicate: 0, unmatched: 0, errors: 0 };
-    for (const result of results) {
-      const recovered = await reconcileMappedAttendance(deviceId, result.device_user_id);
-      result.attendance_reconciliation = {
-        retried: recovered.retried || 0,
-        imported: recovered.imported || 0,
-        duplicate: recovered.duplicate || 0,
-        unmatched: recovered.unmatched || 0,
-        errors: recovered.errors || 0,
-        ...(recovered.error ? { warning: recovered.error } : {}),
-      };
-      for (const key of Object.keys(attendance)) {
-        attendance[key] += result.attendance_reconciliation[key] || 0;
-      }
-    }
+    const attendance = await reconcileBulkImportedAttendance(
+      results,
+      (userId) => reconcileMappedAttendance(deviceId, userId),
+    );
     connectionManager.emitEvent('device:users-bulk-imported', {
       deviceId: Number(deviceId), created: results.length, attendance,
     });
