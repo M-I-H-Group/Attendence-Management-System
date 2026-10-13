@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
-    "test:records": "node --test test/recordsPresentation.test.mjs test/recordsTransferReadiness.test.mjs test/formattedTableView.test.mjs test/modalScrollLock.test.mjs test/downloadExcel.test.mjs test/cloudflareSharing.test.mjs",
+    "test:records": "node --test test/recordsPresentation.test.mjs test/recordsTransferReadiness.test.mjs test/formattedTableView.test.mjs test/modalScrollLock.test.mjs test/downloadExcel.test.mjs test/deviceDataDownload.test.mjs test/cloudflareSharing.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
