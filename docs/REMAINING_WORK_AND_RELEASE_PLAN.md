@@ -164,3 +164,33 @@ Phase 0 backup checks and 317 Windows source tests remain passed. Runtime app ac
 Read-only inspection of the hashed **Cloudflare Demo copy** established that the raw event `2026-10-13 14:08:27`, K40 `raw_state=0`, `check_in`, is associated with an attendance row now `2026-10-13 14:08:00`, `check_out`, `source='override'`. The original raw-event ingest key and employee link remain identical. The `attendance_audit_log` and `attendance_change_events` each contain one `update`, recording before `14:08:27/check_in` and after `14:08:00/check_out`, with reason and actor recorded. **Cause of data mismatch: logged attendance override — CONFIRMED.** Whether that override correctly represents the original K40 mode, whether it was properly approved, and its payroll effect **remain unverified**. Preserve original raw evidence and both audit rows; do not auto-revert it.
 
 **Phase priority now:** The previously unexplained per-record discrepancy is closed as a technical root-cause question, **but cross-database identity-mapping conflicts remain STOP-SHIP for any automatic transfer or merge**. Next controlled task is runtime UI/action acceptance with disposable SQLite, isolated from K40; independently validate mapped employee identity and read-only physical terminal history by an authorized administrator. No production upgrade/merge/release authorized.
+
+
+## Next controlled acceptance matrix (disposable application only)
+
+**PRECONDITIONS — not yet verified:** (1) Old AMS Web/Desktop binaries are shut down and cannot contact the K40 or open a tunnel; (2) the new source build is running against a **new disposable database**, not any original/evidence DB; (3) physical K40 connectors are stubbed/faked or network-isolated; (4) software build/commit and test evidence are recorded. Do **not** connect the real K40 simply to make a UI button pass. **All statuses below are UNTESTED for real runtime clicks**, even if source assertions/unit tests are green.
+
+| Area / operator actions | Expected safe result and evidence required | Runtime status |
+| --- | --- | --- |
+| Sign in / Sign out / failed sign in | Cookie protected session, invalid login rejected, logout blocks API and Socket.IO; browser + API evidence | UNTESTED |
+| Dashboard Refresh/Retry/navigation | Re-fetch correct bounded data; no K40 mutation; visible errors without stale cached status | UNTESTED |
+| Employees Add/Edit/Deactivate/Reactivate | Only local AMS records change; existing attendance/mappings remain intact; never push user edits or delete a biometric person | UNTESTED |
+| Legacy Delete/Archive employee | No destructive UI; direct old-client `DELETE /employees/:id` returns 405, no AMS/K40 rows removed | UNTESTED |
+| Departments Add/Edit/Delete | Explicit unassignment confirmation, predictable local-only effects; cancellation leaves DB unchanged | UNTESTED |
+| Records Punch Details filters/Refresh/pagination | Correct From/To dates, employee/department filters; raw evidence and saved overrides remain distinguishable | UNTESTED |
+| Records Add/Edit/Delete/Bulk Delete | Server-validated reason and confirmation; atomic audit history before/after; cancel/double-submit protection | UNTESTED |
+| Attendance Table four-slot corrections | Exact persisted punch rows, original raw K40 state visible; same audited reason/actor behavior; no invented checkout | UNTESTED |
+| Exceptions and Daily Summary | Display original raw state and amended attendance separately; no heuristics silently rewrite historical events | UNTESTED |
+| Monthly Summary / Punctuality | Read-only totals agree with confirmed saved rows and show appropriate uncertainty | UNTESTED |
+| Excel export (daily/formatted/monthly) | True XLSX opens in Microsoft Excel without repair dialog; Unicode/ranges match UI | UNTESTED |
+| Holidays / Leave views and mutations | Confirmed holiday changes, associated absence/sandwich recalculation explained; cancel retains old state | UNTESTED |
+| Settings Save/Discard & Attendance Table settings | Invalid values fail without partial persistence; valid saved values affect expected displayed calculations | UNTESTED |
+| Devices Add/Edit/Deactivate/Test/Connect/Disconnect | Hardware access only through authorized **read-only stub**; deactivated device never connects; no hard-delete | UNTESTED |
+| Device Pull Logs and re-sync | Explicit POST; fake-connector progress/restore/errors and exactly-once attendance ingestion; no physical user write | UNTESTED |
+| Device Users view/link/unlink/import | Only AMS mapping/import changes; original employees/history preserved; no K40 Add/Edit/Delete/Push exposure | UNTESTED |
+| Bulk device-user preview/import | Explicit eligibility/selection; atomic local employee/map creation; staged evidence recovery and truthful results | UNTESTED |
+| Device-data transfer preview/import/retry | Source approval, partial-commit visibility and idempotency; failure and restore paths tested on disposable copies | UNTESTED |
+| AMS Records signed export/import | Source trust, verified backup, identity approval, fingerprint signing, duplicate detection and no source deletion | UNTESTED |
+| Desktop gateway, Cloudflare, remote pairing/revoke | Authenticated IPC, WSS only, independent office pin, revoked transport blocked, stale grants ignored | UNTESTED |
+
+**Stop conditions:** Any attempt to call `setUser`, `deleteUser`, clear logs or restart K40; any loss of employee/attendance history from Unlink/Deactivate; any silently reassigned enrollment ID; unexpected SQLite writes to original/evidence files; any payroll calculation that silently treats an original state-0 Check In as device state-1 Check Out. Mark each runtime action PASS only with actual browser/Desktop/API evidence and an identified disposable database. Record failures with issue IDs; do not mark the whole app safe from unit tests alone.
