@@ -70,7 +70,7 @@ export default function DeviceBulkImportModal({ open, device, onClose, onImporte
     try {
       // This is explicitly requested by the operator: importing users alone
       // cannot retrieve punches that still exist only on the physical K40.
-      const res = await api.get(`/devices/${device.id}/pull-logs`, { timeout: 300000 });
+      const res = await api.post(`/devices/${device.id}/pull-logs`, {}, { timeout: 300000 });
       setLogPullResult({
         total: res.data.records_total ?? res.data.records?.length ?? 0,
         imported: res.data.sync?.imported || 0,
