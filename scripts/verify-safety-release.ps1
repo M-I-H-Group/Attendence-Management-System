@@ -24,6 +24,9 @@ try {
   if (-not $version.StartsWith('22.') -or [Version]$version -lt [Version]'22.12.0') {
     throw "Use Node 22 (found v$version). No tests have been run."
   }
+  # The caller's shell may report Node 24 while this gate correctly selects
+  # the explicitly configured portable Node 22 runtime. Make that visible.
+  Write-Host ("Safety gate Node runtime: v{0} ({1})" -f $version, (Get-Command node).Source) -ForegroundColor Cyan
 
   # These checks only inspect executable production source. No K40 connection.
   $danger = '\.zk\.(deleteUser|clearAttendanceLog|setUser|restart)\s*\('
