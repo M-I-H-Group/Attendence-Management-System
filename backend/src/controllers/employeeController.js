@@ -161,29 +161,14 @@ async function pushEmployeeToDevices(req, res) {
   }
 }
 
+// Never delete AMS employees or physical K40 enrollments from this endpoint.
+// This operation was previously destructive despite being labelled Archive.
+// Preserve all records and mappings; deactivation is a separate explicit action.
 async function deleteEmployee(req, res) {
-  try {
-    const id = parseId(req.params.id);
-    if (!id) return res.status(400).json({ error: 'Invalid employee ID.' });
-    const existing = employeeRepository.findById(id);
-    if (!existing) return res.status(404).json({ error: 'Employee not found.' });
-
-    const { removeEmployeeFromAllDevices } = require('../services/device/deviceMapping');
-    const deviceRemoval = await removeEmployeeFromAllDevices(id);
-    if (!deviceRemoval.success) {
-      return res.status(409).json({
-        error: 'Employee was not deleted because one or more biometric devices could not be updated.',
-        device_removal: deviceRemoval,
-      });
-    }
-
-    db().prepare('DELETE FROM device_user_mapping WHERE employee_id = ?').run(id);
-    employeeRepository.remove(id);
-    res.json({ message: 'Employee archived', archived: true, device_removal: deviceRemoval });
-  } catch (error) {
-    console.error('Delete employee error:', error);
-    res.status(500).json({ error: 'Internal server error' });
-  }
+  return res.status(405).json({
+    code: 'EMPLOYEE_DELETE_DISABLED',
+    error: 'Employee deletion and archive-by-delete are disabled for safety. No AMS employee, biometric user, mapping, or attendance record was removed.',
+  });
 }
 
 module.exports = { listEmployees, getEmployee, createEmployee, updateEmployee, pushEmployeeToDevices, deleteEmployee };
