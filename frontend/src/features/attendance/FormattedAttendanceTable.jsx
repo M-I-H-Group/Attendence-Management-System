@@ -6,6 +6,7 @@ import { adToBs, bsToAd } from '../../utils/bikramSambat';
 import BsDatePicker from '../../components/ui/BsDatePicker';
 import Button from '../../components/ui/Button';
 import Modal from '../../components/ui/Modal';
+import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import { DEFAULT_FORMATTED_SORT, nextFormattedSort, visibleFormattedRecords, employeesWithoutFormattedPunches, attendanceRangeError } from '../../utils/recordsPresentation';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import EmptyState from '../../components/ui/EmptyState';
@@ -253,6 +254,8 @@ export default function FormattedAttendanceTable({
   const [manageRow, setManageRow] = useState(null);
   const [editingPunch, setEditingPunch] = useState(null);
   const [savingPunch, setSavingPunch] = useState(false);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [confirmPunchDeletion, setConfirmPunchDeletion] = useState(false);
   const [addForm, setAddForm] = useState({
     employee_id: '',
     date: '',
@@ -532,14 +535,16 @@ export default function FormattedAttendanceTable({
   }
 
   async function deletePunch() {
-    if (!editingPunch) return;
+    if (!editingPunch || !confirmPunchDeletion || !deleteReason.trim() || savingPunch) return;
     setSavingPunch(true);
     try {
       await api.delete(`/attendance/${editingPunch.id}`, {
-        data: { override_reason: 'Manual deletion from formatted Attendance Table' },
+        data: { override_reason: deleteReason.trim() },
       });
       setEditingPunch(null);
-      toast.success('Attendance punch deleted.');
+      setConfirmPunchDeletion(false);
+      setDeleteReason('');
+      toast.success('Attendance punch deleted with an audit reason.');
       await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
       setManageRow(null);
     } catch (error) {
@@ -1015,7 +1020,7 @@ export default function FormattedAttendanceTable({
                     Changes are audit-logged automatically; no written reason is required.
                   </p>
                   <div className="flex gap-2">
-                    <Button type="button" variant="danger" onClick={deletePunch} disabled={savingPunch}>Delete Punch</Button>
+                    <Button type="button" variant="danger" onClick={() => { setDeleteReason(''); setConfirmPunchDeletion(true); }} disabled={savingPunch}>Delete Punch</Button>
                     <Button type="submit" loading={savingPunch}>Save Correction</Button>
                   </div>
                 </div>
@@ -1024,6 +1029,21 @@ export default function FormattedAttendanceTable({
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={confirmPunchDeletion}
+        title={`Delete attendance punch #${editingPunch?.id || ''}?`}
+        message="This will remove the stored attendance punch and recalculate attendance. Enter the exact reason for this irreversible change."
+        confirmLabel="Delete punch"
+        confirmColor="red"
+        inputRequired
+        showInput
+        inputLabel="Reason for deletion (required)"
+        inputValue={deleteReason}
+        onInputChange={setDeleteReason}
+        onConfirm={deletePunch}
+        onCancel={() => { if (!savingPunch) { setConfirmPunchDeletion(false); setDeleteReason(''); } }}
+      />
 
       <Modal
         open={addModal.open}
