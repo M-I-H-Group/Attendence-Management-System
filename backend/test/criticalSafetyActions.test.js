@@ -80,6 +80,16 @@ test('ambiguous repeated Check In entries cannot fabricate a paid working sessio
   assert.deepEqual(pairPunchSessions([], [time(18)]), []);
 });
 
+test('there is no remaining employee archive or device hard-delete repository helper', () => {
+  const employeeRepository = source('src/repositories/employeeRepository.js');
+  const deviceRepository = source('src/repositories/deviceRepository.js');
+  assert.doesNotMatch(employeeRepository, /function remove\s*\(/);
+  assert.doesNotMatch(deviceRepository, /function remove\s*\(/);
+  assert.doesNotMatch(deviceRepository, /DELETE FROM device_configs/);
+  assert.match(source('src/routes/employees.js'), /EMPLOYEE_DELETE_REMOVED/);
+  assert.match(source('src/routes/devices.js'), /DEVICE_DELETION_REMOVED/);
+});
+
 test('deleting AMS device configuration and mapping rows is no longer reachable', () => {
   assert.doesNotMatch(source('src/controllers/deviceController.js'), /async function deleteDevice\(/);
   assert.match(source('src/routes/devices.js'), /DEVICE_DELETION_REMOVED/);
