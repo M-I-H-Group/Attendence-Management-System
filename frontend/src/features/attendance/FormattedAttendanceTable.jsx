@@ -254,6 +254,7 @@ export default function FormattedAttendanceTable({
   const [manageRow, setManageRow] = useState(null);
   const [editingPunch, setEditingPunch] = useState(null);
   const [savingPunch, setSavingPunch] = useState(false);
+  const [editReason, setEditReason] = useState('');
   const [deleteReason, setDeleteReason] = useState('');
   const [confirmPunchDeletion, setConfirmPunchDeletion] = useState(false);
   const [addForm, setAddForm] = useState({
@@ -388,36 +389,24 @@ export default function FormattedAttendanceTable({
   }
 
   async function saveDirectSlotTime(record, slot, time, activeRecordId) {
-    const rowKey = `${record.employee_id}|${record.date}`;
     const checkType = SLOT_META[slot]?.type === 'OUT' ? 'check_out' : 'check_in';
     if (!(activeRecordId > 0)) {
-      // Creating a new punch requires an operator-supplied reason in Phase 12.
-      // Keep editing an existing time inline, but route missing punches through
-      // the single contextual form rather than sending a silent unaudited POST.
+      // Missing punch: show existing explicitly audited Add Time form.
       openAddPunch(record, slot);
       setAddForm((current) => ({ ...current, time, check_type: checkType }));
       return;
     }
-    setSavingRow(rowKey);
 
-    try {
-      if (activeRecordId > 0) {
-        await api.put(`/attendance/${activeRecordId}`, {
-          check_time: `${record.date} ${time}:00`,
-          check_type: checkType,
-          is_overtime: false,
-          override_reason: 'Manual time edit from formatted Attendance Table',
-        });
-      }
-
-      toast.success('Attendance time saved.');
-      await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
-    } catch (error) {
-      toast.error(error.response?.data?.error || 'Could not save attendance time.');
-      await loadData({ silent: true });
-    } finally {
-      setSavingRow('');
+    // An existing physical punch must never be silently overwritten by
+    // changing a clock field. Open the explicit correction form with the
+    // selected time prefilled and require an operator-entered reason.
+    const existing = (record.punches || []).find((punch) => Number(punch.id) === Number(activeRecordId));
+    if (!existing) {
+      toast.error('Original punch is not available. Refresh before editing it.');
+      return;
     }
+    startPunchEdit(existing, record);
+    setEditForm((current) => ({ ...current, date: record.date, time, check_type: checkType }));
   }
 
   async function toggleUnusedSlot(record, slot, isUnused) {
@@ -492,6 +481,7 @@ export default function FormattedAttendanceTable({
   function startPunchEdit(punch, row = manageRow) {
     if (row) setManageRow(row);
     setEditingPunch(punch);
+    setEditReason('');
     setEditForm({
       date: String(punch.check_time || '').slice(0, 10) || row?.date || '',
       time: timeInput(punch.check_time),
@@ -503,8 +493,8 @@ export default function FormattedAttendanceTable({
 
   async function savePunchEdit(event) {
     event.preventDefault();
-    if (!editingPunch || !manageRow || !editForm.date || !editForm.time) {
-      toast.error('Date and time are required.');
+    if (!editingPunch || !manageRow || !editForm.date || !editForm.time || !editReason.trim()) {
+      toast.error('Date, time, and your reason for the correction are required.');
       return;
     }
     setSavingPunch(true);
@@ -514,10 +504,11 @@ export default function FormattedAttendanceTable({
         check_type: editForm.check_type,
         notes: editForm.notes || undefined,
         is_overtime: false,
-        override_reason: 'Manual correction from formatted Attendance Table',
+        override_reason: editReason.trim(),
       });
       setEditingPunch(null);
-      toast.success('Attendance punch corrected.');
+      setEditReason('');
+      toast.success('Attendance punch corrected with an audit reason.');
       await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
       const fresh = await api.get('/attendance/formatted', {
         params: {
@@ -1015,9 +1006,16 @@ export default function FormattedAttendanceTable({
                   value={editForm.notes}
                   onChange={(event) => setEditForm((current) => ({ ...current, notes: event.target.value }))}
                 />
+                <Input
+                  label="Reason for correction *"
+                  required
+                  value={editReason}
+                  onChange={(event) => setEditReason(event.target.value)}
+                  placeholder="Explain why this saved K40 punch must be corrected"
+                />
                 <div className="flex flex-wrap items-end justify-between gap-3 border-t border-blue-100 pt-3">
                   <p className="text-xs text-slate-500">
-                    Changes are audit-logged automatically; no written reason is required.
+                    Original K40 evidence remains in the raw device-event log; this correction is audit-logged.
                   </p>
                   <div className="flex gap-2">
                     <Button type="button" variant="danger" onClick={() => { setDeleteReason(''); setConfirmPunchDeletion(true); }} disabled={savingPunch}>Delete Punch</Button>
