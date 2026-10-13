@@ -486,6 +486,9 @@ async function importDeviceDataPackage(packageData, options = {}) {
   if (!verifySnapshot(snapshot) || !(await inspectSnapshotReadable(snapshot)).valid) {
     throw invalidPackage('Could not verify the SQLite recovery snapshot. Device data was not imported.');
   }
+  // Independent backup verification awaited I/O; close that race by checking
+  // the current destination mapping review again immediately before writes.
+  assertDeviceImportReview(previewDeviceDataPackage(packageData), options);
   const device = ensureSourceDevice(packageData.data.source);
   const users = prepareUsers(packageData, device, selected.users, options);
   const logs = selected.attendance.map(packageLogToDeviceLog);
