@@ -2899,3 +2899,30 @@ Phase 4 — Hosted web/Bridge readiness (PLANNED, NOT DEPLOYED):
 - Cloudflare/Railway, Linux, audit-log expansion and >10K peer-to-peer relay scope are deferred.
 
 Next action: operator locally fetches this branch and executes test:backend, frontend test:records, lint and build on a disposable database and shares outcomes. Do not claim pass until actual local test output is supplied.
+
+
+## 2026-10-13 — Phase 1 local test evidence and Phase 2 offline import review hardening
+
+Phase 1 **user-confirmed** Windows testing on feature/ams-iot-transfer-hardening (submitted console output):
+- Backend: 155 tests, 154 pass, 1 fail: authIntegration.test.js login->API->Socket.IO->logout; standalone backend health child never responded within the test's 30-second wait under the concurrent suite. This is an unresolved full-gate failure, NOT proof authentication is broken or that all backend tests passed. Re-run the auth integration case individually and investigate if reproducible; do not inflate test pass counts.
+- Frontend records: 19/19 pass, including the new device JSON download regressions. Frontend oxlint 0 warnings/errors. Vite production frontend build pass.
+- The current source branch includes more Phase 2 changes since those tests. No Phase 2 local test result has yet been supplied.
+
+Phase 2 (SOURCE IMPLEMENTED, LOCAL VALIDATION PENDING):
+- Existing device-data JSON remains SHA-256 checksum protected but unsigned and unauthenticated. Do not represent a recomputable checksum as source authentication or claim it is safe to import untrusted files.
+- New device-import review helper hashes the validated source package and destination mapping preview into a change-sensitive preview token. Preview now shows the *actual destination employee name* for proposed links instead of untrusted source name hints.
+- Import now fails closed before backup/mutation unless user provides: a current preview token, selected user IDs, acknowledgement of unverified source, exact typed IMPORT DEVICE DATA confirmation and an exact separate per-employee approval for every link to an existing AMS employee. Conflicts, stale names, forged/missing links, duplicate IDs, and duplicate selected IDs are blocked. After awaited independent SQLite backup verification, review is rechecked immediately before writes.
+- UI defaults to no selected users and requires explicit source acknowledgement/typed confirmation; existing employee links require separate human checkbox verification. The UI no longer labels checksummed files simply File verified. Selection and confirmation clear after successful import.
+- Preserves mandatory verified backups, per-50-punch transaction semantics, idempotent retries and no physical K40 mutation. Fixes an existing mapping with no package employee hint so it retains the authoritative local mapping.
+- Tests: new pure review-token/approval/duplicate-identity tests and isolated database stale-identity/import case, plus adapted existing device-data import tests.
+- **Not addressed yet:** true origin authentication/signature and trusted-source key management. Use the already signed Records Transfer for authenticated cross-install records; use offline K40 device-data packages only after independently checking the source. Real K40 and browser UX are not yet verified.
+
+Next verification (only in branch checkout; avoid the original live DB):
+1. node --test backend/test/deviceImportReview.test.js backend/test/deviceImportReview.integration.test.js backend/test/deviceDataTransfer.test.js
+2. npm --prefix frontend run test:records
+3. npm --prefix frontend run lint
+4. npm --prefix frontend run build
+5. node --test backend/test/authIntegration.test.js (standalone diagnosis for the preceding 30s timeout)
+6. npm --prefix backend test (full gate; confirm all pass before promotion)
+
+Phase 3 and Phase 4 remain pending; no production deployment, remote tunnel, installer publishing or branch merge authorized.
