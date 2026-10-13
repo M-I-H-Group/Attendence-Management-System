@@ -5,7 +5,6 @@ const ZKTecoDevice = require('./zkteco');
 const RECONNECT_MIN_MS = 2000;
 const RECONNECT_MAX_MS = 30000;
 const BRIDGE_MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
-const DEVICE_WRITE_ACTIONS = new Set(['setDeviceUser', 'restartDevice']);
 
 function assertSecureBridgeUrl(value) {
   let url;
@@ -76,7 +75,6 @@ class BridgeRuntime extends EventEmitter {
     DeviceClass = ZKTecoDevice,
     logger = null,
     metadata = {},
-    allowDeviceWrites = process.env.AMS_BRIDGE_ALLOW_DEVICE_WRITES === 'true',
     allowedDeviceIps = process.env.AMS_BRIDGE_ALLOWED_DEVICE_IPS || '',
     allowedDevicePorts = process.env.AMS_BRIDGE_ALLOWED_DEVICE_PORTS || '4370',
   } = {}) {
@@ -85,7 +83,6 @@ class BridgeRuntime extends EventEmitter {
     this.token = String(token || '');
     this.WebSocketImpl = WebSocketImpl;
     this.DeviceClass = DeviceClass;
-    this.allowDeviceWrites = allowDeviceWrites === true;
     this.allowedDeviceIps = String(allowedDeviceIps || '');
     this.allowedDevicePorts = String(allowedDevicePorts || '4370');
     this.logger = logger;
@@ -130,7 +127,7 @@ class BridgeRuntime extends EventEmitter {
       lastActivityAt: this.lastActivityAt,
       lastError: this.lastError,
       localDeviceSessions: this.devices.size,
-      deviceWritesAllowed: this.allowDeviceWrites,
+      deviceWritesAllowed: false,
       deviceIpAllowlistConfigured: !!this.allowedDeviceIps.trim(),
     };
   }
@@ -298,11 +295,6 @@ class BridgeRuntime extends EventEmitter {
     const payload = message.payload || {};
 
     assertOfficeDeviceTarget(config, this.allowedDeviceIps, this.allowedDevicePorts);
-    if (DEVICE_WRITE_ACTIONS.has(message.action) && !this.allowDeviceWrites) {
-      const error = new Error('Device write or destructive commands are disabled on the office Bridge.');
-      error.code = 'BRIDGE_DEVICE_WRITES_DISABLED';
-      throw error;
-    }
 
     this.lastActivityAt = new Date().toISOString();
     this.emit('command', {
@@ -362,15 +354,6 @@ class BridgeRuntime extends EventEmitter {
           );
         case 'getDeviceUsers':
           return this._withIsolatedDeviceCommand(config, (device) => device.zk.getUsers());
-        case 'setDeviceUser':
-          return this._withIsolatedDeviceCommand(config, (device) => device.zk.setUser(
-            Number(payload.uid),
-            String(payload.userId),
-            String(payload.name || ''),
-            String(payload.password || ''),
-            Number(payload.role || 0),
-            Number(payload.cardNo || 0)
-          ));
         case 'startRealTimeLogs': {
           const device = await this._ensureConnected(config);
           device.stopRealTimeLogs();
@@ -406,12 +389,6 @@ class BridgeRuntime extends EventEmitter {
             };
           });
         }
-        case 'restartDevice':
-          return this._withIsolatedDeviceCommand(
-            config,
-            (device) => device.zk.restart(),
-            { restore: false }
-          );
         default:
           throw new Error(`Unsupported bridge action: ${message.action}`);
       }
