@@ -124,3 +124,12 @@ Operator supplied the full `E:\AMS-cloud-relay-test` terminal log after fast-for
 **Not yet permitted:** declaration of complete button audit, production deployment/restart, physical device mutation, SQLite import/restore, old installer reuse, or closing the biometric enrollment incident. Backups of **each** actual web/demo and installed Desktop database (while applications are stopped), checksum/restore-readability checks, affected K40 account/template investigation by an authorized administrator, disposable-database browser/desktop action verification, physical **read-only** roster/punch verification, Microsoft Excel workbook acceptance and release sign-off remain pending.
 
 **Next phase:** preserve evidence first (see `docs/REMAINING_WORK_AND_RELEASE_PLAN.md` Phase 0), then complete simulated/runtime acceptance and CI investigation. Keep PR #12 draft pending review; no merge or deployment.
+
+
+## 2026-10-14 — Four independently hashed recovery-evidence copies: PASS, SQLite validation pending
+
+The operator's PowerShell log reports `Verified: True` for `Desktop-ams.db`, `Desktop-ams.db.bak`, `Cloudflare-Demo-ams.db` and `Cloudflare-Demo-ams.db.bak` in `E:\AMS-Recovery-Evidence\20261014-001914`; each file was **954,368 bytes**. Before/after source and copied-file SHA256 hashes matched for every file. The Desktop primary and Demo primary hashes differ; Desktop `.bak` differs from its primary; Demo `.bak` equals its primary. See full SHA256 hashes in `docs/PROJECT_STATE.md`.
+
+**Still unverified:** no independent evidence in the transcript that both old app/backend writers were stopped at the moment of copy; no SQLite `PRAGMA integrity_check` has run on the copied files; no demonstration of restore-readability, absence of hidden data corruption, live roster safety, or completeness of fingerprint templates. The incident is not closed and the source-safety PASS does not authorize deployment.
+
+**Next:** perform isolated, **read-only, in-memory** SQLite integrity inspection on the **copies**, not originals. Preserve all four copied images and `backup-manifest.json`. Complete manual browser/Desktop safety matrix and CI runner investigation after evidence validation; keep existing old app offline from K40 and hold draft PR unmerged.
