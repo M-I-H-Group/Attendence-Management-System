@@ -3194,3 +3194,19 @@ Operator ran a read-only `Test-Path` / `Get-Item` / `Get-FileHash` PowerShell in
 **Result:** 4/4 structurally readable; 0 detected SQLite integrity and declared foreign-key problems. The Demo primary has **five more attendance records**, **five more raw device events** and **two fewer device-user mappings** than the Desktop primary, despite equal employee counts. Because these are **separate AMS SQLite installations**, these count differences do **not** alone establish accidental loss, corruption, legitimate recency, matching employee identities, or which data is authoritative. Do not automatically copy, merge, import or rewrite either database. Desktop primary and prior `.bak` have distinct SHA256 hashes though equal counts, indicating some byte difference; Demo primary and Demo `.bak` SHA256 hashes were identical in the earlier hash check.
 
 **Status:** The **hashed-backup and offline SQLite-integrity sub-gates PASS**. Still pending: verify old process shutdown/disconnection from K40 at the time of operation, make an independent external evidence copy, investigate physical K40 enrollment/template loss, assess source-of-truth and date distribution on the two **backups only**, test real Web/Desktop UI buttons with disposable data, actual Excel open, Cloudflare auth/pairing and read-only hardware acceptance, GitHub CI runner execution, and release sign-off. Do not mark incident closed or install an old build. PR #12 remains draft/unmerged.
+
+
+## 2026-10-14 — Backup-only daily comparison isolates Demo surplus to October 13 (operator evidence)
+
+An operator ran in-memory sql.js reads against `E:\AMS-Recovery-Evidence\20261014-001914\Desktop-ams.db` and `Cloudflare-Demo-ams.db`, grouped by `substr(attendance_records.check_time, 1, 10)` and `substr(raw_device_events.normalized_check_time, 1, 10)`. Only one day had differing counts:
+
+| Date | Table | Desktop | Cloudflare Demo | Demo minus Desktop |
+| --- | --- | ---: | ---: | ---: |
+| `2026-10-13` | `attendance_records` | 2 | 7 | +5 |
+| `2026-10-13` | `raw_device_events` | 2 | 7 | +5 |
+
+**Overall raw-event statuses:** Desktop `imported=402`, `unmatched=220`; Demo `imported=407`, `unmatched=220`. This is a consistent **aggregate accounting difference** of +5 imported events and +5 saved attendance records in Demo, but **not record-level proof** that the same five identities or timestamps explain both differences; unchanged aggregate unmatched totals do not prove identical unmatched event sets. Two additional Desktop mapping rows remain a separate unresolved difference.
+
+**Safety decision:** Retain both database images and their original backups without modification; do **not** copy, merge, de-duplicate, backfill, run an import, or update K40 from these counts. Next check can compare privacy-safe derived event fingerprints, raw `0/1` punch states, normalized timestamps, and mapping counts from the **copies alone**; source-generated `ingest_key` includes the local AMS `device_id` and is **not a reliable cross-installation identity**, so do not rely on it for equality across these installations. Keep the ~14:08 Check Out incident open until actual raw state has been verified. The physical K40 biometric-enrollment loss also remains unresolved.
+
+**Previous verified gates unchanged:** 317 automated Windows safety tests passed at application commit `7769a95`, four independent hash-verified evidence copies, four offline SQLite integrity checks OK, foreign-key issues zero. CI runners, old binary disconnection, real UI, Excel, live **read-only** hardware and authorization remain pending.
