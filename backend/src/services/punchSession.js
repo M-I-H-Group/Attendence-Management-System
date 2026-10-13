@@ -36,25 +36,10 @@ function pairPunchSessions(checkInTimes = [], checkOutTimes = [], minGapMs) {
   return sessions;
 }
 
-// Repairs mis-typed device punches within a single day so that check-ins and
-// check-outs always alternate, starting with a check-in. A real device can
-// record two punches of the same type back to back (e.g. an employee taps
-// "check in" again when they meant "check out", or taps "check out" twice).
-// A repeat-type punch is almost always a mis-click, so the later one is flipped
-// to the opposite type. A day that starts with a check-out is likewise treated
-// as a mis-typed check-in. Near-identical double-taps are removed first (via
-// `minGapMs`) so a genuine duplicate is not mistaken for a session change.
-// Regular and overtime punches are normalized independently. The function is
-// shared by the attendance page and both Excel exports so every surface shows
-// the same accurate punch placement. Every punch that was repaired is also
-// returned in `repairs` so raw views can flag the employee's device mistakes.
-//
-// Overtime is only ever registered after office hours: when `shiftEnd` is
-// provided, any overtime punch that falls before the scheduled shift end (e.g.
-// a 15:00 "overtime check-in" while the office runs 10:00-18:00) is excluded
-// from the organized overtime computation entirely — it is neither counted as
-// overtime nor injected into the regular timeline — and flagged in `repairs`
-// with `treated: 'excluded'` so it stays visible in the raw views.
+// Builds read-only normalized sessions. Never silently change the type of a
+// physical Check In/Out event: a repeated punch may be a device configuration
+// issue, not permission to fabricate a checkout. Flag uncertain sequences so
+// the operator can review original K40 evidence instead.
 function normalizePunchSequence({ checkIns = [], checkOuts = [], otCheckIns = [], otCheckOuts = [], minGapMs, shiftEnd } = {}) {
   const repairs = [];
 
@@ -96,63 +81,29 @@ function normalizePunchSequence({ checkIns = [], checkOuts = [], otCheckIns = []
       ...cleanOuts.map((time) => ({ type: 'check_out', time })),
     ].sort((a, b) => a.time - b.time);
 
-    // A mis-click can land next to the punch the employee actually meant to
-    // make (e.g. "check in" tapped again right before the intended "check
-    // out": in 09:42, in 12:57:02, out 12:57:24). The two adjacent different-
-    // type punches are near-identical, and the earlier one is the mistake.
-    // Dropping it keeps the real punch and preserves the single session;
-    // keeping it would let the alternation repair below mirror the pair and
-    // produce two bogus sessions with inverted types. Same-type near pairs are
-    // left intact so the alternation repair still handles them (a deliberate
-    // repeat tap while still clocked in should become the session's check-out).
-    // Overtime is exempt: a brief after-hours OT pair is a real, short session.
-    const dedupeCrossType = !isOvertime;
-    const keptEvents = [];
-    const dedupedRepairs = [];
-    for (let i = 0; i < events.length; i += 1) {
-      const ev = events[i];
-      const next = events[i + 1];
-      if (dedupeCrossType && next && next.time.getTime() - ev.time.getTime() < minGapMs && next.type !== ev.type) {
-        dedupedRepairs.push({
-          time: ev.time,
-          recorded: ev.type,
-          treated: 'excluded',
+    const reviews = [];
+    let previousType = null;
+    for (const event of events) {
+      if (previousType === null && event.type === 'check_out') {
+        reviews.push({
+          time: event.time, recorded: event.type, treated: 'review',
           is_overtime: isOvertime,
-          reason: 'Mis-typed punch landing just before a near-identical punch of the opposite type; treated as a double tap',
+          reason: 'Orphan Check Out. Review raw device evidence; no Check In was invented.',
         });
-        continue;
+      } else if (previousType === event.type) {
+        reviews.push({
+          time: event.time, recorded: event.type, treated: 'review',
+          is_overtime: isOvertime,
+          reason: `Repeated ${event.type}. Original device punch type preserved; review required.`,
+        });
       }
-      keptEvents.push(ev);
-    }
-
-    const repaired = [];
-    const trackRepairs = [];
-    let lastType = null;
-    for (const ev of keptEvents) {
-      let { type, time } = ev;
-      let reason = null;
-      if (lastType === null) {
-        if (type === 'check_out') {
-          type = 'check_in';
-          reason = 'Day started with a check-out; treated as a check-in';
-        }
-      } else if (type === lastType) {
-        type = type === 'check_in' ? 'check_out' : 'check_in';
-        reason = type === 'check_out'
-          ? 'Two check-ins in a row; the later one was treated as a check-out'
-          : 'Two check-outs in a row; the later one was treated as a check-in';
-      }
-      repaired.push({ type, time });
-      if (reason) {
-        trackRepairs.push({ time, recorded: ev.type, treated: type, is_overtime: isOvertime, reason });
-      }
-      lastType = type;
+      previousType = event.type;
     }
 
     return {
-      checkIns: repaired.filter((e) => e.type === 'check_in').map((e) => e.time),
-      checkOuts: repaired.filter((e) => e.type === 'check_out').map((e) => e.time),
-      repairs: [...dedupedRepairs, ...trackRepairs],
+      checkIns: events.filter((e) => e.type === 'check_in').map((e) => e.time),
+      checkOuts: events.filter((e) => e.type === 'check_out').map((e) => e.time),
+      repairs: reviews,
     };
   };
 
