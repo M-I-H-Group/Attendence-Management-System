@@ -855,100 +855,44 @@ export default function Attendance() {
       {recordView !== 'formatted' && (
       <div className="space-y-4 border-t border-slate-100 pt-4">
         {recordView === 'records' && (
-          <>
-            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Punch Details date filters">
-              {[
-                ['today', 'Today'],
-                ['week', 'This Week'],
-                ['month', 'This Month'],
-                ['last3', 'Last 3 Months'],
-                ['all', 'All Dates'],
-                ['custom', 'Custom Range'],
-              ].map(([key, label]) => {
-                const active =
-                  (key === 'today' && period === 'day' && date === todayLocal()) ||
-                  (key === 'week' && period === 'week') ||
-                  (key === 'month' && period === 'month') ||
-                  (key === 'last3' && isLastThreeMonthsPreset(period, customFrom, customTo, todayLocal())) ||
-                  (key === 'all' && period === 'all') ||
-                  (key === 'custom' && period === 'custom' && !isLastThreeMonthsPreset(period, customFrom, customTo, todayLocal()));
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => selectPreset(key)}
-                    aria-pressed={active}
-                    className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${active
-                      ? 'border-blue-200 bg-blue-50 text-blue-700'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:max-w-2xl">
+            <div className="min-w-0">
+              <label className="mb-1 block text-xs font-semibold text-slate-600">From ({isBs ? 'BS' : 'AD'})</label>
+              {isBs ? (
+                <BsDatePicker
+                  value={selectedRangeFrom ? adToBs(selectedRangeFrom) : ''}
+                  onChange={(bs) => changeRangeBoundary('from', bsToAd(bs))}
+                  className="w-full"
+                />
+              ) : (
+                <input
+                  type="date"
+                  aria-label="From date"
+                  value={selectedRangeFrom}
+                  onChange={(event) => changeRangeBoundary('from', event.target.value)}
+                  className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
+                />
+              )}
             </div>
-
-            {period !== 'all' && (
-              <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:max-w-2xl">
-                <div className="min-w-0">
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">From ({isBs ? 'BS' : 'AD'})</label>
-                  {isBs ? (
-                    <BsDatePicker
-                      value={selectedRangeFrom ? adToBs(selectedRangeFrom) : ''}
-                      onChange={(value) => {
-                        const next = bsToAd(value);
-                        setCustomFrom(next);
-                        setCustomTo(selectedRangeTo || next);
-                        setPeriod('custom');
-                      }}
-                      className="w-full"
-                    />
-                  ) : (
-                    <input
-                      type="date"
-                      aria-label="From date"
-                      value={selectedRangeFrom}
-                      onChange={(event) => {
-                        const next = event.target.value;
-                        setCustomFrom(next);
-                        setCustomTo(selectedRangeTo || next);
-                        setPeriod('custom');
-                      }}
-                      className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
-                    />
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">To ({isBs ? 'BS' : 'AD'})</label>
-                  {isBs ? (
-                    <BsDatePicker
-                      value={selectedRangeTo ? adToBs(selectedRangeTo) : ''}
-                      onChange={(value) => {
-                        const next = bsToAd(value);
-                        setCustomFrom(selectedRangeFrom || next);
-                        setCustomTo(next);
-                        setPeriod('custom');
-                      }}
-                      className="w-full"
-                    />
-                  ) : (
-                    <input
-                      type="date"
-                      aria-label="To date"
-                      value={selectedRangeTo}
-                      onChange={(event) => {
-                        const next = event.target.value;
-                        setCustomFrom(selectedRangeFrom || next);
-                        setCustomTo(next);
-                        setPeriod('custom');
-                      }}
-                      className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
-                    />
-                  )}
-                </div>
-              </div>
-            )}
-          </>
+            <div className="min-w-0">
+              <label className="mb-1 block text-xs font-semibold text-slate-600">To ({isBs ? 'BS' : 'AD'})</label>
+              {isBs ? (
+                <BsDatePicker
+                  value={selectedRangeTo ? adToBs(selectedRangeTo) : ''}
+                  onChange={(bs) => changeRangeBoundary('to', bsToAd(bs))}
+                  className="w-full"
+                />
+              ) : (
+                <input
+                  type="date"
+                  aria-label="To date"
+                  value={selectedRangeTo}
+                  onChange={(event) => changeRangeBoundary('to', event.target.value)}
+                  className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
+                />
+              )}
+            </div>
+          </div>
         )}
 
         <div className={recordView === 'records'
@@ -1008,12 +952,6 @@ export default function Attendance() {
         </div>
       </div>
 
-      {recordView === 'records' && period === 'all' && (
-        <p className="text-xs text-slate-500">
-          Showing saved punches across all dates, newest first. Excel export includes all matching dates within the report limits; use a custom date range for longer histories.
-          Employees with no attendance punches do not appear in Punch Details.
-        </p>
-      )}
       {recordView === 'records' && (
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {[
@@ -1579,7 +1517,7 @@ export default function Attendance() {
                   <th className="th">Type</th>
                   <th className="th">
                     <button type="button" onClick={() => toggleSort(recordSort, setRecordSort, 'check_time')} aria-label={`Sort records by date and time ${sortIndicator(recordSort, 'check_time')}`} className="font-semibold hover:text-blue-700">
-                      {period === 'day' ? 'Time' : 'Date & Time'} {sortIndicator(recordSort, 'check_time')}
+                      {selectedRange.from === selectedRange.to ? 'Time' : 'Date & Time'} {sortIndicator(recordSort, 'check_time')}
                     </button>
                   </th>
                   <th className="th">Source</th>
@@ -1596,14 +1534,9 @@ export default function Attendance() {
                   <tr><td colSpan="9">
                     <EmptyState
                       icon={<svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>}
-                      title={period === 'all' ? 'No attendance punches saved yet' : 'No punches match these filters'}
-                      message={period === 'all'
-                        ? 'Employees and attendance punches are stored separately. Importing an employee does not create punches. Check Data Transfer for imported, duplicate or unmatched counts and confirm device-user mapping.'
-                        : `No punches found for ${rangeLabel.toLowerCase()}. Existing punches on other dates may be hidden by this filter.`} />
+                      title="No punches match these dates and filters"
+                      message={`No punches found for ${rangeLabel.toLowerCase()}. Check the dates and device mapping; importing employees alone does not create attendance punches.`} />
                     <div className="flex flex-wrap justify-center gap-2 pb-5">
-                      {period !== 'all' && (
-                        <Button size="sm" variant="secondary" onClick={() => { setPeriod('all'); setRecordPage(1); }}>Show all dates</Button>
-                      )}
                       {(filterEmp || filterDept) && (
                         <Button size="sm" variant="secondary" onClick={() => { setFilterEmp(''); setFilterDept(''); setRecordPage(1); }}>Clear employee and department filters</Button>
                       )}
@@ -1694,7 +1627,7 @@ export default function Attendance() {
                               </div>
                             </td>
                             <td className="td text-xs">
-                              {period === 'day' ? (
+                              {selectedRange.from === selectedRange.to ? (
                                 <>
                                   <span className="block font-mono font-medium text-gray-700">{formatClock(rec.check_time)}</span>
                                   {isBs && <span className="block text-[10px] text-indigo-500">{formatBsDate(rec.check_time)}</span>}
