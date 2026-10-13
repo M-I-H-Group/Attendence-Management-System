@@ -79,15 +79,15 @@ The Devices screen separates:
 4. **Users & Mappings** — reads physical user ID, UID, name, privilege, card number and AMS mapping state
 5. **Attendance logs** — existing attendance import/sync workflow
 
-Device-user management supports:
+Device-user management on this safety branch is **read-only for the physical K40 roster**. It supports:
 
-- create and verify a physical user
-- edit user ID/name/privilege/card and verify read-back
-- delete only from the physical device while preserving AMS employee/history by default
-- link/unlink an existing AMS employee
-- import one physical user as an AMS employee
-- reconcile mapped, device-only, AMS-only and name-mismatch records
+- inspect physical K40 users and safely view reconciliation status
+- link/unlink an existing AMS employee **in the AMS database only**
+- import a physical user identity as a new **local AMS employee and mapping** (never biometric templates)
+- review mapped, device-only, AMS-only and name-mismatch records
 - realtime browser refresh through Socket.IO
+
+**Physical K40 create, edit, delete, clear attendance and restart commands have been removed from the AMS connector and Bridge implementations.** Employee profile edits must never write to the K40. Employee/device hard-delete actions are unavailable; device Deactivate/Reactivate remains an AMS-only status action. Old installed versions can still contain unsafe commands: stop and replace them only after the safety release gate and a protected database backup. See [emergency safety phases](docs/SAFETY_REMEDIATION_PHASES_2026-10-13.md).
 
 Device passwords are not returned to the browser.
 
