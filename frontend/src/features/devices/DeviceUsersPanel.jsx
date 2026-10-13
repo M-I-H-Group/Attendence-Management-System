@@ -418,7 +418,6 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
         open={Boolean(selected) && !detailsBlockedByAction}
         user={selected}
         status={statusMeta(selected?.mapping_status)}
-        reconciling={reconciling}
         onClose={() => setSelectedId(null)}
         onLink={() => openLinkUser(selected)}
         onImport={() => openImportUser(selected)}
