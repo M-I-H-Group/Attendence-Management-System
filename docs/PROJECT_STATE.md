@@ -3178,3 +3178,19 @@ Operator ran a read-only `Test-Path` / `Get-Item` / `Get-FileHash` PowerShell in
 **What this proves:** The operator reports successful copies with source stability and byte-for-byte hash equality, plus a written manifest. The assistant did **not** execute PowerShell or independently open these files. Confirmation that all AMS writer processes were stopped during copying is **not** present in the transcript, and SHA256 equality by itself is **not** a SQLite `integrity_check`, valid application schema check, physical biometric enrollment recovery, or proven off-disk disaster recovery.
 
 **Next safe step:** Use an isolated read-only SQL.js/SQLite loader on the **evidence copies alone** to execute `PRAGMA integrity_check` and report table counts only; do not invoke application `initDatabase()` (it may recover/migrate/save a DB) and do not open originals via AMS. Independently verify old Web/Desktop instances cannot reach the K40; investigate affected enrollments via authorized read-only procedures. Next, safe disposable-data/browser/Desktop manual acceptance and real Excel verification. Keep draft PR #12 unmerged and no production restart/installer.
+
+
+## 2026-10-14 — Offline SQL.js integrity and foreign-key validation: ALL FOUR EVIDENCE COPIES PASS
+
+**Evidence:** Operator ran an isolated Node.js/sql.js script directly against the four **copied** files in `E:\AMS-Recovery-Evidence\20261014-001914`. The script reads each file as bytes into an in-memory `new SQL.Database(...)`, runs `PRAGMA integrity_check`, `PRAGMA foreign_key_check`, counts selected tables, and closes the in-memory handle. It did **not** call AMS's `initDatabase()`, point `AMS_DB_PATH` at live data, start a server, or communicate with K40. Every file reported `integrity: "OK"` and `foreignKeyIssues: 0`.
+
+| Evidence copy | Integrity | FK violations | employees | attendance_records | device_user_mapping | raw_device_events |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Desktop-ams.db | OK | 0 | 4 | 402 | 4 | 622 |
+| Desktop-ams.db.bak | OK | 0 | 4 | 402 | 4 | 622 |
+| Cloudflare-Demo-ams.db | OK | 0 | 4 | 407 | 2 | 627 |
+| Cloudflare-Demo-ams.db.bak | OK | 0 | 4 | 407 | 2 | 627 |
+
+**Result:** 4/4 structurally readable; 0 detected SQLite integrity and declared foreign-key problems. The Demo primary has **five more attendance records**, **five more raw device events** and **two fewer device-user mappings** than the Desktop primary, despite equal employee counts. Because these are **separate AMS SQLite installations**, these count differences do **not** alone establish accidental loss, corruption, legitimate recency, matching employee identities, or which data is authoritative. Do not automatically copy, merge, import or rewrite either database. Desktop primary and prior `.bak` have distinct SHA256 hashes though equal counts, indicating some byte difference; Demo primary and Demo `.bak` SHA256 hashes were identical in the earlier hash check.
+
+**Status:** The **hashed-backup and offline SQLite-integrity sub-gates PASS**. Still pending: verify old process shutdown/disconnection from K40 at the time of operation, make an independent external evidence copy, investigate physical K40 enrollment/template loss, assess source-of-truth and date distribution on the two **backups only**, test real Web/Desktop UI buttons with disposable data, actual Excel open, Cloudflare auth/pairing and read-only hardware acceptance, GitHub CI runner execution, and release sign-off. Do not mark incident closed or install an old build. PR #12 remains draft/unmerged.
