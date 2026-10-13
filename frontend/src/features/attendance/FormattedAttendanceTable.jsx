@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import api from '../../services/api';
 import { downloadExcelResponse, excelExportError } from '../../utils/downloadExcel';
 import { useDateSystem } from '../../context/DateSystemContext';
@@ -6,7 +6,7 @@ import { adToBs, bsToAd } from '../../utils/bikramSambat';
 import BsDatePicker from '../../components/ui/BsDatePicker';
 import Button from '../../components/ui/Button';
 import Modal from '../../components/ui/Modal';
-import { DEFAULT_FORMATTED_SORT, nextFormattedSort, visibleFormattedRecords, employeesWithoutFormattedPunches } from '../../utils/recordsPresentation';
+import { DEFAULT_FORMATTED_SORT, nextFormattedSort, visibleFormattedRecords, employeesWithoutFormattedPunches, attendanceRangeError } from '../../utils/recordsPresentation';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import EmptyState from '../../components/ui/EmptyState';
 import { LoadingScreen } from '../../components/ui/Spinner';
@@ -219,15 +219,12 @@ export default function FormattedAttendanceTable({
   employees = [],
   departments = [],
   onAttendanceChanged,
+  onDateRangeChange,
   onRefresh,
   onSettingsChanged,
   refreshToken = 0,
 }) {
   const toast = useToast();
-  const [draftFrom, setDraftFrom] = useState(initialFrom || '');
-  const [draftTo, setDraftTo] = useState(initialTo || '');
-  const [draftEmployee, setDraftEmployee] = useState(initialEmployeeId || '');
-  const [draftDepartment, setDraftDepartment] = useState(initialDepartmentId || '');
   const [filters, setFilters] = useState({
     from: initialFrom || '',
     to: initialTo || '',
@@ -236,6 +233,8 @@ export default function FormattedAttendanceTable({
   });
   const [payload, setPayload] = useState(null);
   const [loading, setLoading] = useState(true);
+  const requestSequence = useRef(0);
+  const lastRefreshToken = useRef(refreshToken);
   const [tableTab, setTableTab] = useState('table');
   const [sort, setSort] = useState(DEFAULT_FORMATTED_SORT);
   const [needsReviewOnly, setNeedsReviewOnly] = useState(false);
@@ -269,22 +268,44 @@ export default function FormattedAttendanceTable({
   const [savingSettings, setSavingSettings] = useState(false);
 
   useEffect(() => {
-    setDraftFrom(initialFrom || '');
-    setDraftTo(initialTo || '');
-    setDraftEmployee(initialEmployeeId || '');
-    setDraftDepartment(initialDepartmentId || '');
-    setFilters({
-      from: initialFrom || '',
-      to: initialTo || '',
-      employeeId: initialEmployeeId || '',
-      departmentId: initialDepartmentId || '',
-    });
-  }, [initialFrom, initialTo, initialEmployeeId, initialDepartmentId]);
+    setFilters((current) => (
+      current.from === (initialFrom || '') && current.to === (initialTo || '')
+        ? current
+        : { ...current, from: initialFrom || '', to: initialTo || '' }
+    ));
+  }, [initialFrom, initialTo]);
+
+  useEffect(() => {
+    setFilters((current) => (
+      current.employeeId === (initialEmployeeId || '') && current.departmentId === (initialDepartmentId || '')
+        ? current
+        : { ...current, employeeId: initialEmployeeId || '', departmentId: initialDepartmentId || '' }
+    ));
+  }, [initialEmployeeId, initialDepartmentId]);
+
+  const rangeError = attendanceRangeError(filters.from, filters.to, 93);
+
+  function updateRange(boundary, value) {
+    // Move the other endpoint when needed; every valid selection is applied immediately.
+    const next = { ...filters, [boundary]: value };
+    if (boundary === 'from' && value && next.to && value > next.to) next.to = value;
+    if (boundary === 'to' && value && next.from && value < next.from) next.from = value;
+    setFilters(next);
+    onDateRangeChange?.(next.from, next.to);
+  }
 
   const loadData = useCallback(async ({ silent = false } = {}) => {
-    if (!filters.from || !filters.to) return false;
+    const requestId = ++requestSequence.current;
+    if (attendanceRangeError(filters.from, filters.to, 93)) {
+      setPayload(null);
+      setLoading(false);
+      return false;
+    }
     try {
-      if (!silent) setLoading(true);
+      if (!silent) {
+        setLoading(true);
+        setPayload(null);
+      }
       const params = {
         from: filters.from,
         to: filters.to,
@@ -294,6 +315,7 @@ export default function FormattedAttendanceTable({
       if (filters.employeeId) params.employee_id = filters.employeeId;
       if (filters.departmentId) params.department_id = filters.departmentId;
       const response = await api.get('/attendance/formatted', { params });
+      if (requestId !== requestSequence.current) return false;
       setPayload(response.data);
       const current = response.data.settings || {};
       setSettingsForm((previous) => ({
@@ -305,11 +327,12 @@ export default function FormattedAttendanceTable({
       }));
       return true;
     } catch (error) {
+      if (requestId !== requestSequence.current) return false;
       toast.error(error.response?.data?.error || 'Could not load formatted attendance.');
       if (!silent) setPayload(null);
       return false;
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent && requestId === requestSequence.current) setLoading(false);
     }
   }, [filters, sort, toast]);
 
@@ -318,7 +341,9 @@ export default function FormattedAttendanceTable({
   }, [loadData]);
 
   useEffect(() => {
-    if (refreshToken) loadData({ silent: true });
+    if (lastRefreshToken.current === refreshToken) return;
+    lastRefreshToken.current = refreshToken;
+    loadData({ silent: true });
   }, [refreshToken, loadData]);
 
   async function refreshData() {
@@ -337,37 +362,6 @@ export default function FormattedAttendanceTable({
     }
   }
 
-  function applyFilters() {
-    if (!draftFrom || !draftTo) {
-      toast.error('Choose both From and To dates.');
-      return;
-    }
-    if (draftFrom > draftTo) {
-      toast.error('From date must be before or equal to To date.');
-      return;
-    }
-    setFilters({
-      from: draftFrom,
-      to: draftTo,
-      employeeId: draftEmployee,
-      departmentId: draftDepartment,
-    });
-  }
-
-  function resetFilters() {
-    setDraftFrom(initialFrom || '');
-    setDraftTo(initialTo || '');
-    setDraftEmployee('');
-    setDraftDepartment('');
-    setFilters({
-      from: initialFrom || '',
-      to: initialTo || '',
-      employeeId: '',
-      departmentId: '',
-    });
-    setSort(DEFAULT_FORMATTED_SORT);
-    setNeedsReviewOnly(false);
-  }
 
   function toggleSort(field) {
     setSort((current) => nextFormattedSort(current, field));
@@ -627,44 +621,39 @@ export default function FormattedAttendanceTable({
   return (
     <div className="space-y-4">
       <div className="relative z-20 rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className="grid gap-3 rounded-t-xl p-5 md:grid-cols-2 xl:grid-cols-[1fr_1fr_1.2fr_auto]">
-          <RecordDateField label="From" value={draftFrom} onChange={setDraftFrom} />
-          <RecordDateField label="To" value={draftTo} onChange={setDraftTo} />
-          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
-            <div>
-              <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">Employee</label>
-              <select
-                value={draftEmployee}
-                onChange={(event) => setDraftEmployee(event.target.value)}
-                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 outline-none focus:border-blue-400"
-              >
-                <option value="">All employees</option>
-                {sortedEmployees.map((employee) => (
-                  <option key={employee.id} value={employee.id}>
-                    {employee.first_name} {employee.last_name} ({employee.employee_id})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">Department</label>
-              <select
-                value={draftDepartment}
-                onChange={(event) => setDraftDepartment(event.target.value)}
-                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 outline-none focus:border-blue-400"
-              >
-                <option value="">All departments</option>
-                {departments.map((department) => (
-                  <option key={department.id} value={department.id}>{department.name}</option>
-                ))}
-              </select>
-            </div>
+        <div className="grid gap-3 rounded-t-xl p-5 md:grid-cols-2 xl:grid-cols-4">
+          <RecordDateField label="From" value={filters.from} onChange={(value) => updateRange('from', value)} />
+          <RecordDateField label="To" value={filters.to} onChange={(value) => updateRange('to', value)} />
+          <div className="min-w-0">
+            <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">Employee</label>
+            <select
+              value={filters.employeeId}
+              onChange={(event) => setFilters((current) => ({ ...current, employeeId: event.target.value }))}
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 outline-none focus:border-blue-400"
+            >
+              <option value="">All employees</option>
+              {sortedEmployees.map((employee) => (
+                <option key={employee.id} value={employee.id}>
+                  {employee.first_name} {employee.last_name} ({employee.employee_id})
+                </option>
+              ))}
+            </select>
           </div>
-          <div className="flex min-w-36 flex-col justify-end gap-2">
-            <Button onClick={applyFilters}>🔍 Apply</Button>
-            <Button variant="secondary" onClick={resetFilters}>↺ Reset</Button>
+          <div className="min-w-0">
+            <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">Department</label>
+            <select
+              value={filters.departmentId}
+              onChange={(event) => setFilters((current) => ({ ...current, departmentId: event.target.value }))}
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 outline-none focus:border-blue-400"
+            >
+              <option value="">All departments</option>
+              {departments.map((department) => (
+                <option key={department.id} value={department.id}>{department.name}</option>
+              ))}
+            </select>
           </div>
         </div>
+        {rangeError && <p role="alert" className="border-t border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-800">{rangeError}</p>}
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5">
           <div className="flex flex-wrap">
@@ -705,7 +694,7 @@ export default function FormattedAttendanceTable({
               variant="secondary"
               onClick={exportTable}
               loading={exporting}
-              disabled={loading || allRows.length === 0}
+              disabled={loading || !!rangeError || allRows.length === 0}
             >
               Export Excel (.xlsx)
             </Button>
@@ -784,7 +773,9 @@ export default function FormattedAttendanceTable({
             </div>
           </div>
 
-          {loading ? (
+          {rangeError ? (
+            <div className="card p-6 text-sm text-slate-600">Choose a valid From and To range to display attendance.</div>
+          ) : loading ? (
             <div className="card"><LoadingScreen message="Loading formatted attendance..." /></div>
           ) : rows.length === 0 ? (
             <div className="card">
