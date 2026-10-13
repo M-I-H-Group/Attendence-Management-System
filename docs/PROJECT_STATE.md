@@ -3084,3 +3084,19 @@ Feature branch `feature/ams-iot-transfer-hardening` (not merged/deployed):
 - Daily Summary retains its separate single-day picker because its endpoint is day-scoped. Manual Refresh is preserved for connectivity failures; live filter reloading does **not** depend on Socket.IO availability.
 - Regression coverage in `frontend/test/attendanceLiveFilters.test.mjs`, wired into `frontend test:records`. Changes on `feature/ams-iot-transfer-hardening`, not deployed/merged. **Frontend Node22 build/lint/tests and browser screenshots still require verification in the Windows checkout.** No physical K40, DB, or attendance history modified.
 
+
+
+## 2026-10-13 checkpoint — K40 Check Out reported as Check In
+
+Users reported that two employees' 2026-10-13 14:08 punches appeared as `check_in` while they reportedly pressed Check Out on the physical terminal; the Attendance Table displayed "Mis-press check_in at slot out1".
+
+**Code audit findings:**
+- `backend/src/services/device/zkteco.js` historically read the `zkteco-js` `state` field and mapped `0=check_in`, `1=check_out`, `2=break_out`, `3=break_in`, `4=OT in`, `5=OT out`. This agrees with the ZKTeco punch-state protocol. The library's `type` field is verification method, not checkout status. **No evidence of an inverted state mapping was found.**
+- `syncService.syncSingleRecord` previously accepted a connector-supplied `checkType` as long as the raw status was in 0–5. A contradictory value (raw `state=1` and `checkType=check_in`) could therefore be inserted. The new shared `device/punchState.js` validates the interpreted type and overtime bit against the raw status. Contradictions remain in `raw_device_events` with diagnostic `error` status and are NOT inserted into `attendance_records`. Normal manual/pull/realtime records keep their previous meaning.
+- `formattedAttendanceService.cleanPunches` previously called any unexpected punch in the fixed four-slot sequence a "Mis-press". This is a **heuristic, not proof of operator error**. The wording now describes the unexpected stored type and instructs review. The server exposes read-only `raw_device_events.raw_state` on anomalies, and the UI has a "K40 Raw State" column to distinguish original device status from mapped record type. Neither layer automatically converts a check-in to a check-out or edits old attendance.
+- Added `backend/test/devicePunchState.test.js`, expanded `backend/test/formattedAttendanceService.test.js`. These are committed on feature branch; local Node 22 test run, build, live K40 comparison **pending**. No K40 commands, live DB writes, backfills, or corrective edits were performed.
+- **Next verification:** after pulling/building, inspect Records → Attendance Table → Exceptions/Anomalies → "K40 Raw State" for the two 14:08 punches:
+  - raw `0 · Check In` with stored `check_in`: importer faithfully followed device-reported status; check K40 punch mode/function-key settings. A human-selected checkout not recorded as state 1 is a terminal configuration/operator workflow problem until proven otherwise.
+  - raw `1 · Check Out` with stored `check_in`: historical mismatch needs a supervised, audited correction; inspect original event and related import path, never bulk-auto-rewrite.
+  - "Not available": no raw linked device event; investigate event source/mapping before drawing conclusions.
+
