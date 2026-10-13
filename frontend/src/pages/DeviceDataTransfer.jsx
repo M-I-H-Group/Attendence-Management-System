@@ -367,7 +367,10 @@ function DeviceDataTransferPanel() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => setSelectedUserIds(new Set())}
+                onClick={() => {
+                  setSelectedUserIds(new Set());
+                  setApprovedExistingLinks(new Set());
+                }}
                 disabled={selectedUserIds.size === 0}
               >
                 Clear
