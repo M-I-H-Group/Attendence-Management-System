@@ -194,3 +194,10 @@ Read-only inspection of the hashed **Cloudflare Demo copy** established that the
 | Desktop gateway, Cloudflare, remote pairing/revoke | Authenticated IPC, WSS only, independent office pin, revoked transport blocked, stale grants ignored | UNTESTED |
 
 **Stop conditions:** Any attempt to call `setUser`, `deleteUser`, clear logs or restart K40; any loss of employee/attendance history from Unlink/Deactivate; any silently reassigned enrollment ID; unexpected SQLite writes to original/evidence files; any payroll calculation that silently treats an original state-0 Check In as device state-1 Check Out. Mark each runtime action PASS only with actual browser/Desktop/API evidence and an identified disposable database. Record failures with issue IDs; do not mark the whole app safe from unit tests alone.
+
+
+## 2026-10-14 — Runtime acceptance harness must be network/device-isolated
+
+Source review before any live click-testing found two operational risks in `backend/src/server.js`: `server.listen(PORT)` does **not explicitly bind loopback** (can accept connections on interfaces beyond localhost), and `autoConnectDevices()` attempts to connect any active auto-sync-enabled saved K40 configs at startup. `backend/src/controllers/deviceController.js` also performs direct device diagnostics for test-connection actions. Therefore **do not start a test browser/backend against either production DB or the copied evidence DB**, and do not claim `PORT=5099` alone prevents network or K40 access.
+
+Before actual Phase 4 clicks, a separate **new disposable AMS_DB_PATH**, explicit loopback-only listener, and fail-closed fake/disabled hardware connector for **every** device access path (including Test Connection) are required. The old installed Desktop and Cloudflare instances should remain offline from the K40. Existing Windows source tests are green but do not substitute for this runtime isolation. No connector or network isolation code was changed in this checkpoint; acceptance remains UNTESTED.
