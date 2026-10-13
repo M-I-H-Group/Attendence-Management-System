@@ -246,7 +246,7 @@ export default function MonthlySummary() {
           <div className="card !p-3 flex items-center gap-3 border-amber-200 bg-amber-50">
             <svg className="w-5 h-5 text-amber-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
             <p className="text-amber-700 text-sm flex-1">
-              {n} mis-typed device punch{n === 1 ? '' : 'es'} auto-fixed in this period. Open the <button onClick={() => setShowRawLog(true)} className="underline font-semibold">Raw Punch Log</button> tab to see each original entry and why it was fixed.
+              {n} punch event{n === 1 ? '' : 's'} flagged for review or overtime exclusion. No Check In/Out types were automatically changed. Open the <button onClick={() => setShowRawLog(true)} className="underline font-semibold">Raw Punch Log</button> tab to see each original entry and why it was flagged.
             </p>
           </div>
         );
@@ -259,8 +259,8 @@ export default function MonthlySummary() {
         </div>
         <p className="text-[11px] text-gray-400 leading-snug max-w-md">
           {showRawLog
-            ? 'Raw view — every punch exactly as recorded by the device, with auto-fixed and excluded entries flagged.'
-            : 'Organized view — device mistakes like a second check-in where a check-out was intended are auto-fixed and counted once; overtime counts only after office hours.'}
+            ? 'Raw view — original recorded punch types; uncertain sequences are marked Review and overtime exclusions are shown.'
+            : 'Organized view — reports use original Check In/Out types. Unmatched or repeated punches require operator review; no checkout is invented.'}
         </p>
       </div>
 
@@ -276,7 +276,7 @@ export default function MonthlySummary() {
                   <th className="th">Department</th>
                   <th className="th">Punch Time</th>
                   <th className="th">Type</th>
-                  <th className="th">Fixed</th>
+                  <th className="th">Review / Exclusion</th>
                   <th className="th">Source</th>
                   <th className="th">Device IP</th>
                   <th className="th">Notes</th>
@@ -317,7 +317,7 @@ export default function MonthlySummary() {
                         <span title={p.fixed_reason || ''} className="badge-red !text-[10px] cursor-help">Excluded (not OT)</span>
                       ) : p.fixed ? (
                         <span title={p.fixed_reason || ''} className="badge-yellow !text-[10px] cursor-help">
-                          {p.fixed === 'check_in' ? 'Treated as Check In' : 'Treated as Check Out'}
+                          {p.fixed === 'review' ? 'Review punch type' : 'Check event'}
                         </span>
                       ) : (
                         <span className="text-gray-300 text-xs">—</span>
