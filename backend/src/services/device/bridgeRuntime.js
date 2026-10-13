@@ -26,7 +26,7 @@ function redactError(error) {
   return message.replace(/Bearer\s+[^\s]+/gi, 'Bearer [REDACTED]');
 }
 
-function assertOfficeDeviceTarget(config, allowedDeviceIps = '') {
+function assertOfficeDeviceTarget(config, allowedDeviceIps = '', allowedDevicePorts = '4370') {
   const { isIP } = require('node:net');
   const ip = String(config?.ip_address || '');
   if (isIP(ip) !== 4) {
@@ -42,6 +42,11 @@ function assertOfficeDeviceTarget(config, allowedDeviceIps = '') {
   const port = Number(config?.port ?? 4370);
   if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
     throw new Error('Office Bridge device port is invalid.');
+  }
+  const permittedPorts = String(allowedDevicePorts || '4370').split(',')
+    .map((item) => item.trim()).filter(Boolean);
+  if (!permittedPorts.includes(String(port))) {
+    throw new Error('Device port is not on the office Bridge allowlist.');
   }
   const allowlist = String(allowedDeviceIps || '').split(',').map((item) => item.trim()).filter(Boolean);
   if (allowlist.length && !allowlist.includes(ip)) {
@@ -73,6 +78,7 @@ class BridgeRuntime extends EventEmitter {
     metadata = {},
     allowDeviceWrites = process.env.AMS_BRIDGE_ALLOW_DEVICE_WRITES === 'true',
     allowedDeviceIps = process.env.AMS_BRIDGE_ALLOWED_DEVICE_IPS || '',
+    allowedDevicePorts = process.env.AMS_BRIDGE_ALLOWED_DEVICE_PORTS || '4370',
   } = {}) {
     super();
     this.url = String(url || '').trim();
@@ -81,6 +87,7 @@ class BridgeRuntime extends EventEmitter {
     this.DeviceClass = DeviceClass;
     this.allowDeviceWrites = allowDeviceWrites === true;
     this.allowedDeviceIps = String(allowedDeviceIps || '');
+    this.allowedDevicePorts = String(allowedDevicePorts || '4370');
     this.logger = logger;
     this.metadata = {
       appVersion: metadata?.appVersion ? String(metadata.appVersion).slice(0, 64) : null,
@@ -182,7 +189,7 @@ class BridgeRuntime extends EventEmitter {
   }
 
   async testDevice({ ip_address, port = 4370, timeout = 5000 } = {}) {
-    assertOfficeDeviceTarget({ ip_address, port }, this.allowedDeviceIps);
+    assertOfficeDeviceTarget({ ip_address, port }, this.allowedDeviceIps, this.allowedDevicePorts);
     const device = new this.DeviceClass(String(ip_address), Number(port || 4370));
     const startedAt = Date.now();
     try {
@@ -290,7 +297,7 @@ class BridgeRuntime extends EventEmitter {
     const config = message.device || {};
     const payload = message.payload || {};
 
-    assertOfficeDeviceTarget(config, this.allowedDeviceIps);
+    assertOfficeDeviceTarget(config, this.allowedDeviceIps, this.allowedDevicePorts);
     if (DEVICE_WRITE_ACTIONS.has(message.action) && !this.allowDeviceWrites) {
       const error = new Error('Device write or destructive commands are disabled on the office Bridge.');
       error.code = 'BRIDGE_DEVICE_WRITES_DISABLED';
