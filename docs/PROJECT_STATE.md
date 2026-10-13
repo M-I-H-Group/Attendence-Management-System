@@ -3100,3 +3100,14 @@ Users reported that two employees' 2026-10-13 14:08 punches appeared as `check_i
   - raw `1 · Check Out` with stored `check_in`: historical mismatch needs a supervised, audited correction; inspect original event and related import path, never bulk-auto-rewrite.
   - "Not available": no raw linked device event; investigate event source/mapping before drawing conclusions.
 
+
+
+## 2026-10-13 checkpoint — move functional Attendance Table settings to global Settings
+
+- Reviewed Records → Attendance Table → Settings. The four controls are functional and already persisted as `system_settings` keys: `formatted_standard_check_in`, `formatted_standard_check_out`, `standard_lunch_minutes`, `formatted_correction_window_minutes`. `formattedAttendanceService.buildFormattedRecord` reads them via `getCachedSettings()` and applies them to D1/D2/D3, working-hour and anomalous punch detection. Changing them does **not** set K40 punch modes or rewrite raw attendance.
+- These same four keys were already available within the main `/settings` page under Attendance Rules, making the nested Attendance settings form unnecessary and confusing. Kept the storage keys unchanged and regrouped metadata into a dedicated **Settings → Attendance Table** section, with descriptions and a link back to Records → Attendance Table.
+- Deleted the nested Settings tab and duplicate `PUT /settings` handler/form in `FormattedAttendanceTable.jsx`. Records now retains only **Attendance Table** and **Exceptions / Anomalies** sub-tabs. Removed the orphan `onSettingsChanged` prop. Main Settings continues to use the existing validated UX for dirty state, save/discard and the same backend `PUT /settings` API.
+- Included regression tests: `backend/test/formattedAttendanceSettingsLocation.test.js` verifies category metadata and real formula inputs, and `frontend/test/attendanceSettingsLocation.test.mjs` checks the moved navigation and absence of the duplicate form. Added frontend test to `test:records`.
+- Fixed an unrelated missing `toDateStrLocal` import in `Attendance.jsx` observed during the edit (used in fallback initial date calculation).
+- No DB migration, device writes, or live attendance mutations. Source verification completed; **Node22 test/build/lint and user browser acceptance are pending** (repository checkout is not mounted in this execution environment).
+
