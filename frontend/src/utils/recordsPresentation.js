@@ -61,3 +61,22 @@ export function employeesWithoutFormattedPunches(records, employees, filters = {
     !withPunches.has(String(employee.id))
   ));
 }
+
+/** Validate an AD date range before requesting or exporting attendance. */
+export function attendanceRangeError(from, to, maxDays = null) {
+  if (!from || !to) return 'Select both From and To dates.';
+  const pattern = /^\d{4}-\d{2}-\d{2}$/;
+  if (!pattern.test(from) || !pattern.test(to)) return 'Choose valid dates.';
+  const start = Date.parse(`${from}T00:00:00Z`);
+  const end = Date.parse(`${to}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end) ||
+      new Date(start).toISOString().slice(0, 10) !== from ||
+      new Date(end).toISOString().slice(0, 10) !== to) {
+    return 'Choose valid dates.';
+  }
+  if (start > end) return 'From date must be on or before To date.';
+  if (maxDays && (end - start) / 86400000 + 1 > maxDays) {
+    return `Attendance Table supports a maximum of ${maxDays} days. Choose a shorter range.`;
+  }
+  return '';
+}
