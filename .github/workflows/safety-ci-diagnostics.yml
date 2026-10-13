@@ -1,0 +1,55 @@
+name: AMS one-time safety test diagnostics
+
+on:
+  push:
+    branches: ["feature/ams-iot-transfer-hardening"]
+    paths: [".github/workflows/safety-ci-diagnostics.yml"]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  capture-failures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+      - name: Install isolated dependencies
+        run: |
+          npm ci --prefix backend
+          npm ci --prefix frontend
+      - name: Capture both test results without changing hardware or DB
+        shell: bash
+        run: |
+          npm --prefix backend test > /tmp/ams-backend-test.log 2>&1 || true
+          npm --prefix frontend run test:records > /tmp/ams-frontend-test.log 2>&1 || true
+          node - <<'NODE'
+          const fs = require('fs');
+          const parts = ['# Safety test diagnostics (isolated GitHub CI)', '', 'Run: '+process.env.GITHUB_SHA, 'No office hardware or production database was connected.', ''];
+          for (const [title, filename] of [
+            ['Backend', '/tmp/ams-backend-test.log'],
+            ['Frontend', '/tmp/ams-frontend-test.log'],
+          ]) {
+            const lines = fs.readFileSync(filename, 'utf8').split('\n');
+            let capture = [];
+            const want = /^(?:not ok\b|\s*(?:error:|failureType:|location:|code:|expected:|actual:|operator:|stack:)|[#✖].*(?:fail|error)|.*(?:Error\s*\[ERR_|SyntaxError:|MODULE_NOT_FOUND|Cannot find module))/i;
+            for (let i = 0; i < lines.length; i++) {
+              if (!want.test(lines[i])) continue;
+              capture.push(...lines.slice(Math.max(0, i - 1), Math.min(lines.length, i + 5)));
+            }
+            capture = [...new Set(capture)].slice(0, 180);
+            parts.push('## '+title, 'Detected diagnostics:', '```text', ...(capture.length ? capture : lines.slice(-20)), '```', '');
+          }
+          fs.writeFileSync('/tmp/ams-safety-test-diagnostics.md', parts.join('\n').slice(0, 55000));
+          NODE
+      - name: Publish diagnostics to private GitHub issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --repo "${{ github.repository }}" \
+            --title "AMS safety CI diagnostic ${GITHUB_SHA:0:10}" \
+            --body-file /tmp/ams-safety-test-diagnostics.md
