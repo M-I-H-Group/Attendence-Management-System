@@ -41,6 +41,16 @@ try {
     }
   }
 
+  # Block direct deletion of AMS employee rows anywhere in executable backend
+  # source. SQL rollback is allowed; compensating hard-deletes are not.
+  $backendSources = Get-ChildItem (Join-Path $repo 'backend/src') -Recurse -File -Filter '*.js'
+  foreach ($sourceFile in $backendSources) {
+    $code = Get-Content $sourceFile.FullName -Raw
+    if ($code -match '(?i)\bDELETE\s+FROM\s+employees\b') {
+      throw "BLOCKED: employee hard-delete SQL found in $($sourceFile.FullName)."
+    }
+  }
+
   # Never let a test runner use Desktop/Cloudflare SQLite data.
   $env:NODE_ENV = 'test'
   $env:AMS_DB_PATH = $tempDb
