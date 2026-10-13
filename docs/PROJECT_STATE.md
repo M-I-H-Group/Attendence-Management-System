@@ -3210,3 +3210,24 @@ An operator ran in-memory sql.js reads against `E:\AMS-Recovery-Evidence\2026101
 **Safety decision:** Retain both database images and their original backups without modification; do **not** copy, merge, de-duplicate, backfill, run an import, or update K40 from these counts. Next check can compare privacy-safe derived event fingerprints, raw `0/1` punch states, normalized timestamps, and mapping counts from the **copies alone**; source-generated `ingest_key` includes the local AMS `device_id` and is **not a reliable cross-installation identity**, so do not rely on it for equality across these installations. Keep the ~14:08 Check Out incident open until actual raw state has been verified. The physical K40 biometric-enrollment loss also remains unresolved.
 
 **Previous verified gates unchanged:** 317 automated Windows safety tests passed at application commit `7769a95`, four independent hash-verified evidence copies, four offline SQLite integrity checks OK, foreign-key issues zero. CI runners, old binary disconnection, real UI, Excel, live **read-only** hardware and authorization remain pending.
+
+
+## 2026-10-14 — Backup-only record fingerprint comparison: five Demo-only raw events, mapping pairs differ
+
+Operator ran a JavaScript/sql.js comparison directly against the protected **Desktop and Demo copies** only. The cross-installation raw-event fingerprint used `enroll_id`, `device_record_id`, normalized/raw timestamps, raw `state`, and `verify_mode` (excluding installation-local `device_id`); the mapping fingerprint used `employees.employee_id` plus `device_user_mapping.device_user_id`. Neither fingerprint is an independently verified hardware identity and fingerprint collisions/representation differences remain possible.
+
+**October 13 raw-event result:** **2 shared, 0 Desktop-only, 5 Demo-only**. These are the five Demo-only rows, all `imported` and with non-null `attendance_record_id` in the saved Demo raw-event table:
+
+| Local event timestamp | Saved raw state | Saved check_type | Operator-provided fingerprint |
+| --- | --- | --- | --- |
+| 2026-10-13 14:08:27 | `0` | `check_in` | `0f3952cae1f6fd53` |
+| 2026-10-13 14:08:31 | `0` | `check_in` | `2cff6da531042934` |
+| 2026-10-13 14:33:20 | `0` | `check_in` | `09ad4c3d359890af` |
+| 2026-10-13 14:33:22 | `0` | `check_in` | `7ced429e0b4585f2` |
+| 2026-10-13 15:34:37 | `1` | `check_out` | `5bb43f6539ff1dfd` |
+
+**Disputed 14:08 checkouts:** Under `backend/src/services/device/punchState.js`, raw K40 `0` maps to Check In, and raw `1` maps to Check Out. The two **saved** 14:08 raw-event records report `0` and were stored as `check_in`, so no importer inversion is supported **for these particular saved records**. This is still *application-captured raw evidence*, not an independently retrieved live device audit proving which terminal mode/function button employees actually pressed. Do not reinterpret either event as a checkout or modify payroll based on this alone. Read-only investigation of terminal mode settings and original punches remains pending.
+
+**Mapping-pair result:** **0 shared pairs; 4 Desktop-only pairs and 2 Demo-only pairs** under the mapping fingerprint, which combines **local AMS employee code with device enroll ID**. This **does not establish that the underlying physical enroll IDs differ**, since employee codes might differ between installations or local mappings may have been imported independently. More diagnosis is needed, separately comparing (a) anonymized employee codes present in both databases, (b) anonymized enrollment IDs present in both databases, (c) approved employee-code/enrollment pairs and device identity. No employee, attendance or K40 record was changed.
+
+**Gates:** All prior 317 source tests and four backed-up SQLite integrity checks remain passed; mapping identity, completeness of linked attendance, old-process isolation, runtime button matrix, actual Excel, CI runner and K40 biometric enrollment restoration remain open. Neither backup should be used to overwrite the other, and PR #12 remains draft.
