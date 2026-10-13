@@ -125,23 +125,9 @@ async function updateEmployee(req, res) {
         : existing.working_hours_half_day,
     });
 
-    const deviceRelevantChanged =
-      (device_enroll_id !== undefined && device_enroll_id !== existing.device_enroll_id) ||
-      (device_display_name !== undefined && device_display_name !== existing.device_display_name) ||
-      (first_name !== undefined && first_name !== existing.first_name) ||
-      (last_name !== undefined && last_name !== existing.last_name);
-
-    let device_push = [];
-    if (deviceRelevantChanged) {
-      const { syncEmployeeToAllDevices } = require('../services/device/deviceMapping');
-      device_push = await syncEmployeeToAllDevices(
-        id,
-        existing.device_id ? Number(existing.device_id) : null,
-        { prevUserId: existing.device_enroll_id }
-      );
-    }
-
-    res.json({ message: 'Employee updated', employee, device_push });
+    // AMS employee edits are database-only. Never silently write to a K40
+    // merely because someone corrected a local employee name or enrollment ID.
+    res.json({ message: 'AMS employee updated. No biometric device was changed.', employee, device_push: [] });
   } catch (error) {
     console.error('Update employee error:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -152,9 +138,10 @@ async function pushEmployeeToDevices(req, res) {
   try {
     const id = parseId(req.params.id);
     if (!id) return res.status(400).json({ error: 'Invalid employee ID.' });
-    const { syncEmployeeToAllDevices } = require('../services/device/deviceMapping');
-    const results = await syncEmployeeToAllDevices(id);
-    res.json({ message: 'Push to devices completed', results });
+    return res.status(405).json({
+      code: 'DEVICE_USER_WRITES_DISABLED',
+      error: 'Push to biometric devices is disabled until identity-safe hardware writes are verified. AMS employee records are unchanged.',
+    });
   } catch (error) {
     console.error('Push employee to devices error:', error);
     res.status(500).json({ error: 'Internal server error' });
