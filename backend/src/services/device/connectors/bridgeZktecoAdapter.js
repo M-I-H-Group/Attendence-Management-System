@@ -95,10 +95,6 @@ class BridgeZKTecoAdapter extends DeviceConnector {
     }
   }
 
-  async setDeviceUser(uid, userId, name, password, role = 0, cardNo = 0) {
-    return bridgeHub.command('setDeviceUser', this.config, { uid, userId, name, password, role, cardNo }, 20000);
-  }
-
   async getDeviceUsers() {
     return bridgeHub.command('getDeviceUsers', this.config, {}, 30000);
   }
@@ -107,9 +103,6 @@ class BridgeZKTecoAdapter extends DeviceConnector {
     return bridgeHub.command('getDeviceInfo', this.config, {}, 20000);
   }
 
-  async restartDevice() {
-    return bridgeHub.command('restartDevice', this.config, {}, 15000);
-  }
 
 
 }
