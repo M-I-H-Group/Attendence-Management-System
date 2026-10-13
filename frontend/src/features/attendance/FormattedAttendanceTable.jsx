@@ -230,7 +230,6 @@ export default function FormattedAttendanceTable({
   onAttendanceChanged,
   onDateRangeChange,
   onRefresh,
-  onSettingsChanged,
   refreshToken = 0,
 }) {
   const toast = useToast();
@@ -268,13 +267,6 @@ export default function FormattedAttendanceTable({
     check_type: 'check_in',
     notes: '',
   });
-  const [settingsForm, setSettingsForm] = useState({
-    standard_check_in: '10:00',
-    standard_check_out: '18:00',
-    standard_lunch_minutes: '30',
-    formatted_correction_window_minutes: '10',
-  });
-  const [savingSettings, setSavingSettings] = useState(false);
 
   useEffect(() => {
     setFilters((current) => (
@@ -326,14 +318,6 @@ export default function FormattedAttendanceTable({
       const response = await api.get('/attendance/formatted', { params });
       if (requestId !== requestSequence.current) return false;
       setPayload(response.data);
-      const current = response.data.settings || {};
-      setSettingsForm((previous) => ({
-        ...previous,
-        standard_check_in: current.standard_check_in || previous.standard_check_in,
-        standard_check_out: current.standard_check_out || previous.standard_check_out,
-        standard_lunch_minutes: String(current.standard_lunch_minutes ?? previous.standard_lunch_minutes),
-        formatted_correction_window_minutes: String(current.correction_window_minutes ?? previous.formatted_correction_window_minutes),
-      }));
       return true;
     } catch (error) {
       if (requestId !== requestSequence.current) return false;
@@ -565,25 +549,6 @@ export default function FormattedAttendanceTable({
     }
   }
 
-  async function saveSettings(event) {
-    event.preventDefault();
-    setSavingSettings(true);
-    try {
-      const response = await api.put('/settings', {
-        formatted_standard_check_in: settingsForm.standard_check_in,
-        formatted_standard_check_out: settingsForm.standard_check_out,
-        standard_lunch_minutes: String(Math.max(0, Number(settingsForm.standard_lunch_minutes) || 0)),
-        formatted_correction_window_minutes: String(Math.max(0, Number(settingsForm.formatted_correction_window_minutes) || 0)),
-      });
-      toast.success('Attendance table settings saved.');
-      onSettingsChanged?.(response.data.settings);
-      await loadData({ silent: true });
-    } catch (error) {
-      toast.error(error.response?.data?.error || 'Could not save attendance table settings.');
-    } finally {
-      setSavingSettings(false);
-    }
-  }
 
   async function exportTable() {
     setExporting(true);
@@ -670,7 +635,6 @@ export default function FormattedAttendanceTable({
           <div className="flex flex-wrap">
             {[
               ['table', 'Attendance Table'],
-              ['settings', 'Settings'],
               ['exceptions', 'Exceptions / Anomalies'],
             ].map(([key, label]) => (
               <button
@@ -915,50 +879,6 @@ export default function FormattedAttendanceTable({
             </div>
           )}
         </>
-      )}
-
-      {tableTab === 'settings' && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="mb-5">
-            <h3 className="text-base font-semibold text-slate-950">Attendance table calculation settings</h3>
-            <p className="mt-1 text-sm text-slate-500">
-              These values are used only by this formatted Records table, matching the reference calculation model without changing normal AMS shift settings.
-            </p>
-          </div>
-          <form onSubmit={saveSettings} className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <Input
-              label="Standard Check-in"
-              type="time"
-              value={settingsForm.standard_check_in}
-              onChange={(event) => setSettingsForm((current) => ({ ...current, standard_check_in: event.target.value }))}
-            />
-            <Input
-              label="Standard Check-out"
-              type="time"
-              value={settingsForm.standard_check_out}
-              onChange={(event) => setSettingsForm((current) => ({ ...current, standard_check_out: event.target.value }))}
-            />
-            <Input
-              label="Standard Lunch (minutes)"
-              type="number"
-              min="0"
-              max="240"
-              value={settingsForm.standard_lunch_minutes}
-              onChange={(event) => setSettingsForm((current) => ({ ...current, standard_lunch_minutes: event.target.value }))}
-            />
-            <Input
-              label="Auto-mapping correction window (minutes)"
-              type="number"
-              min="0"
-              max="60"
-              value={settingsForm.formatted_correction_window_minutes}
-              onChange={(event) => setSettingsForm((current) => ({ ...current, formatted_correction_window_minutes: event.target.value }))}
-            />
-            <div className="md:col-span-2 xl:col-span-4 flex justify-end">
-              <Button type="submit" loading={savingSettings}>Save Settings</Button>
-            </div>
-          </form>
-        </div>
       )}
 
       {tableTab === 'exceptions' && (
