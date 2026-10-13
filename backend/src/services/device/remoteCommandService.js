@@ -100,14 +100,6 @@ async function executeRemoteDeviceCommand({ action, deviceId, payload = {}, clie
     case 'users.list':
       return { device, users: await deviceMapping.getDeviceUsers(id) };
 
-    case 'users.sync': {
-      const employeeId = Number(payload.employee_id || 0);
-      const result = employeeId > 0
-        ? await deviceMapping.syncEmployeeToDevice(id, employeeId)
-        : await deviceMapping.syncAllEmployeesToDevice(id);
-      return { device, result };
-    }
-
     default: {
       const error = new Error('Remote device command is not implemented.');
       error.code = 'REMOTE_ACTION_NOT_IMPLEMENTED';
