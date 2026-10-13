@@ -341,7 +341,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
       <ConfirmDialog
         open={unlinkDialog.open}
         title="Unlink device user from AMS employee?"
-        message="This removes only the relationship between the two records. It does not delete the physical device user, AMS employee, or attendance history."
+        message="This unlinks the K40 user from the AMS employee. The physical fingerprint enrollment, employee and past attendance remain intact. IMPORTANT: future punches for this device user may become unmatched until you link them again."
         confirmLabel={reconciling ? 'Unlinking...' : 'Unlink Mapping'}
         confirmColor="red"
         onConfirm={confirmUnlinkUser}
