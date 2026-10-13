@@ -537,6 +537,11 @@ async function reprocessUnmatchedEventsForDeviceUser(deviceId, deviceUserId, {
 async function pullLogsFromDevice(deviceId) {
   const deviceConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
   if (!deviceConfig) return { success: false, error: 'Device not found' };
+  if (Number(deviceConfig.is_active) !== 1) {
+    const error = new Error('Device is deactivated. Reactivate it before pulling logs.');
+    error.code = 'DEVICE_INACTIVE';
+    throw error;
+  }
 
   const requestStartedAt = Date.now();
   publishOperation(deviceId, {
@@ -855,7 +860,10 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
     ) return;
     try {
       const deviceConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
-      if (!deviceConfig) { stopAutoSync(deviceId); return; }
+      if (!deviceConfig || Number(deviceConfig.is_active) !== 1 || Number(deviceConfig.auto_sync_enabled) !== 1) {
+        stopAutoSync(deviceId);
+        return;
+      }
 
       let connector;
       try {
