@@ -1,8 +1,8 @@
 # AMS — remaining work, safety gates and next phases
 **Updated:** 2026-10-13  
-**Working branch:** `feature/ams-iot-transfer-hardening`  
+**Working branch:** `feature/ams-iot-transfer-hardening` (integration target); `fix/ams-safe-single-user-import-20261013` (tested draft safety PR #12)  
 **Baseline reviewed:** `d08951cee4e8df0f2baf61c231426ece8dd68a6b` (before this document)  
-**Status:** NOT RELEASE-APPROVED. No live K40 writes, recovery operation, database import, deployment, Desktop installation or production acceptance were performed while preparing this plan.
+**Status:** SOURCE SAFETY GATE PASSED on Windows at `7769a95` (317/317 tests); **NOT RELEASE-APPROVED**. No live K40 writes, database import, deployment, Desktop installation or production acceptance were performed.
 
 ## The incident and non-negotiable rules
 
@@ -33,15 +33,15 @@ An operator used an AMS employee Delete/Archive action and the application also 
 ## Phase 1 — isolated code checks and CI (BLOCKER)
 
 - [x] Added `scripts/verify-safety-release.ps1`, `backend/test/criticalSafetyActions.test.js`, inactive-device tests, frontend safety tests, and bridge read-only tests.
-- [ ] **RUN on the Windows test checkout, NOT the production database**:
+- [x] **PASS — Windows isolated source safety gate**, not the production database (Node v22.23.3, commit `7769a95`; backend 205/205, frontend 45/45, Desktop 67/67, lint and Vite build passed):
   ```powershell
   cd E:\AMS-cloud-relay-test
   git pull --ff-only
   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-safety-release.ps1
   ```
   This runs backend tests, frontend records/safety tests, lint, production frontend build and Desktop static checks against a disposable temp SQLite DB. **Do not start the AMS server to execute the script.**
-- [ ] Save the complete console output, failing test names, and resulting commit SHA in `docs/PROJECT_STATE.md`. Fix **actual** failures; rerun the complete gate until green. Never skip failing tests to produce an installer.
-- [ ] **CI infrastructure:** Investigate GitHub Actions runner availability/config/billing. For the latest baseline run `38428896822`, backend, frontend, relay, desktop and bridge jobs all failed with an **empty runner name and zero executed steps**. That is **not** a test pass, nor a test assertion failure. Re-run CI when runners actually start.
+- [x] Save the operator's full green Windows safety-gate results and verified commit SHA in `docs/PROJECT_STATE.md`. The first 204/205 failure was an obsolete archive/delete test; the replacement DELETE-405/preserved-history test passed. Never skip failures to produce an installer.
+- [ ] **CI infrastructure:** The latest checked run [`38438087202`](https://github.com/M-I-H-Group/Attendence-Management-System/actions/runs/38438087202), for the verified source commit `7769a95`, still has five unassigned jobs (backend/frontend/desktop/relay/bridge): `runner_id=0`, blank runner names, zero executed steps. Investigate Actions runner availability/config/billing and rerun when jobs actually start. This is **unrun CI**, not a failing assertion or passing CI.
 - [ ] Validate the source and generated bundles have no physical-user DELETE/SET, clear-log, restart routes, IPC handlers or bridge protocol actions. Run simulated requests against old-client endpoints and assert 405, with **zero device SDK calls**.
 - [ ] Test both K40 access modes (direct and bridge) with a **fake connector only**, including failed/retried connection and inactive-device denial.
 - [ ] **Security gate:** Review auth/CORS and public quick-tunnel workflows; AMS currently lacks RBAC, so any shared AMS credentials enable data-changing actions. Do not present a public demo as read-only.
@@ -100,8 +100,8 @@ The existing read-only inventory is `docs/ACTION_BUTTON_AUDIT_2026-10-13.md`. It
 | Blocker | Current evidence | Next action |
 | --- | --- | --- |
 | Missing biometric enrollment | Historical Archive/Delete action called physical K40 deletion | Preserve evidence; authorized K40/template backup review; no automated recovery |
-| Windows regression gate | No user Windows output for latest safety branch | Run `scripts/verify-safety-release.ps1` while backend stopped |
-| GitHub CI | Latest run `38428896822`: five jobs, zero steps, runner unassigned | Fix Actions runner availability and rerun CI |
+| Windows regression gate | **PASSED** Node v22.23.3 at `7769a95`: backend 205, frontend 45, Desktop 67, lint/build green | Completed source gate; next verify controlled Web/Desktop and physical read-only workflows separately |
+| GitHub CI | Run `38438087202` for `7769a95`: five jobs with zero steps and `runner_id=0` | Fix Actions runner availability and rerun CI |
 | Old installed app/backend | GitHub code changes do not update processes or EXE | Stop old instances; release only a validated replacement |
 | Excel corruption warning | Original broken XLSX and repair log not independently inspected | Inspect provided files, reproduce, verify with actual Excel |
 | Partial transfer commits | Per-chunk device transfer; partial-import reports added | Design/test atomicity or explicitly resumable semantics |
@@ -111,8 +111,18 @@ The existing read-only inventory is `docs/ACTION_BUTTON_AUDIT_2026-10-13.md`. It
 ## Resume point for the next session
 
 1. Read **this document**, `docs/SAFETY_REMEDIATION_PHASES_2026-10-13.md` and `docs/ACTION_BUTTON_AUDIT_2026-10-13.md`.
-2. Stay on `feature/ams-iot-transfer-hardening`; **do not merge, deploy, install or run live K40 writes by default**.
-3. First ask for/read the **Windows safety script output**; fix any failing tests and rerun until green. If CI jobs show zero steps, classify as unrun and investigate the runners.
+2. Review tested draft PR #12 on `fix/ams-safe-single-user-import-20261013` (integration target `feature/ams-iot-transfer-hardening`); **do not merge, deploy, install or run live K40 writes by default**.
+3. The **Windows safety script PASSED** with 317/317 tests. Continue Phase 0 recovery-evidence backups and old-process isolation, then Phase 1 simulated/CI verification, then the remaining phases. GitHub CI jobs showing zero steps are unrun and need runner investigation.
 4. Continue through phases in order. Update the checkboxes with **proof**, not assumptions.
 5. Record commits, test results, failures and changes in `docs/PROJECT_STATE.md`. **Do not delete the evidence/history of the original Archive/Delete incident.**
 
+
+## 2026-10-13 verified checkpoint (source gate only)
+
+**Operator log:** Local `E:\AMS-cloud-relay-test` fast-forwarded to commit `7769a95` on `fix/ams-safe-single-user-import-20261013`. The release-safety script selected **Node v22.23.3**, then passed 205 backend tests, 45 frontend tests, 67 Desktop tests, zero-warning frontend lint and a Vite production build. The build noted a non-blocking >500 kB chunk-size warning. The removed `employeeRepository.remove()` was **not restored**; the new legacy DELETE 405 and evidence preservation test passed.
+
+**Do not conflate source verification with deployment:** No live K40, existing Desktop install, browser clicks, Microsoft Excel open, Cloudflare deployment or actual production database safety/restore was verified. The old installer/backend may still contain destructive commands and must stay away from the physical terminal. The original biometric-template loss is not reversed.
+
+**CI check:** [Run 38438087202](https://github.com/M-I-H-Group/Attendence-Management-System/actions/runs/38438087202) remained unassigned for all five jobs (`runner_id=0`, zero steps); this is infrastructure failure, not code test failure. CI release gate remains open.
+
+**Immediate next action:** Follow the pending Phase 0 protected backup/evidence items **before** any web/installer upgrade. Backends must be stopped during each SQLite copy. Identify both web/demo and installed Desktop database paths independently; checksum copied files, retain pristine originals, and do not point any test or restore at the sole live DB. After copies are verified, proceed through the remaining simulated Web/Desktop button matrix, actual Excel and K40 read-only comparison, then prepare a signed-off versioned installer. PR #12 remains a draft and no merge/deploy is authorized.
