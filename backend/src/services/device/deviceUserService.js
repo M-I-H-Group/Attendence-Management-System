@@ -24,6 +24,11 @@ function withDeviceMutation(deviceId, operation) {
 async function getConnectorAndRawUsers(deviceId) {
   const device = deviceRepository.findById(deviceId);
   if (!device) throw new Error('Device not found');
+  if (Number(device.is_active) !== 1) {
+    const error = new Error('Device is deactivated in AMS.');
+    error.code = 'DEVICE_INACTIVE';
+    throw error;
+  }
   const connector = await connectionManager.ensureConnected(deviceId, device);
   const result = await connector.getDeviceUsers();
   return { device, connector, users: result?.data || [] };
