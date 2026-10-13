@@ -4,7 +4,7 @@
 
 This remediation follows the confirmed incident in which the UI's employee Archive/Delete action unexpectedly called a physical K40 user deletion. Hardware fingerprints/templates may have been irreversibly erased; code changes CANNOT recreate them. **No live database or K40 was used or modified during these patches.** Keep old backend and desktop builds stopped until new code and tests have been applied.
 
-## Phase 0 — remove destructive biometric-user functionality — COMMITTED, local validation pending
+## Phase 0 — remove destructive biometric-user functionality — SOURCE GATE PASSED; installed/hardware acceptance pending
 
 - Removed the *implementation*, not merely the button or an if-check, from these production layers:
   `backend/src/services/device/connectors/zktecoAdapter.js`,
@@ -19,7 +19,7 @@ This remediation follows the confirmed incident in which the UI's employee Archi
 - Removed physical K40 user **Add/Edit** implementations and UI forms as well as deletion. Direct and Bridge connectors are now limited to reads, connection management, and log streaming. Old physical-user create/edit requests return HTTP 405. AMS-side employee edits, mappings, import and attendance records remain available. No terminal biometric enrollment can be created, edited or deleted from the current connector implementations.
 - Removed **Delete Device** as an AMS configuration-destroying action: the prior UI and delete controller could drop K40 mappings. The replacement **Deactivate / Reactivate** uses `PUT /devices/:id`; mappings and local history are preserved. The old DELETE device API returns 405.
 
-## Phase 1 — protect attendance evidence — COMMITTED, local validation pending
+## Phase 1 — protect attendance evidence — SOURCE GATE PASSED; browser/data acceptance pending
 
 - Four-slot **Delete Punch** now requires a confirmation dialog, typed reason, and transactional audit through existing attendance controller.
 - Editing an existing time in the four-slot grid no longer sends an immediate PUT with a generic reason. It opens the correction modal and requires a typed operator reason before saving; the backend audit preserves before/after evidence.
@@ -27,7 +27,7 @@ This remediation follows the confirmed incident in which the UI's employee Archi
 - `pairPunchSessions()` computes hours only from consecutive, non-ambiguous IN → OUT evidence. Consecutive same-type punches do not fabricate payable time. Monthly Summary and Excel export labels show review warnings rather than false "auto-fixed" claims.
 - Employee Active/Inactive toggle now warns and confirms because deactivation can make new device punches unmatched.
 
-## Phase 2 — recover missed punches and validate workflow — COMMITTED, local validation pending
+## Phase 2 — recover missed punches and validate workflow — SOURCE GATE PASSED; live K40 acceptance pending
 
 - Automatic recovery now uses the connector's isolated `pullAttendanceLogsFresh()` reader at the configured timer, **even while realtime is active**, to catch packet losses. It shares the existing device lock with manual reads. Does not send commands on the realtime socket.
 - Manual Pull Logs became authenticated **POST /api/devices/:id/pull-logs**, not a state-changing GET. Old GET explicitly returns HTTP 405; both UI callers updated. Installed older frontends must be rebuilt/upgraded with the backend.
@@ -36,7 +36,7 @@ This remediation follows the confirmed incident in which the UI's employee Archi
 - Added `backend/test/criticalSafetyActions.test.js`, adjusted bridge production safety tests, and added `frontend/test/safetyActions.test.mjs` to the frontend regression suite.
 - Added `scripts/verify-safety-release.ps1` for isolated Windows safety tests using a temporary SQLite file and Node 22 (no backend startup, Cloudflare exposure, or physical device commands).
 
-## Phase 3 — CI diagnosis and final read-only enforcement — IN PROGRESS
+## Phase 3 — CI diagnosis and final read-only enforcement — Windows PASS; CI blocked before runner
 - GitHub isolated test diagnostics for commit `1939e468d8af` found backend **197 pass / 1 failure** and frontend **43 pass / 2 failures**. All three failures were stale test expectations for features intentionally removed: legacy K40 push, All Dates filter, and Unlink Mapping caption. Test files were updated accordingly.
 - Current GitHub CI runs can fail **before runner initialization** (empty step lists, runner name empty). This is an infrastructure/gating failure, not evidence that tests were executed. No green post-remediation CI is yet available.
 - Added explicit server-side refusal to remotely connect a device while it is deactivated, matching the local Connect route.
@@ -113,3 +113,14 @@ On this draft PR branch, replaced that obsolete archive test with a real Express
 The operator's shell printed `node --version = v24.19.0` *before* launching the script. The safety script itself conditionally prepends a portable Node 22 directory and rejects versions outside supported Node 22. Because backend tests executed, its Node version gate passed; however the console did not show which executable was selected. The script now prints the actual selected Node path/version before tests. Never treat an external `node --version` as proof of the runtime used inside the gate.
 
 **Next:** in the same isolated **clean** worktree with the backend stopped, fetch and fast-forward the same branch, then rerun `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-safety-release.ps1`. Expect the replacement employee DELETE test to pass and the gate to proceed through frontend and Desktop checks; no green outcome is claimed until operator output is reviewed. Do not start or install old unsafe builds, operate K40, or touch production SQLite in order to test.
+
+
+## 2026-10-13 — Verified Windows safety source gate: PASS (supersedes earlier pending status)
+
+Operator supplied the full `E:\AMS-cloud-relay-test` terminal log after fast-forward to `7769a959cc4f32dd89fe70d6242bc77956993c7` on `fix/ams-safe-single-user-import-20261013`. The PowerShell gate used `E:\AMS-phase16\.local\node-toolchain\node-v22.23.3-win-x64\node.exe`. **205/205 backend tests, 45/45 frontend tests and 67/67 Desktop tests passed (317 total); frontend lint 0 warnings/errors; Vite frontend production build passed** with only its >500 kB chunk advisory. The legacy employee deletion refusal test now passed, and physical K40 user-write absence and atomic device-user import rollback checks passed. The script printed `SAFETY RELEASE SOURCE TEST GATE PASSED. No K40 command was sent.`
+
+**Separate CI limitation:** [GitHub Actions run 38438087202](https://github.com/M-I-H-Group/Attendence-Management-System/actions/runs/38438087202) for the same source SHA failed at scheduling: all five jobs have no runner (`runner_id=0`, empty name) and zero executed steps. Do not mark GitHub CI as passing or attribute these infrastructure failures to AMS code.
+
+**Not yet permitted:** declaration of complete button audit, production deployment/restart, physical device mutation, SQLite import/restore, old installer reuse, or closing the biometric enrollment incident. Backups of **each** actual web/demo and installed Desktop database (while applications are stopped), checksum/restore-readability checks, affected K40 account/template investigation by an authorized administrator, disposable-database browser/desktop action verification, physical **read-only** roster/punch verification, Microsoft Excel workbook acceptance and release sign-off remain pending.
+
+**Next phase:** preserve evidence first (see `docs/REMAINING_WORK_AND_RELEASE_PLAN.md` Phase 0), then complete simulated/runtime acceptance and CI investigation. Keep PR #12 draft pending review; no merge or deployment.
