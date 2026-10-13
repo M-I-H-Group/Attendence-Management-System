@@ -2949,3 +2949,14 @@ git pull --ff-only
 node --test backend/test/iotPhase3Acceptance.test.js backend/test/deviceImportReview.test.js backend/test/deviceImportReview.integration.test.js backend/test/deviceDataTransfer.test.js backend/test/excelExport.test.js
 ```
 Then review `docs/IOT_PHASE3_ACCEPTANCE.md` and perform only authorized, separately isolated K40 checks. Phase 4 hosted-Web/Bridge security review remains planned.
+
+
+## 2026-10-13 — Phase 3 synthetic acceptance: operator-confirmed PASS
+
+User ran on Windows checkout `E:\AMS-cloud-relay-test` after fast-forward to `4ba26e9`:
+`node --test backend/test/iotPhase3Acceptance.test.js backend/test/deviceDataTransfer.test.js backend/test/excelExport.test.js`
+Result: **9 tests, 9 passed, 0 failed**, approximately 4.1s. Specifically includes two isolated AMS installations export/preview/import/retry, device package tamper/secrets and recovery, and Excel XLSX round-trip. This is **synthetic verification only**, not proof of full physical K40 correctness.
+
+Still pending for Phase 3: fresh office LAN reachability test at `192.168.1.201:4370`, then explicit operator-approved K40 test on a **disposable AMS_DB_PATH** with no contention from office production auto-sync, followed by manual export/download and XLSX opening checks. TCP ping success is not protocol/log-pull success. Do not connect, pull, import, or modify real K40 data without authorized isolated pilot. `master` remains untouched.
+
+Phase 4 hosted-web Bridge readiness remains pending; Cloudflare named tunnel deferred until the company has a domain. Full backend concurrent suite previously 154/155 with health startup timeout; standalone auth integration passed. Rerun full backend suite before any release.
