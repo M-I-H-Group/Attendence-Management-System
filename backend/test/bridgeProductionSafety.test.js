@@ -16,9 +16,7 @@ class FakeK40 {
     this.zk = {
       getUsers: async () => ({ data: [{ userId: '17' }] }),
       setUser: async () => { FakeK40.writes++; return true; },
-      deleteUser: async () => { FakeK40.writes++; return true; },
       restart: async () => { FakeK40.writes++; return true; },
-      clearAttendanceLog: async () => { FakeK40.writes++; return true; },
     };
   }
   async connect() { this.connected = true; return { sessionId: 1 }; }
@@ -55,9 +53,16 @@ test('hosted Bridge command interface refuses physical K40 writes unless explici
     allowDeviceWrites: false,
   });
   const device = { id: 10, ip_address: '192.168.1.201', port: 4370 };
-  for (const action of ['setDeviceUser', 'deleteDeviceUser', 'restartDevice', 'clearAttendanceLog']) {
+  for (const action of ['setDeviceUser', 'restartDevice']) {
     await assert.rejects(() => runtime._executeCommand({ action, device, payload: {} }),
       (error) => error.code === 'BRIDGE_DEVICE_WRITES_DISABLED');
+  }
+  for (const action of ['deleteDeviceUser', 'clearAttendanceLog']) {
+    await assert.rejects(
+      () => runtime._executeCommand({ action, device, payload: {} }),
+      /Unsupported bridge action/,
+      'Physical deletion and log clearing must not exist in the bridge protocol'
+    );
   }
   assert.equal(FakeK40.writes, 0);
   const inventory = await runtime._executeCommand({ action: 'getDeviceUsers', device, payload: {} });
@@ -79,6 +84,15 @@ test('office Bridge can opt into K40 write commands only with explicit startup a
     payload: { uid: 1, userId: '17', name: 'Sample' },
   });
   assert.equal(FakeK40.writes, 1, 'only a fake device was called');
+  for (const action of ['deleteDeviceUser', 'clearAttendanceLog']) {
+    await assert.rejects(
+      () => runtime._executeCommand({
+        action, device: { id: 10, ip_address: '192.168.1.201', port: 4370 }, payload: {},
+      }),
+      /Unsupported bridge action/,
+      'Even an explicitly write-enabled bridge has NO physical delete command'
+    );
+  }
   assert.equal(runtime.getStatus().deviceWritesAllowed, true);
 });
 
