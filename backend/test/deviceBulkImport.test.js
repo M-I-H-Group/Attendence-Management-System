@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildBulkPreview, selectBulkRows, applyBulkRows } = require('../src/services/device/deviceBulkImport');
+const { buildBulkPreview, selectBulkRows, applyBulkRows, reconcileBulkImportedAttendance } = require('../src/services/device/deviceBulkImport');
 const initSqlJs = require('sql.js');
 const { validateDeviceUserPayload, sanitizeDeviceUser } = require('../src/services/device/deviceUserContract');
 
@@ -117,4 +117,45 @@ test('bulk user import commits employee rows and mappings atomically without cha
   assert.equal(raw.exec('SELECT COUNT(*) FROM employees')[0].values[0][0], 2);
   assert.equal(raw.exec('SELECT COUNT(*) FROM device_user_mapping')[0].values[0][0], 2);
   assert.equal(raw.exec('SELECT COUNT(*) FROM attendance_records')[0].values[0][0], 1);
+});
+
+test('bulk import reconciles staged unmatched attendance for every new mapping and returns employee diagnostics', async () => {
+  const rows = [
+    { device_user_id: '5', employee_id: 'EMP006', employee_name: 'Bikash Lama' },
+    { device_user_id: '20', employee_id: 'EMP007', employee_name: 'Asha Rai' },
+  ];
+  const processed = [];
+  const totals = await reconcileBulkImportedAttendance(rows, async (id) => {
+    processed.push(id);
+    if (id === '5') return { retried: 2, imported: 2, duplicate: 0, unmatched: 0, errors: 0 };
+    return { retried: 3, imported: 1, duplicate: 1, unmatched: 1, errors: 0 };
+  });
+  assert.deepEqual(processed, ['5', '20']);
+  assert.deepEqual(totals, { retried: 5, imported: 3, duplicate: 1, unmatched: 1, errors: 0 });
+  assert.equal(rows[0].attendance_reconciliation.imported, 2);
+  assert.equal(rows[1].attendance_reconciliation.imported, 1);
+});
+
+test('a failed reconciliation is returned as a warning without reversing successfully imported identities', async () => {
+  const rows = [{ device_user_id: '5', employee_id: 'EMP006' },
+    { device_user_id: '20', employee_id: 'EMP007' }];
+  const totals = await reconcileBulkImportedAttendance(rows, async (id) => {
+    if (id === '5') throw new Error('Unparseable staged record');
+    return { retried: 4, imported: 3, errors: 1 };
+  });
+  assert.deepEqual(totals, { retried: 4, imported: 3, duplicate: 0, unmatched: 0, errors: 2 });
+  assert.equal(rows[0].attendance_reconciliation.warning, 'Unparseable staged record');
+  assert.equal(rows[1].attendance_reconciliation.imported, 3);
+});
+
+test('backend bulk workflow calls local staged evidence recovery, not device history download', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const source = fs.readFileSync(path.join(__dirname, '../src/services/device/deviceUserService.js'), 'utf8');
+  assert.match(source, /reconcileBulkImportedAttendance\(/);
+  assert.match(source, /reconcileMappedAttendance\(deviceId, userId\)/);
+  const start = source.indexOf('async function bulkImportUsers(');
+  const end = source.indexOf('module.exports =', start);
+  const workflow = source.slice(start, end);
+  assert.doesNotMatch(workflow, /pullAttendanceLogsFresh|pullLogsFromDevice|deleteDeviceUser/);
 });
