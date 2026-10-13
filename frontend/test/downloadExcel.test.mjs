@@ -34,13 +34,14 @@ test('blob-shaped API failures show backend errors instead of saving JSON disgui
   assert.equal(await excelExportError(error), 'Report exceeds 100000 row limit.');
 });
 
-test('Attendance All dates allows Excel and all export surfaces omit CSV controls', () => {
+test('Attendance bounded From/To Excel export and all report surfaces omit CSV controls', () => {
   const folder = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
   const attendance = fs.readFileSync(path.join(folder, 'pages/Attendance.jsx'), 'utf8');
   const monthly = fs.readFileSync(path.join(folder, 'pages/MonthlySummary.jsx'), 'utf8');
   const formatted = fs.readFileSync(path.join(folder, 'features/attendance/FormattedAttendanceTable.jsx'), 'utf8');
-  assert.match(attendance, /params\.all = '1'/);
-  assert.doesNotMatch(attendance, /disabled=\{exporting \|\| period === 'all'/);
+  assert.match(attendance, /params\.startDate = selectedRange\.from/);
+  assert.match(attendance, /params\.endDate = selectedRange\.to/);
+  assert.doesNotMatch(attendance, /params\.all = '1'/);
   for (const code of [attendance, monthly, formatted]) {
     assert.doesNotMatch(code, /handleExport\('csv'\)|exportTable\('csv'\)|handleExportAttendance\('csv'\)/);
     assert.match(code, /downloadExcelResponse\(/);
