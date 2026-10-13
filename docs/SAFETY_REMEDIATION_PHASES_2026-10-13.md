@@ -102,3 +102,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-safety-rele
 ```
 
 Only switch branches when `git status --short` shows no unrelated uncommitted changes, or after safely preserving them. The gate requires Node 22 and installed workspace dependencies; it uses a disposable SQLite path and does not communicate with a K40. If it fails, do not rebuild/restart an old unsafe server. After the gate passes, separately back up the correct Desktop/web SQLite file and perform controlled UI/manual and physical **read-only** acceptance. Never infer restored biometric templates from AMS attendance.
+
+
+## 2026-10-13 — Operator safety gate: 204/205 backend pass; obsolete archive test corrected (RETEST PENDING)
+
+Operator checked out `fix/ams-safe-single-user-import-20261013` into `E:\AMS-cloud-relay-test` and executed `scripts/verify-safety-release.ps1`. The first stage reported **205 backend tests: 204 passed, 1 failed**. The single failure was `backend/test/dataPreservation.test.js` calling `employeeRepository.remove(1)`, an archive/delete method deliberately removed in the emergency safety phase. The new atomic single-user import tests **3/3 passed**. The script stopped correctly after failed backend tests; frontend regressions, lint, production build and Desktop static checks did **not** run in that invocation.
+
+On this draft PR branch, replaced that obsolete archive test with a real Express DELETE-route-handler refusal assertion: legacy `DELETE /employees/:id` returns HTTP 405 and `EMPLOYEE_DELETE_REMOVED`, the removed repository helper remains absent, and a seeded employee, saved mapping and historical punch remain unchanged in disposable SQLite. Do **not** reintroduce `employeeRepository.remove()` to make a stale test pass. Source JavaScript parsed successfully, but **the replacement test has NOT YET RUN**. Other data-preservation tests remain unchanged.
+
+The operator's shell printed `node --version = v24.19.0` *before* launching the script. The safety script itself conditionally prepends a portable Node 22 directory and rejects versions outside supported Node 22. Because backend tests executed, its Node version gate passed; however the console did not show which executable was selected. The script now prints the actual selected Node path/version before tests. Never treat an external `node --version` as proof of the runtime used inside the gate.
+
+**Next:** in the same isolated **clean** worktree with the backend stopped, fetch and fast-forward the same branch, then rerun `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-safety-release.ps1`. Expect the replacement employee DELETE test to pass and the gate to proceed through frontend and Desktop checks; no green outcome is claimed until operator output is reviewed. Do not start or install old unsafe builds, operate K40, or touch production SQLite in order to test.
