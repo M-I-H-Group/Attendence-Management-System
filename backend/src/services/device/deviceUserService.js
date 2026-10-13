@@ -3,6 +3,7 @@ const deviceRepository = require('../../repositories/deviceRepository');
 const connectionManager = require('./connectionManager');
 const { reprocessUnmatchedEventsForDeviceUser } = require('./syncService');
 const { unlinkMappingRecord } = require('./deviceMappingCleanup');
+const { commitDeviceUserImport } = require('./deviceUserImportCommit');
 const { buildDeviceUserDto, sanitizeDeviceUser } = require('./deviceUserContract');
 
 function db() { return getDb(); }
@@ -220,24 +221,16 @@ async function importDeviceUserAsEmployee(deviceId, deviceUserId, payload = {}) 
       throw error;
     }
 
-    let employeeDbId = null;
-    try {
-      const result = db().prepare(
-        `INSERT INTO employees
-          (employee_id, first_name, last_name, device_enroll_id, device_display_name, is_active)
-         VALUES (?, ?, ?, ?, ?, 1)`
-      ).run(employeeCode, firstName, lastName, String(deviceUserId), String(physical.name || '').slice(0, 24) || null);
-      employeeDbId = result.lastInsertRowid;
-
-      db().prepare(
-        "INSERT INTO device_user_mapping (device_id, employee_id, device_user_id, device_user_name, direction, sync_status) VALUES (?, ?, ?, ?, 0, 'synced')"
-      ).run(deviceId, employeeDbId, String(deviceUserId), String(physical.name || '').trim() || null);
-    } catch (error) {
-      if (employeeDbId) {
-        try { db().prepare('DELETE FROM employees WHERE id = ?').run(employeeDbId); } catch (_) {}
-      }
-      throw error;
-    }
+    // Insert both local rows atomically. On failure the transaction rolls back;
+    // no physical K40 operation or hard-deletion of an AMS employee occurs.
+    const employeeDbId = commitDeviceUserImport(db(), {
+      deviceId,
+      deviceUserId,
+      employeeCode,
+      firstName,
+      lastName,
+      deviceName: physical.name,
+    });
 
     connectionManager.emitEvent('device:user-imported', {
       deviceId: Number(deviceId),
