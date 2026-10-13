@@ -18,7 +18,7 @@ function runIsolated(script, dbPath) {
   });
 }
 
-test('employee removal archives the employee and preserves historical attendance', () => {
+test('legacy employee DELETE is refused while employee, mapping, and attendance evidence survive', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-archive-'));
   const dbPath = path.join(dir, 'ams.db');
 
@@ -64,9 +64,31 @@ test('employee removal archives the employee and preserves historical attendance
       db.prepare(
         "INSERT INTO attendance_records (employee_id, check_time, check_type) VALUES (?, ?, ?)"
       ).run(1, '2026-10-08 09:00:00', 'check_in');
+      db.prepare("INSERT INTO device_user_mapping (employee_id, device_user_name) VALUES (?, ?)")
+        .run(1, 'Test Employee');
 
+      // The old Archive/Delete workflow is intentionally gone. Invoke the
+      // actual registered DELETE handler without launching a web server or
+      // touching a physical device.
       const employeeRepository = require('./src/repositories/employeeRepository');
-      employeeRepository.remove(1);
+      const employeesRouter = require('./src/routes/employees');
+      const route = employeesRouter.stack.find((layer) =>
+        layer.route?.path === '/employees/:id' && layer.route.methods.delete
+      );
+      assert.ok(route, 'Older clients must receive an explicit safe refusal');
+      const handler = route.route.stack.find((layer) => layer.method === 'delete')?.handle;
+      assert.equal(typeof handler, 'function');
+
+      const response = {
+        statusCode: 200,
+        body: null,
+        status(code) { this.statusCode = code; return this; },
+        json(body) { this.body = body; return this; },
+      };
+      handler({ params: { id: '1' } }, response);
+      assert.equal(response.statusCode, 405);
+      assert.equal(response.body.code, 'EMPLOYEE_DELETE_REMOVED');
+      assert.equal(typeof employeeRepository.remove, 'undefined');
 
       const employee = db.prepare(
         'SELECT id, is_active, archived_at FROM employees WHERE id = ?'
@@ -75,12 +97,14 @@ test('employee removal archives the employee and preserves historical attendance
         'SELECT COUNT(*) AS count FROM attendance_records WHERE employee_id = ?'
       ).get(1);
       const visible = employeeRepository.list();
+      const mapping = db.prepare('SELECT COUNT(*) AS count FROM device_user_mapping WHERE employee_id = ?').get(1);
 
       assert.equal(employee.id, 1);
-      assert.equal(employee.is_active, 0);
-      assert.ok(employee.archived_at);
+      assert.equal(mapping.count, 1);
+      assert.equal(employee.is_active, 1);
+      assert.equal(employee.archived_at, null);
       assert.equal(attendance.count, 1);
-      assert.equal(visible.length, 0);
+      assert.equal(visible.length, 1);
     })().catch((error) => {
       console.error(error);
       process.exit(1);
