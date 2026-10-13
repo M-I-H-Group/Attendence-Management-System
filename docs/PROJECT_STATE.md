@@ -2960,3 +2960,8 @@ Result: **9 tests, 9 passed, 0 failed**, approximately 4.1s. Specifically includ
 Still pending for Phase 3: fresh office LAN reachability test at `192.168.1.201:4370`, then explicit operator-approved K40 test on a **disposable AMS_DB_PATH** with no contention from office production auto-sync, followed by manual export/download and XLSX opening checks. TCP ping success is not protocol/log-pull success. Do not connect, pull, import, or modify real K40 data without authorized isolated pilot. `master` remains untouched.
 
 Phase 4 hosted-web Bridge readiness remains pending; Cloudflare named tunnel deferred until the company has a domain. Full backend concurrent suite previously 154/155 with health startup timeout; standalone auth integration passed. Rerun full backend suite before any release.
+
+
+### 2026-10-13 — Physical K40 Phase 3 reachability verified (TCP only)
+
+User confirmed `Test-NetConnection 192.168.1.201 -Port 4370` from office Wi-Fi source `192.168.1.82` returned `TcpTestSucceeded: True`. This is **not** a verified ZKTeco protocol handshake, successful attendance pull, proof of full device export, or physical K40 Phase 3 acceptance. The next safe gate is a stand-alone `ZKTecoDevice.connect(8000,1)` + `ping()` (which reads device time) + `disconnect()`, provided no concurrent production sync is in progress; this should not open or modify the AMS database. Hold physical pull, import and export until isolated DB pilot.
