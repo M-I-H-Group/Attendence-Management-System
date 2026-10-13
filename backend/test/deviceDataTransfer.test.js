@@ -82,6 +82,21 @@ test('offline device-data import is idempotent and preserves unmapped punches fo
     (async () => {
       await initDatabase();
       runMigrations();
+      const reviewedImport = (pkg, opts = {}) => {
+        const preview = require('./src/services/device/deviceDataTransferService').previewDeviceDataPackage(pkg);
+        const ids = opts.selectedDeviceUserIds || preview.users.items
+          .filter((row) => row.importable).map((row) => row.device_user_id);
+        return importDeviceDataPackage(pkg, {
+          ...opts,
+          selectedDeviceUserIds: ids,
+          previewToken: preview.preview_token,
+          confirmationText: 'IMPORT DEVICE DATA',
+          acknowledgeUnverifiedSource: true,
+          approvedExistingLinks: preview.users.items
+            .filter((row) => ids.includes(row.device_user_id) && row.import_status === 'link_existing')
+            .map((row) => ({ device_user_id: row.device_user_id, employee_code: row.employee_code })),
+        });
+      };
       const db = getDb();
       const packageData = buildDeviceDataPackage({
         source: {
@@ -138,7 +153,7 @@ test('offline device-data import is idempotent and preserves unmapped punches fo
       assert.equal(preview.users.items[1].attendance_count, 1);
       assert.equal(preview.users.items[1].import_status, 'needs_review');
 
-      const first = await importDeviceDataPackage(packageData, { createUnmappedEmployees: false });
+      const first = await reviewedImport(packageData, { createUnmappedEmployees: false });
       assert.equal(first.users.created, 1);
       assert.equal(first.users.needs_review, 1);
       assert.equal(first.attendance.imported, 1);
@@ -149,7 +164,7 @@ test('offline device-data import is idempotent and preserves unmapped punches fo
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 1);
       assert.equal(db.prepare("SELECT COUNT(*) AS n FROM raw_device_events WHERE ingest_status = 'unmatched'").get().n, 1);
 
-      const second = await importDeviceDataPackage(packageData, { createUnmappedEmployees: false });
+      const second = await reviewedImport(packageData, { createUnmappedEmployees: false });
       assert.equal(second.users.created, 0);
       assert.equal(second.users.linked_existing, 1);
       assert.equal(second.attendance.imported, 0);
@@ -158,7 +173,7 @@ test('offline device-data import is idempotent and preserves unmapped punches fo
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM employees').get().n, 1);
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 1);
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM device_transfer_imports').get().n, 2);
-      const third = await importDeviceDataPackage(packageData, { createUnmappedEmployees: false });
+      const third = await reviewedImport(packageData, { createUnmappedEmployees: false });
       assert.equal(third.attendance.imported, 0);
       assert.equal(third.attendance.duplicate, 1);
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM device_transfer_imports').get().n, 2,
@@ -192,6 +207,21 @@ test('offline device-data import limits employees and attendance to selected use
     (async () => {
       await initDatabase();
       runMigrations();
+      const reviewedImport = (pkg, opts = {}) => {
+        const preview = require('./src/services/device/deviceDataTransferService').previewDeviceDataPackage(pkg);
+        const ids = opts.selectedDeviceUserIds || preview.users.items
+          .filter((row) => row.importable).map((row) => row.device_user_id);
+        return importDeviceDataPackage(pkg, {
+          ...opts,
+          selectedDeviceUserIds: ids,
+          previewToken: preview.preview_token,
+          confirmationText: 'IMPORT DEVICE DATA',
+          acknowledgeUnverifiedSource: true,
+          approvedExistingLinks: preview.users.items
+            .filter((row) => ids.includes(row.device_user_id) && row.import_status === 'link_existing')
+            .map((row) => ({ device_user_id: row.device_user_id, employee_code: row.employee_code })),
+        });
+      };
       const db = getDb();
       const packageData = buildDeviceDataPackage({
         source: {
@@ -212,11 +242,11 @@ test('offline device-data import limits employees and attendance to selected use
       });
 
       await assert.rejects(
-        () => importDeviceDataPackage(packageData, {
+        () => reviewedImport(packageData, {
           createUnmappedEmployees: true,
           selectedDeviceUserIds: ['999'],
         }),
-        /not present/i
+        /not present|no longer eligible/i
       );
 
       let statusCode = 200;
@@ -231,6 +261,11 @@ test('offline device-data import limits employees and attendance to selected use
           options: {
             create_unmapped_employees: true,
             selected_device_user_ids: ['18'],
+            preview_token: require('./src/services/device/deviceDataTransferService')
+              .previewDeviceDataPackage(packageData).preview_token,
+            confirmation_text: 'IMPORT DEVICE DATA',
+            acknowledge_unverified_source: true,
+            approved_existing_links: [],
           },
         })),
         query: {},
@@ -275,6 +310,21 @@ test('unwritable recovery location blocks device data import before creating emp
     (async () => {
       await initDatabase();
       runMigrations();
+      const reviewedImport = (pkg, opts = {}) => {
+        const preview = require('./src/services/device/deviceDataTransferService').previewDeviceDataPackage(pkg);
+        const ids = opts.selectedDeviceUserIds || preview.users.items
+          .filter((row) => row.importable).map((row) => row.device_user_id);
+        return importDeviceDataPackage(pkg, {
+          ...opts,
+          selectedDeviceUserIds: ids,
+          previewToken: preview.preview_token,
+          confirmationText: 'IMPORT DEVICE DATA',
+          acknowledgeUnverifiedSource: true,
+          approvedExistingLinks: preview.users.items
+            .filter((row) => ids.includes(row.device_user_id) && row.import_status === 'link_existing')
+            .map((row) => ({ device_user_id: row.device_user_id, employee_code: row.employee_code })),
+        });
+      };
       const data = buildDeviceDataPackage({
         source: { transfer_key:'d2a22119-40da-4d91-a043-aa39097c14ee', name:'Test K40',
           ip_address:'192.168.1.130', port:4370 },
@@ -283,7 +333,7 @@ test('unwritable recovery location blocks device data import before creating emp
         attendance: [{ enrollId:'17', deviceRecordId:31, inOutMode:0,
           checkTime:'2026-10-10T03:15:00.000Z' }]
       });
-      await assert.rejects(() => importDeviceDataPackage(data,
+      await assert.rejects(() => reviewedImport(data,
         { createUnmappedEmployees: true }), /ENOTDIR|EEXIST|backup|directory/i);
       const db = getDb();
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM employees').get().n, 0);
