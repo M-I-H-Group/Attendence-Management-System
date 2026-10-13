@@ -35,8 +35,6 @@ export default function DeviceUserDetailsModal({
           {user.mapping && hasDeviceRecord && (
             <Button variant="ghost" size="sm" onClick={onUnlink}>Unlink mapping</Button>
           )}
-          {user.mapping_status === 'ams_only' && (
-          )}
           {hasDeviceRecord && (
             <>
               <Button variant="secondary" size="sm" onClick={onEdit}>Edit device user</Button>
