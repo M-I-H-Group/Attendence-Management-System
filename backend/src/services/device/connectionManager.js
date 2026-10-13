@@ -148,6 +148,14 @@ class ConnectionManager {
       this._emit(STATUS_EVENT, { deviceId, deviceName: config.name, status: 'connected' });
       return this.getStatus(deviceId);
     } catch (err) {
+      if (err.code === 'DEVICE_INACTIVE' || err.code === 'DEVICE_NOT_FOUND') {
+        // A deactivation during an async handshake must not schedule a retry.
+        this._clearTimers(deviceId);
+        this.connections.delete(deviceId);
+        removeConnector(deviceId, { disconnect: false });
+        this._emit(STATUS_EVENT, { deviceId, deviceName: config.name, status: 'disconnected' });
+        throw err;
+      }
       const message = deviceErrorMessage(
         err,
         `The biometric device at ${config.ip_address}:${config.port || 4370} did not respond. Confirm it is powered on and reachable from the office PC.`
