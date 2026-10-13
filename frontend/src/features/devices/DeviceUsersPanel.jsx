@@ -252,6 +252,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
       'device:user-mapped',
       'device:user-unmapped',
       'device:user-imported',
+      'device:users-bulk-imported',
     ];
 
     const handleDeviceUserChange = (data) => {
