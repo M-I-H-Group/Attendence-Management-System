@@ -1,5 +1,5 @@
 // Complete the local AMS employee + device-user mapping as one transaction.
-// A failed mapping must never trigger DELETE FROM employees: rolling back the
+// A failed mapping must never hard-delete an AMS employee: rolling back the
 // uncommitted insert preserves all previously committed AMS identities/history.
 function commitDeviceUserImport(database, {
   deviceId, deviceUserId, employeeCode, firstName, lastName, deviceName,
