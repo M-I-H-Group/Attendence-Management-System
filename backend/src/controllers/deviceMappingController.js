@@ -84,24 +84,6 @@ async function getUnmappedEmployees(req, res) {
   }
 }
 
-async function syncEmployee(req, res) {
-  try {
-    const { deviceId, employeeId } = req.params;
-    const device = await assertDeviceAccess(req, res, deviceId);
-    if (!device) return;
-    const employeeRepository = require('../repositories/employeeRepository');
-    const empId = parseInt(employeeId, 10);
-    if (!empId || !(await employeeRepository.findById(empId))) {
-      return res.status(404).json({ error: 'Employee not found.' });
-    }
-    const result = await mappingService.syncEmployeeToDevice(deviceId, empId);
-    res.json(result);
-  } catch (error) {
-    console.error('Sync employee error:', error);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-}
-
 async function getDeviceUsers(req, res) {
   try {
     const { deviceId } = req.params;
@@ -250,17 +232,4 @@ async function importDeviceUsers(req, res) {
   }
 }
 
-async function syncAllEmployees(req, res) {
-  try {
-    const { deviceId } = req.params;
-    const device = await assertDeviceAccess(req, res, deviceId);
-    if (!device) return;
-    const results = await mappingService.syncAllEmployeesToDevice(deviceId, null);
-    res.json({ results });
-  } catch (error) {
-    console.error('Sync all employees error:', error);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-}
-
-module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, syncEmployee, getDeviceUsers, createDeviceUser, updateDeviceUser, linkDeviceUser, unlinkDeviceUser, importSingleDeviceUser, reconcileDeviceUsers, importDeviceUsers, previewBulkDeviceUsers, bulkImportDeviceUsers, syncAllEmployees };
+module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, getDeviceUsers, createDeviceUser, updateDeviceUser, linkDeviceUser, unlinkDeviceUser, importSingleDeviceUser, reconcileDeviceUsers, importDeviceUsers, previewBulkDeviceUsers, bulkImportDeviceUsers };
