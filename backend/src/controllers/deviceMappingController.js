@@ -64,7 +64,7 @@ async function deleteMapping(req, res) {
     const { id } = req.params;
     const deleted = await mappingService.removeMapping(id, null);
     if (!deleted) return res.status(404).json({ error: 'Mapping not found.' });
-    res.json({ message: 'Mapping deleted successfully' });
+    res.json({ message: 'AMS mapping unlinked. Physical K40 user and past attendance are preserved; future punches may require a new employee link.' });
   } catch (error) {
     console.error('Delete mapping error:', error);
     res.status(500).json({ error: 'Internal server error' });
