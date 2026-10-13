@@ -74,6 +74,9 @@ async function testSavedDeviceConnection(req, res) {
     if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
     const device = deviceRepository.findById(id);
     if (!device) return res.status(404).json({ error: 'Device not found.' });
+    if (Number(device.is_active) !== 1) {
+      return res.status(409).json({ error: 'Device is deactivated. Reactivate before testing its connection.' });
+    }
 
     // Do not open a second ZKTeco socket when this device is already held by
     // the realtime ConnectionManager. Some terminals allow only one active
@@ -135,6 +138,9 @@ async function updateDevice(req, res) {
     const existing = deviceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
     const { name, ip_address, port, model, location, is_active } = req.body;
+    if (is_active !== undefined && typeof is_active !== 'boolean') {
+      return res.status(400).json({ error: 'is_active must be a boolean.' });
+    }
     if (ip_address && !isValidIp(ip_address)) return res.status(400).json({ error: 'Invalid IP address format.' });
 
     const endpointChanged =
@@ -230,6 +236,9 @@ async function deviceInfo(req, res) {
     if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
     const device = deviceRepository.findById(id);
     if (!device) return res.status(404).json({ error: 'Device not found.' });
+    if (Number(device.is_active) !== 1) {
+      return res.status(409).json({ error: 'Device is deactivated. Reactivate before reading device information.' });
+    }
     const info = await getDeviceInformation(id, device);
     res.json({ info });
   } catch (error) {
@@ -260,6 +269,9 @@ async function pullLogsFromDevice(req, res) {
     if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
     const existing = deviceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
+    if (Number(existing.is_active) !== 1) {
+      return res.status(409).json({ error: 'Device is deactivated. Reactivate before pulling logs.' });
+    }
     const { pullLogsFromDevice } = require('../services/device/syncService');
     const result = await pullLogsFromDevice(id);
     res.json({ message: 'Logs pulled from device', ...result, result });
@@ -275,6 +287,9 @@ async function syncLogsToDatabase(req, res) {
     if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
     const existing = deviceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
+    if (Number(existing.is_active) !== 1) {
+      return res.status(409).json({ error: 'Device is deactivated. Reactivate before syncing logs.' });
+    }
     const { syncLogsToDatabase } = require('../services/device/syncService');
     const result = await syncLogsToDatabase(id);
     res.json({ message: 'Logs synced to database', ...result, result });
@@ -302,8 +317,14 @@ async function toggleAutoSync(req, res) {
     if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
     const existing = deviceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
-    const { enable } = req.body;
-    deviceRepository.setAutoSyncEnabled(id, !!enable);
+    const { enable } = req.body || {};
+    if (typeof enable !== 'boolean') {
+      return res.status(400).json({ error: 'Auto-sync enable must be true or false.' });
+    }
+    if (enable && Number(existing.is_active) !== 1) {
+      return res.status(409).json({ error: 'Device is deactivated. Reactivate it before enabling auto-sync.' });
+    }
+    deviceRepository.setAutoSyncEnabled(id, enable);
     if (enable) {
       startAutoSync(id).catch((error) => {
         console.warn(`[DeviceController] Background auto-sync enable failed device=${id}: ${error.message}`);
