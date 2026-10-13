@@ -47,65 +47,16 @@ test('remote attendance pull forwards only its device operation progress and uns
   }
 });
 
-test('bulk device-user synchronization serializes writes to one K40 connection', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-remote-user-sync-'));
-  const dbPath = path.join(root, 'ams.db');
-  const result = spawnSync(process.execPath, ['-e', `
-    const assert = require('node:assert/strict');
-    const { initDatabase } = require('./src/config/database');
-
-    (async () => {
-      const db = await initDatabase();
-      require('./src/services/migrations').runMigrations();
-      db.prepare('INSERT INTO device_configs (id, name, ip_address) VALUES (?, ?, ?)')
-        .run(1, 'Office K40', '192.168.1.20');
-      for (let index = 1; index <= 3; index += 1) {
-        const employee = db.prepare(
-          'INSERT INTO employees (employee_id, first_name, last_name) VALUES (?, ?, ?)'
-        ).run('EMP-' + index, 'Employee', String(index));
-        db.prepare(
-          'INSERT INTO device_user_mapping (device_id, employee_id, device_user_id) VALUES (?, ?, ?)'
-        ).run(1, employee.lastInsertRowid, index);
-      }
-
-      let activeWrites = 0;
-      let maxConcurrentWrites = 0;
-      const connector = {
-        async getDeviceUsers() { return { data: [] }; },
-        async setDeviceUser() {
-          activeWrites += 1;
-          maxConcurrentWrites = Math.max(maxConcurrentWrites, activeWrites);
-          await new Promise((resolve) => setTimeout(resolve, 20));
-          activeWrites -= 1;
-        },
-      };
-      const connectionManager = require('./src/services/device/connectionManager');
-      connectionManager.ensureConnected = async () => connector;
-      const deviceMapping = require('./src/services/device/deviceMapping');
-
-      const rows = await deviceMapping.syncAllEmployeesToDevice(1);
-      assert.equal(rows.length, 3);
-      assert.equal(maxConcurrentWrites, 1);
-    })().catch((error) => {
-      console.error(error);
-      process.exit(1);
-    });
-  `], {
-    cwd: path.join(__dirname, '..'),
-    encoding: 'utf8',
-    timeout: 10000,
-    env: {
-      ...process.env,
-      AMS_DB_PATH: dbPath,
-      NODE_ENV: 'test',
-    },
-  });
-
+test('remote user sync is removed and cannot write the physical K40 roster', async () => {
+  const originalFindById = deviceRepository.findById;
+  deviceRepository.findById = (id) => ({ id, name: 'Office K40' });
   try {
-    assert.equal(result.error, undefined);
-    assert.equal(result.status, 0, result.stderr);
+    await assert.rejects(
+      () => executeRemoteDeviceCommand({ action: 'users.sync', deviceId: 7 }),
+      (error) => error.code === 'REMOTE_ACTION_NOT_IMPLEMENTED'
+    );
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    deviceRepository.findById = originalFindById;
   }
 });
 
