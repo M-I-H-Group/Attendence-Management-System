@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attendanceSourceLabel, getLastThreeMonthsRange, isLastThreeMonthsPreset } from '../src/utils/recordsPresentation.js';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+import { attendanceSourceLabel, getLastThreeMonthsRange, isLastThreeMonthsPreset, employeesWithoutFormattedPunches } from '../src/utils/recordsPresentation.js';
 
 test('source labels distinguish device, manual, imported, and corrected entries', () => {
   for (const [source, expected] of [
@@ -21,3 +24,30 @@ test('preset active state requires the matching custom range', () => {
   assert.equal(isLastThreeMonthsPreset('custom', '2026-07-10', '2026-10-11', '2026-10-11'), false);
   assert.equal(isLastThreeMonthsPreset('month', '2026-07-11', '2026-10-11', '2026-10-11'), false);
 });
+
+test('formatted attendance shows every roster employee without punches instead of just the mapped one', () => {
+  const roster = [
+    { id: 1, first_name: 'One', department_id: 7, is_active: 1 },
+    { id: 2, first_name: 'Two', department_id: 7, is_active: 1 },
+    { id: 3, first_name: 'Three', department_id: 8, is_active: 1 },
+    { id: 4, first_name: 'Former', department_id: 7, is_active: 0 },
+  ];
+  const rows = [{ employee_id: 1, date: '2026-10-13' }, { employee_id: 1, date: '2026-10-12' }];
+  assert.deepEqual(employeesWithoutFormattedPunches(rows, roster).map((employee) => employee.id), [2, 3]);
+  assert.deepEqual(employeesWithoutFormattedPunches(rows, roster, { departmentId: '7' }).map((employee) => employee.id), [2]);
+  assert.deepEqual(employeesWithoutFormattedPunches(rows, roster, { employeeId: '2' }).map((employee) => employee.id), [2]);
+  assert.deepEqual(employeesWithoutFormattedPunches(rows, roster, { employeeId: '1' }), []);
+  assert.deepEqual(rows, [{ employee_id: 1, date: '2026-10-13' }, { employee_id: 1, date: '2026-10-12' }]);
+});
+
+test('formatted Attendance Table includes a way to reveal roster members without saved data and clear filters', () => {
+  const fs = requireFs();
+  assert.match(fs, /employeesWithoutFormattedPunches\(/);
+  assert.match(fs, /Show \{employeesWithoutPunches\.length\} employee/);
+  assert.match(fs, /clearEmployeeFilters/);
+  assert.match(fs, /Only days with actual punches appear in the editable table/);
+});
+
+function requireFs() {
+  return readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/features/attendance/FormattedAttendanceTable.jsx'), 'utf8');
+}
