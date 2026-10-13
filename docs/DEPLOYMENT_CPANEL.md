@@ -175,6 +175,48 @@ Bridge key: the same BRIDGE_TOKEN configured on cPanel
 
 Remote users do not install the Bridge app.
 
+### Phase 4 pilot safety defaults
+
+The office Bridge establishes **outbound** connections to the hosted AMS; **never**
+forward or expose physical K40 TCP/UDP port 4370 to the internet.
+
+- **TLS is mandatory away from localhost.** Office Bridge Settings accepts
+  `https://YOUR-AMS-DOMAIN`; the desktop client connects over `wss://`
+  with its bearer token. Local development may use `http://localhost`
+  and `ws://localhost` only. Do not bypass HTTPS validation by using a
+  LAN IP or an unsecured public hostname.
+- **Private LAN device targets only.** Commands to the office K40 are restricted
+  to RFC1918 IPv4 ranges (10/8, 172.16/12, 192.168/16), never public IPs,
+  localhost, link-local or DNS hostnames.
+- **Optional exact-IP pinning:** on the office Windows computer, configure
+  the environment variable `AMS_BRIDGE_ALLOWED_DEVICE_IPS=192.168.1.201`
+  before launching AMS Bridge. Multiple approved device IPs may be
+  comma-separated. Restart the Bridge process to apply changes.
+  This permits only the named device IPs, including in Device Test.
+- **Physical device writes disabled by default.** `setDeviceUser`,
+  `deleteDeviceUser`, `restartDevice`, and `clearAttendanceLog` are
+  blocked by the office Bridge, even if the hosted server requests them.
+  Only a separately authorized device-management pilot may set the
+  office-local environment variable `AMS_BRIDGE_ALLOW_DEVICE_WRITES=true`
+  and restart the Bridge process. Do not enable it for the initial attendance
+  read-only hosted pilot. Device inventory and attendance log retrieval work
+  with writes disabled.
+- **Bounded Bridge messages:** up to 32 MiB WebSocket payload each. Large
+  attendance histories may be rejected explicitly rather than overflowing
+  memory; production-scale batch pagination has not been validated.
+- **Attendance pull timeout:** derived from two bounded K40 read attempts
+  controlled by `DEVICE_PULL_TIMEOUT_SECONDS` (default 180 seconds), plus
+  handshake overhead, instead of the previous 45-second response deadline.
+  Slow-device and long-history tests are still required.
+- **No RBAC:** AMS currently grants the same business access to all logged-in
+  users. Keep host enrollment, Bridge tokens, authenticated device access and
+  administrative operations restricted operationally. Do not treat a single
+  shared Bridge bearer token as fine-grained user authorization.
+- **Credential handling:** `BRIDGE_TOKEN` and the office Bridge key must
+  match, be at least 24 characters, and be kept confidential. The Windows
+  Bridge stores the key with Windows protected credential storage. Do not
+  include token strings or attendance packages in logs or Git commits.
+
 ## 7. Required hosting capabilities
 
 Before production cutover, confirm the cPanel host provides:
