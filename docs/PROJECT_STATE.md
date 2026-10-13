@@ -2869,3 +2869,33 @@ Operator's sanitized `ams-audit-2026-10-11T17-01-42-974Z.json` on Node v22.23.3 
 - Frontend lint **0 warnings and 0 errors**; Vite production frontend build **passed**.
 - **Exactly 106 tests passed in this fast gate.** This fast gate does *not* rerun backend's full unit suite, confirm Node22 NSIS installer, test a public Cloudflare WSS connection, or test a physical K40 across separate networks. Do not claim any of these additional gates have passed.
 - Next release work: check GitHub Actions `AMS Windows Desktop Staging` installer artifact and SHA-256, provision a MIH Group-owned Cloudflare named tunnel (hostname forwards `http://127.0.0.1:8787`), install `cloudflared` on office Windows, and complete explicit owner-approved office/remote Desktop and K40 smoke test. Keep `master` untouched until validated. Railway, Linux release, audit trail and over-10K transfers remain out of scope.
+
+
+## 2026-10-13 — IoT transfer and hosted-web Bridge finishing track (four phases)
+
+Review base: feature/ams-cloud-relay at 81d77e4 (not the experimental feature/ams-quick-tunnel). Work branch: feature/ams-iot-transfer-hardening. No merge, production deployment, live K40 action, database manipulation or Cloudflare activation.
+
+Phase 1 — Device-data export reliability (SOURCE CHANGES COMMITTED, LOCAL TESTS PENDING):
+- Backend device-data export serializes the exact JSON bytes that the browser receives, rejects payloads exceeding the importer's 25 MiB limit with HTTP 413, and sends Content-Length, no-store and nosniff headers.
+- Frontend device-data export keeps its object URL for 30 seconds so slow downloads can start; the helper is independently testable without Electron or a real device.
+- Added 3 backend tests for export byte round-trip/limit/controller contract and 2 frontend tests for byte preservation and delayed URL cleanup. Included frontend tests in test:records.
+- Source checks are not hardware verification. Test the feature branch on the operator machine before any merge. The export still intentionally runs a fresh Pull Logs, which may write new office attendance rows.
+- Phase 1 acceptance: Node22 backend test suite, frontend records tests, lint and build; manually download synthetic device-data JSON and re-preview it. Do not use live DB for first acceptance.
+
+Phase 2 — Offline device-package import trust and employee identity safety (PLANNED, NOT IMPLEMENTED):
+- Existing checksum detects accidental corruption but is not a digital signature; an attacker can recompute it. Treat offline JSON device files as untrusted until authenticated source verification is designed.
+- Tighten preview and commit authorization, explicit human mapping confirmation and conflict handling, and add negative tests for modified employee hints and changed previews.
+- Preserve historical idempotency, mandatory independent backup, per-50-event transaction recovery and immutable physical K40 attendance.
+
+Phase 3 — Local/device acceptance (MANUAL, NOT RUN):
+- Test synthetic imports and exports on disposable databases, then office K40 read-only Device Test, Bulk Import Preview, Pull Logs, exported device package preview and XLSX file opening with explicit operator approval.
+- Record independent before/after raw_device_events, attendance_records and employee/mapping counts, duplicates, timezone, corrupt/oversized package behavior, backup readability and reimport results.
+- No device-user deletion, attendance clearing, fingerprint writes or live DB replacement.
+
+Phase 4 — Hosted web/Bridge readiness (PLANNED, NOT DEPLOYED):
+- The existing website-to-K40 design uses authenticated WSS from Windows AMS Bridge to the hosted AMS backend with DEVICE_TRANSPORT=bridge; it does not require Cloudflare Tunnel.
+- Review bridge command authorization and device target enforcement, bounded large-history behavior and timeout/payload handling, secure WSS configuration and single-writer hosted database assumptions; add narrow regression tests and staging checklist.
+- Production use still requires supported Node22 Windows installer, HTTPS/WSS-capable cPanel host, a company-owned hostname, an isolated hosting smoke test and explicit approval.
+- Cloudflare/Railway, Linux, audit-log expansion and >10K peer-to-peer relay scope are deferred.
+
+Next action: operator locally fetches this branch and executes test:backend, frontend test:records, lint and build on a disposable database and shares outcomes. Do not claim pass until actual local test output is supplied.
