@@ -7,6 +7,7 @@ const { getCachedSettings } = require('../settings');
 const { resyncPunchedEmployees } = require('../sandwichSync');
 const { pullLogsFromDevice, processDeviceLogs, withDeviceLock } = require('./syncService');
 const { getDeviceUsers } = require('./deviceUserService');
+const { deviceImportPreviewToken, assertDeviceImportReview } = require('./deviceImportReview');
 
 const FORMAT = 'mih-ams-device-data';
 const VERSION = 1;
@@ -173,11 +174,16 @@ function validateDeviceDataPackage(packageData) {
     throw invalidPackage('The package is missing its device identity.');
   }
 
+  const seenDeviceUserIds = new Set();
   for (const user of users) {
     const deviceUserId = integer(user?.device_user_id, 0);
     if (!/^\d{1,10}$/.test(text(user?.device_user_id, 32)) || deviceUserId < 1 || deviceUserId > 3000) {
       throw invalidPackage('The package contains an invalid device user ID.');
     }
+    if (seenDeviceUserIds.has(String(deviceUserId))) {
+      throw invalidPackage('The package contains a repeated device user ID.');
+    }
+    seenDeviceUserIds.add(String(deviceUserId));
   }
   for (const record of attendance) {
     if (!/^\d{1,10}$/.test(text(record?.enroll_id, 32))) {
@@ -277,6 +283,9 @@ function selectedPackageData(packageData, selectedDeviceUserIds) {
   }
 
   const requested = new Set(selectedDeviceUserIds.map((value) => text(value, 32)).filter(Boolean));
+  if (requested.size !== selectedDeviceUserIds.length) {
+    throw invalidPackage('The selected device users contain duplicate IDs.');
+  }
   const available = new Set(packageData.data.users.map((user) => text(user.device_user_id, 32)));
   for (const deviceUserId of requested) {
     if (!available.has(deviceUserId)) {
@@ -424,10 +433,12 @@ function previewDeviceDataPackage(packageData) {
         ? 'already_linked'
         : 'conflict';
     } else if (code) {
-      const employee = db().prepare('SELECT id, is_active, archived_at FROM employees WHERE employee_id = ?').get(code);
+      const employee = db().prepare('SELECT id, first_name, last_name, is_active, archived_at FROM employees WHERE employee_id = ?').get(code);
       if (!employee) {
         importStatus = 'create_from_hint';
       } else if (Number(employee.is_active) === 1 && !employee.archived_at) {
+        // The destination name is authoritative for a proposed existing link.
+        employeeName = `${employee.first_name || ''} ${employee.last_name || ''}`.trim();
         const mappedElsewhere = existingDevice
           ? db().prepare('SELECT device_user_id FROM device_user_mapping WHERE device_id = ? AND employee_id = ?')
             .get(existingDevice.id, employee.id)
@@ -457,11 +468,14 @@ function previewDeviceDataPackage(packageData) {
       date_range: attendanceDateRange(attendance.records),
     });
   }
+  preview.preview_token = deviceImportPreviewToken(packageData, preview);
   return preview;
 }
 
 async function importDeviceDataPackage(packageData, options = {}) {
-  validateDeviceDataPackage(packageData);
+  // Do not create a backup, device row or employee until consent is current.
+  const preview = previewDeviceDataPackage(packageData);
+  assertDeviceImportReview(preview, options);
   const selected = selectedPackageData(packageData, options.selectedDeviceUserIds);
   // A device package may contain multiple user selections, and retrying after
   // resolving an unmatched user is legitimate. Snapshot before any potential
