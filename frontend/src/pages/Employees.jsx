@@ -6,6 +6,7 @@ import { adToBs, bsToAd } from '../utils/bikramSambat';
 import BsDatePicker from '../components/ui/BsDatePicker';
 import Modal from '../components/ui/Modal';
 import Button from '../components/ui/Button';
+import ConfirmDialog from '../components/ui/ConfirmDialog';
 import PageHeader from '../components/ui/PageHeader';
 import StatCard from '../components/ui/StatCard';
 import Alert from '../components/ui/Alert';
@@ -36,6 +37,7 @@ export default function Employees() {
     working_hours_full_day: '', working_hours_half_day: '',
   });
   const [notice, setNotice] = useState(null);
+  const [statusConfirm, setStatusConfirm] = useState(null);
   const [employeePage, setEmployeePage] = useState(1);
   const [pagination, setPagination] = useState({
     page: 1,
@@ -189,6 +191,8 @@ export default function Employees() {
   }
 
   async function toggleActive(emp) {
+    if (!emp) return;
+    setStatusConfirm(null);
     try {
       await api.put(`/employees/${emp.id}`, { is_active: !emp.is_active });
       toast.success(`${emp.first_name} ${emp.last_name} ${emp.is_active ? 'deactivated' : 'activated'}.`);
@@ -372,7 +376,7 @@ export default function Employees() {
                     <td className="td">
                       <button
                         type="button"
-                        onClick={() => toggleActive(emp)}
+                        onClick={() => setStatusConfirm(emp)}
                         className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
                         aria-label={`${emp.is_active ? 'Deactivate' : 'Activate'} ${emp.first_name} ${emp.last_name}`}
                         title={emp.is_active ? 'Click to deactivate' : 'Click to activate'}
@@ -530,6 +534,17 @@ export default function Employees() {
         </form>
       </Modal>
 
+      <ConfirmDialog
+        open={!!statusConfirm}
+        title={statusConfirm?.is_active ? 'Deactivate AMS employee?' : 'Reactivate AMS employee?'}
+        message={statusConfirm?.is_active
+          ? 'This is an AMS-only change. K40 enrollment remains untouched, but new biometric punches for an inactive employee may be unmatched until they are reactivated.'
+          : 'This restores the AMS employee to active status. It does not recreate or modify any physical K40 enrollment.'}
+        confirmLabel={statusConfirm?.is_active ? 'Deactivate in AMS' : 'Activate in AMS'}
+        confirmColor={statusConfirm?.is_active ? 'red' : undefined}
+        onConfirm={() => toggleActive(statusConfirm)}
+        onCancel={() => setStatusConfirm(null)}
+      />
     </div>
   );
 }
