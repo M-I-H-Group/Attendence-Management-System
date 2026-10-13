@@ -283,6 +283,10 @@ Resetting the password revokes existing browser sessions.
 
 For production, use HTTPS, configure `FRONTEND_URL` to the real AMS origin, and keep the browser frontend and API on the intended trusted origin.
 
+## Remaining work and release safety checklist
+
+Before resuming feature work or starting a backend/installed Desktop against a real K40, follow the [prioritized remaining work and release plan](docs/REMAINING_WORK_AND_RELEASE_PLAN.md). It tracks outstanding fixes, CI/Windows verification, read-only device guarantees, backups, Excel and transfer acceptance, per-button testing and deployment gates. A GitHub commit is not a tested installer.
+
 ## Repository safety
 
 Runtime database files should not be committed. Treat `backend/data` and `*.db` files as private operational data.
