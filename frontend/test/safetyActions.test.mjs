@@ -30,6 +30,11 @@ test('formatted punch deletion demands explicit confirmation and typed audit rea
   assert.match(table, /Reason for deletion \(required\)/);
   assert.match(table, /override_reason: deleteReason\.trim\(\)/);
   assert.doesNotMatch(table, /override_reason: 'Manual deletion from formatted Attendance Table'/);
+  assert.match(table, /startPunchEdit\(existing, record\)/);
+  assert.match(table, /override_reason: editReason\.trim\(\)/);
+  assert.match(table, /Reason for correction \*/);
+  assert.doesNotMatch(table, /Manual time edit from formatted Attendance Table/);
+  assert.doesNotMatch(table, /Manual correction from formatted Attendance Table/);
 });
 
 test('pull logs buttons use explicit POST instead of GET', () => {
