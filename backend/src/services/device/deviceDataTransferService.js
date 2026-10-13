@@ -505,19 +505,22 @@ async function importDeviceDataPackage(packageData, options = {}) {
       logs, device, settings, { atomicChunkSize: 50 }
     ));
   } catch (error) {
-    if (Number(error.committedDeviceImportBatches) > 0) {
-      const partial = new Error(
-        'Device import stopped after some verified batches were saved. ' +
-        'Earlier punches remain in AMS; review the import counts and retry this file safely.'
-      );
-      partial.statusCode = 409;
-      partial.code = 'DEVICE_IMPORT_PARTIAL';
-      partial.partialImport = true;
-      partial.committedBatches = Number(error.committedDeviceImportBatches);
-      partial.backupVerified = true;
-      throw partial;
-    }
-    throw error;
+    // The offline source device and employee mappings were prepared before
+    // attendance chunks began. They may already exist even if the first chunk
+    // failed. Never imply a failed import was completely rolled back.
+    const committedBatches = Number(error.committedDeviceImportBatches || 0);
+    const partial = new Error(
+      committedBatches > 0
+        ? 'Device import stopped after some verified attendance batches were saved. Earlier punches, employees and mappings may remain in AMS. Review before retrying.'
+        : 'Device import stopped before an attendance batch completed. The imported source device and employee mappings may still exist in AMS. Review before retrying.'
+    );
+    partial.statusCode = 409;
+    partial.code = 'DEVICE_IMPORT_PARTIAL';
+    partial.partialImport = true;
+    partial.committedBatches = committedBatches;
+    partial.identitiesMayRemain = true;
+    partial.backupVerified = true;
+    throw partial;
   }
   if (processed.importedRecords.length > 0) {
     try {
