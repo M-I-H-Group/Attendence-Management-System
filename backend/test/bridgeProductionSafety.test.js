@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
-  BridgeRuntime, assertSecureBridgeUrl, BRIDGE_MAX_MESSAGE_BYTES,
+  BridgeRuntime, assertSecureBridgeUrl, assertOfficeDeviceTarget, BRIDGE_MAX_MESSAGE_BYTES,
 } = require('../src/services/device/bridgeRuntime');
 const BridgeZktecoAdapter = require('../src/services/device/connectors/bridgeZktecoAdapter');
 
@@ -100,4 +100,39 @@ test('Windows Bridge settings reject plain HTTP to remote server', () => {
   const source = fs.readFileSync(path.resolve(__dirname, '../../bridge-desktop/src/main.js'), 'utf8');
   assert.match(source, /parsed\.protocol === 'http:' && !isLocal/);
   assert.match(source, /requires HTTPS for any remote AMS server/);
+});
+
+test('hosted Bridge only accesses RFC1918 office LAN addresses and can pin the K40 IP', async () => {
+  for (const ip of ['192.168.1.201', '10.1.2.3', '172.16.0.1', '172.31.255.254']) {
+    assert.doesNotThrow(() => assertOfficeDeviceTarget({ ip_address: ip, port: 4370 }), ip);
+  }
+  for (const ip of ['127.0.0.1', '169.254.2.1', '8.8.8.8', '172.32.0.1',
+    '0.0.0.0', '255.255.255.255', '::1', 'office-router.local', '192.168.1.999']) {
+    assert.throws(() => assertOfficeDeviceTarget({ ip_address: ip, port: 4370 }),
+      /office|IPv4|public|link-local/i, ip);
+  }
+  assert.deepEqual(assertOfficeDeviceTarget(
+    { ip_address: '192.168.1.201', port: 4370 }, '192.168.1.201'),
+    { ip: '192.168.1.201', port: 4370 });
+  assert.throws(() => assertOfficeDeviceTarget(
+    { ip_address: '192.168.1.202', port: 4370 }, '192.168.1.201'),
+    /allowlist/);
+  assert.throws(() => assertOfficeDeviceTarget({ ip_address: '192.168.1.201', port: 99999 }),
+    /port/);
+
+  const runtime = new BridgeRuntime({
+    token: 'a'.repeat(32),
+    url: 'wss://ams.example.com/device-bridge',
+    DeviceClass: FakeK40,
+    allowedDeviceIps: '192.168.1.201',
+  });
+  assert.equal(runtime.getStatus().deviceIpAllowlistConfigured, true);
+  await assert.rejects(() => runtime._executeCommand({
+    action: 'getDeviceUsers',
+    device: { ip_address: '192.168.1.202', port: 4370 },
+  }), /allowlist/);
+  await assert.rejects(() => runtime.testDevice({
+    ip_address: '192.168.1.202',
+    port: 4370,
+  }), /allowlist/);
 });
