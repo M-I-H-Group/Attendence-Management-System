@@ -116,6 +116,19 @@ function buildDeviceDataPackage({ source, users = [], attendance = [], timezone 
   return packageData;
 }
 
+// Serialize the exact bytes delivered to the browser. The download and the
+// importer share one 25 MiB cap so AMS never exports a file it will reject.
+function serializeDeviceDataPackage(packageData, maxBytes = MAX_PACKAGE_BYTES) {
+  const payload = Buffer.from(JSON.stringify(packageData), 'utf8');
+  if (payload.length > maxBytes) {
+    const error = new Error('Device-data export exceeds the 25 MB transfer limit. Reduce the stored history before exporting.');
+    error.statusCode = 413;
+    error.code = 'DEVICE_DATA_EXPORT_TOO_LARGE';
+    throw error;
+  }
+  return payload;
+}
+
 function invalidPackage(message) {
   const error = new Error(message);
   error.statusCode = 400;
@@ -606,6 +619,7 @@ module.exports = {
   VERSION,
   buildDeviceDataPackage,
   validateDeviceDataPackage,
+  serializeDeviceDataPackage,
   previewDeviceDataPackage,
   importDeviceDataPackage,
   exportDeviceDataPackage,
