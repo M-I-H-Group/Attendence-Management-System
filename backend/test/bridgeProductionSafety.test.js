@@ -119,6 +119,11 @@ test('hosted Bridge only accesses RFC1918 office LAN addresses and can pin the K
     /allowlist/);
   assert.throws(() => assertOfficeDeviceTarget({ ip_address: '192.168.1.201', port: 99999 }),
     /port/);
+  assert.throws(() => assertOfficeDeviceTarget({ ip_address: '192.168.1.201', port: 22 }),
+    /port.*allowlist/);
+  assert.doesNotThrow(() => assertOfficeDeviceTarget(
+    { ip_address: '192.168.1.201', port: 4371 }, '192.168.1.201', '4370,4371'));
+
 
   const runtime = new BridgeRuntime({
     token: 'a'.repeat(32),
