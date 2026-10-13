@@ -23,7 +23,7 @@ router.get('/devices/:deviceId/reconciliation', ctrl.reconcileDeviceUsers);
 router.get('/devices/:deviceId/import-users/preview', ctrl.previewBulkDeviceUsers);
 router.post('/devices/:deviceId/import-users/bulk', ctrl.bulkImportDeviceUsers);
 router.post('/devices/:deviceId/import-users', ctrl.importDeviceUsers);
-router.post('/devices/:deviceId/sync-employee/:employeeId', ctrl.syncEmployee);
-router.post('/devices/:deviceId/sync-all-employees', ctrl.syncAllEmployees);
+router.post('/devices/:deviceId/sync-employee/:employeeId', (_req, res) => res.status(405).json({ error: 'Legacy biometric sync removed; AMS mappings do not change the physical terminal.' }));
+router.post('/devices/:deviceId/sync-all-employees', (_req, res) => res.status(405).json({ error: 'Bulk biometric sync removed for device safety.' }));
 
 module.exports = router;
