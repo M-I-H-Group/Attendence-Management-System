@@ -3074,3 +3074,13 @@ Feature branch `feature/ams-iot-transfer-hardening` (not merged/deployed):
 - New regression files: `backend/test/deviceMappingCleanup.test.js`, extra `backend/test/deviceBulkImport.test.js` cases, and `frontend/test/deviceBulkImportFlow.test.mjs` added to `frontend test:records`.
 - Changes were committed via GitHub connector. Full Node 22 tests, lint, web build, Cloudflare verification and live K40 read-only acceptance remain pending. No live database or K40 was modified.
 
+
+
+## 2026-10-13 checkpoint — simplified live Records date filters
+
+- Records → Punch Details no longer has Today/Week/Month/Last 3 Months/All Dates/Custom Range preset buttons. Only the From and To date pickers control the query. Default is today's date (or a valid incoming `?from=YYYY-MM-DD&to=YYYY-MM-DD` link), while department and employee dropdowns continue filtering immediately.
+- Records → Attendance Table no longer has draft filter state or Apply/Reset. Changing either From/To date, employee or department sends the updated query without confirmation. Dates are shared between Punch Details and Attendance Table when switching tabs. When a new From crosses the old To (or vice versa), the other endpoint automatically follows it. Dates remain AD at API level with BS calendar display support.
+- Shared `attendanceRangeError` validates empty, malformed, inverted and >93-day ranges before requesting the formatted table or exporting. Formatted API responses are protected from stale async results overwriting newer filters; refresh uses the same protection.
+- Daily Summary retains its separate single-day picker because its endpoint is day-scoped. Manual Refresh is preserved for connectivity failures; live filter reloading does **not** depend on Socket.IO availability.
+- Regression coverage in `frontend/test/attendanceLiveFilters.test.mjs`, wired into `frontend test:records`. Changes on `feature/ams-iot-transfer-hardening`, not deployed/merged. **Frontend Node22 build/lint/tests and browser screenshots still require verification in the Windows checkout.** No physical K40, DB, or attendance history modified.
+
