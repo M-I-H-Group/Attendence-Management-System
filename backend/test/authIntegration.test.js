@@ -19,17 +19,30 @@ function freePort() {
 }
 
 async function waitForHealth(baseUrl, child, output) {
-  for (let attempt = 0; attempt < 300; attempt += 1) {
-    if (child.exitCode != null) {
-      throw new Error('Server exited before health check.\n' + output.join(''));
+  const deadline = Date.now() + 30000;
+  let lastProbe = 'not attempted';
+  while (Date.now() < deadline) {
+    if (child.exitCode != null || child.signalCode != null) {
+      throw new Error('Server exited before health check. Exit=' + child.exitCode +
+        ' Signal=' + child.signalCode + '\n' + output.join(''));
     }
     try {
-      const response = await fetch(baseUrl + '/api/health');
+      // A stalled HTTP request must not block the startup deadline itself.
+      const response = await fetch(baseUrl + '/api/health', {
+        signal: AbortSignal.timeout(1000),
+      });
       if (response.ok) return;
-    } catch (_) {}
+      lastProbe = 'HTTP ' + response.status;
+    } catch (error) {
+      lastProbe = error?.cause?.code || error?.name || 'request failed';
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error('Server health check timed out after 30s.\n' + output.join(''));
+  const started = output.some((line) => line.includes('AUTH_INTEGRATION_CHILD_STARTED'));
+  throw new Error('Server health check timed out after 30s. ' +
+    'pid=' + (child.pid || 'unknown') + ', childEnteredJs=' + started +
+    ', lastProbe=' + lastProbe + ', exit=' + child.exitCode +
+    ', signal=' + child.signalCode + '\n' + output.join(''));
 }
 
 function socketNamespaceHandshake(baseUrl, cookie, expectAuthenticated) {
@@ -80,20 +93,30 @@ test('login -> protected API -> authenticated Socket.IO -> logout', { timeout: 4
   const baseUrl = 'http://127.0.0.1:' + port;
   const output = [];
 
-  const child = spawn(process.execPath, ['src/server.js'], {
+  const childEnv = {
+    ...process.env,
+    AMS_DB_PATH: dbPath,
+    PORT: String(port),
+    NODE_ENV: 'test',
+    FRONTEND_URL: 'http://localhost:5174',
+    AUTH_ADMIN_USERNAME: 'admin',
+    AUTH_ADMIN_PASSWORD: 'Integration Password 123!',
+    DEVICE_TRANSPORT: 'direct',
+    SERVE_FRONTEND: 'false',
+  };
+  // This is a normal backend server, not a nested Node test-runner worker.
+  // Inheriting the parent runner context can change child stdout/reporting.
+  delete childEnv.NODE_TEST_CONTEXT;
+  delete childEnv.NODE_TEST_WORKER_ID;
+
+  const child = spawn(process.execPath, [
+    '-e',
+    "process.stdout.write('AUTH_INTEGRATION_CHILD_STARTED\\n'); require('./src/server.js');",
+  ], {
     cwd: path.join(__dirname, '..'),
-    env: {
-      ...process.env,
-      AMS_DB_PATH: dbPath,
-      PORT: String(port),
-      NODE_ENV: 'test',
-      FRONTEND_URL: 'http://localhost:5174',
-      AUTH_ADMIN_USERNAME: 'admin',
-      AUTH_ADMIN_PASSWORD: 'Integration Password 123!',
-      DEVICE_TRANSPORT: 'direct',
-      SERVE_FRONTEND: 'false',
-    },
+    env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
   });
   child.stdout.on('data', (chunk) => output.push(chunk.toString()));
   child.stderr.on('data', (chunk) => output.push(chunk.toString()));
