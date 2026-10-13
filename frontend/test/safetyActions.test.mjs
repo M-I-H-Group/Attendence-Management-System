@@ -20,7 +20,8 @@ test('Device user management never offers physical deletion or legacy push', () 
   assert.doesNotMatch(users, /pushMappedUser/);
   assert.doesNotMatch(details, /Push to device/);
   assert.match(users, /Unlink mapping/);
-  assert.match(details, /Edit device user/);
+  assert.doesNotMatch(details, /Edit device user/);
+  assert.doesNotMatch(users, /Add device user|openCreateUser|openEditUser/);
 });
 
 test('formatted punch deletion demands explicit confirmation and typed audit reason', () => {
