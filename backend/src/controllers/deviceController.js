@@ -176,22 +176,6 @@ async function updateDevice(req, res) {
   }
 }
 
-async function deleteDevice(req, res) {
-  try {
-    const id = parseId(req.params.id);
-    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
-    const existing = deviceRepository.findById(id);
-    if (!existing) return res.status(404).json({ error: 'Device not found.' });
-    await connectionManager.disconnect(id).catch(() => {});
-    stopAutoSync(id);
-    db().prepare('DELETE FROM device_user_mapping WHERE device_id = ?').run(id);
-    db().prepare('DELETE FROM device_configs WHERE id = ?').run(id);
-    res.json({ message: 'Device deleted' });
-  } catch (error) {
-    console.error('Delete device error:', error);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-}
 
 async function connectDevice(req, res) {
   try {
@@ -422,8 +406,7 @@ function listDeviceDataImports(req, res) {
 
 module.exports = {
   bridgeStatus,
-  listDevices, createDevice, updateDevice, deleteDevice,
-  testDeviceConnection, testSavedDeviceConnection,
+  listDevices, createDevice, updateDevice, testDeviceConnection, testSavedDeviceConnection,
   connectDevice, disconnectDevice, deviceStatus, deviceInfo,
   pullLogsFromDevice, syncLogsToDatabase,
   getAutoSyncStatus: getAutoSyncStatusCtrl, toggleAutoSync,
