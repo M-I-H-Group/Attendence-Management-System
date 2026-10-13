@@ -60,7 +60,7 @@ export default function Devices() {
   const [deviceSection, setDeviceSection] = useState('overview');
   const [connectionTest, setConnectionTest] = useState(null);
   const [testingConnection, setTestingConnection] = useState(false);
-  const [deleteDialog, setDeleteDialog] = useState({ open: false, id: null, name: '' });
+  const [deactivateDialog, setDeactivateDialog] = useState({ open: false, id: null, name: '' });
   const feedRef = useRef(null);
   const { isBs, fmtDateTime, fmtDateShortDisp } = useDateSystem();
   const toast = useToast();
@@ -290,21 +290,33 @@ export default function Devices() {
     }
   }
 
-  function handleDelete(id, name) {
-    setDeleteDialog({ open: true, id, name });
+  function handleDeactivate(id, name) {
+    setDeactivateDialog({ open: true, id, name });
   }
 
-  async function confirmDelete() {
+  async function confirmDeactivate() {
+    const id = deactivateDialog.id;
+    if (!id) return;
     try {
-      await api.delete(`/devices/${deleteDialog.id}`);
-      setDeleteDialog({ open: false, id: null, name: '' });
-      toast.success('Device removed from AMS.');
-      if (deviceId && Number(deviceId) === Number(deleteDialog.id)) {
-        navigate('/devices');
-      } else {
-        loadDevices();
-      }
-    } catch (err) { setError(err.response?.data?.error || 'Delete failed'); }
+      const result = await api.put(`/devices/${id}`, { is_active: false });
+      setDeactivateDialog({ open: false, id: null, name: '' });
+      toast.success('Device deactivated in AMS. Mappings, history and physical K40 users were preserved.');
+      setActiveDevice((current) => current && Number(current.id) === Number(id)
+        ? { ...current, ...result.data.device, is_online: false }
+        : current);
+      await loadDevices();
+    } catch (err) { setError(err.response?.data?.error || 'Could not deactivate device'); }
+  }
+
+  async function reactivateDevice(device) {
+    try {
+      const result = await api.put(`/devices/${device.id}`, { is_active: true });
+      setActiveDevice((current) => current && Number(current.id) === Number(device.id)
+        ? { ...current, ...result.data.device }
+        : current);
+      toast.success('Device reactivated in AMS. Connect explicitly when ready.');
+      await loadDevices();
+    } catch (err) { setError(err.response?.data?.error || 'Could not reactivate device'); }
   }
 
   async function handleConnect(device) {
@@ -714,6 +726,10 @@ export default function Devices() {
                       <Button variant="secondary" size="sm" disabled loading>
                         {pullStageLabel || 'Pulling logs...'}
                       </Button>
+                    ) : Number(activeDevice.is_active) !== 1 ? (
+                      <Button variant="success" size="sm" onClick={() => reactivateDevice(activeDevice)}>
+                        Reactivate
+                      </Button>
                     ) : activeConnection.canConnect ? (
                       <Button variant="success" size="sm" onClick={() => handleConnect(activeDevice)} loading={connecting}>
                         Connect
@@ -749,10 +765,10 @@ export default function Devices() {
                       variant="ghost"
                       size="sm"
                       className="!text-red-600 hover:!bg-red-50"
-                      onClick={() => handleDelete(activeDevice.id, activeDevice.name)}
-                      disabled={activeConnection.state === 'pulling'}
+                      onClick={() => handleDeactivate(activeDevice.id, activeDevice.name)}
+                      disabled={activeConnection.state === 'pulling' || Number(activeDevice.is_active) !== 1}
                     >
-                      Delete
+                      Deactivate
                     </Button>
                   </div>
                 </div>
@@ -1109,13 +1125,13 @@ export default function Devices() {
       )}
 
       <ConfirmDialog
-        open={deleteDialog.open}
-        title={`Delete Device "${deleteDialog.name}"`}
-        message="This action cannot be undone. The device configuration will be permanently removed."
-        confirmLabel="Delete Device"
+        open={deactivateDialog.open}
+        title={`Deactivate Device "${deactivateDialog.name}"`}
+        message="This stops AMS auto-sync for the device and disconnects it. Device configuration, mappings, employee data, K40 biometric users, and attendance history remain preserved. You can reactivate later."
+        confirmLabel="Deactivate Device"
         confirmColor="red"
-        onConfirm={confirmDelete}
-        onCancel={() => setDeleteDialog({ open: false, id: null, name: '' })}
+        onConfirm={confirmDeactivate}
+        onCancel={() => setDeactivateDialog({ open: false, id: null, name: '' })}
       />
     </div>
   );
