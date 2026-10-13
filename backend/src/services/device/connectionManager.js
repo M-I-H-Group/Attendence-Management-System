@@ -70,7 +70,23 @@ class ConnectionManager {
     return result;
   }
 
+  _assertActiveDevice(deviceId) {
+    const config = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
+    if (!config) {
+      const error = new Error('Device not found.');
+      error.code = 'DEVICE_NOT_FOUND';
+      throw error;
+    }
+    if (Number(config.is_active) !== 1) {
+      const error = new Error('Device is deactivated in AMS. No K40 connection was opened.');
+      error.code = 'DEVICE_INACTIVE';
+      throw error;
+    }
+    return config;
+  }
+
   async connect(deviceId) {
+    this._assertActiveDevice(deviceId);
     if (this.shuttingDown) throw new Error('Server is shutting down');
     if (this.connectPromises.has(deviceId)) {
       return this.connectPromises.get(deviceId);
@@ -83,6 +99,7 @@ class ConnectionManager {
   }
 
   async _doConnect(deviceId) {
+    const config = this._assertActiveDevice(deviceId);
     const existing = this.connections.get(deviceId);
     if (existing && existing.status === 'connected' && existing.connector) {
       return this.getStatus(deviceId);
@@ -90,9 +107,6 @@ class ConnectionManager {
     if (existing) {
       this._clearTimers(deviceId);
     }
-
-    const config = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
-    if (!config) throw new Error('Device not found');
 
     const entry = {
       connector: null,
@@ -115,6 +129,13 @@ class ConnectionManager {
       const runtimeSettings = getCachedSettings();
       const timeout = Math.max(1000, (parseInt(runtimeSettings.connection_timeout_seconds || '8', 10) || 8) * 1000);
       await connector.connect(timeout, 1);
+      // Deactivation may have occurred while the handshake was in progress.
+      try {
+        this._assertActiveDevice(deviceId);
+      } catch (error) {
+        await connector.disconnect().catch(() => {});
+        throw error;
+      }
       entry.connector = connector;
       entry.status = 'connected';
       entry.reconnectAttempts = 0;
@@ -141,6 +162,7 @@ class ConnectionManager {
   }
 
   async ensureConnected(deviceId, config) {
+    this._assertActiveDevice(deviceId);
     const entry = this.connections.get(deviceId);
     if (entry && entry.connector && entry.status === 'connected') {
       return entry.connector;
@@ -292,10 +314,18 @@ class ConnectionManager {
       const e = this.connections.get(deviceId);
       if (!e || this.shuttingDown) return;
       try {
+        // Cancel scheduled reconnects when AMS has since deactivated the device.
+        this._assertActiveDevice(deviceId);
         const connector = getOrCreateConnector(e.config);
         const runtimeSettings = getCachedSettings();
         const timeout = Math.max(1000, (parseInt(runtimeSettings.connection_timeout_seconds || '8', 10) || 8) * 1000);
         await connector.connect(timeout, 1);
+        try {
+          this._assertActiveDevice(deviceId);
+        } catch (error) {
+          await connector.disconnect().catch(() => {});
+          throw error;
+        }
         e.connector = connector;
         e.status = 'connected';
         e.reconnectAttempts = 0;
@@ -314,6 +344,10 @@ class ConnectionManager {
         );
         e.status = 'offline';
         e.lastError = message;
+        if (err.code === 'DEVICE_INACTIVE' || err.code === 'DEVICE_NOT_FOUND') {
+          await this.disconnect(deviceId);
+          return;
+        }
         console.warn(`[ConnectionManager] Reconnect attempt failed device=${deviceId}: ${message}`);
         this._emit(STATUS_EVENT, { deviceId, deviceName: e.config?.name || null, status: 'offline', error: message });
         this._scheduleReconnect(deviceId);
