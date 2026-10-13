@@ -2926,3 +2926,26 @@ Next verification (only in branch checkout; avoid the original live DB):
 6. npm --prefix backend test (full gate; confirm all pass before promotion)
 
 Phase 3 and Phase 4 remain pending; no production deployment, remote tunnel, installer publishing or branch merge authorized.
+
+
+## 2026-10-13 — Phase 2 Windows gate verified; Phase 3 synthetic acceptance authored
+
+Operator-supplied Phase 2 console evidence on `feature/ams-iot-transfer-hardening` at `d180c6e`:
+- Phase 2 device-data backend focused tests **10/10 passed** (including stale identity, manual consent, conflicts, invalid source IDs, chunk recovery).
+- Frontend records tests **21/21 passed**, including manual import approval and JSON download regression.
+- Frontend lint **0 warnings / 0 errors**, and production Vite build passed.
+- Auth integration test was run **alone** after the earlier full-suite timeout and **passed 1/1 in ~3.8 seconds**. Earlier full-suite backend result remains 154/155; standalone success suggests a possible concurrency/timing issue but does not prove the full suite now passes.
+
+Phase 3 (SOURCE PREPARED; TESTS NOT YET RUN):
+- New `backend/test/iotPhase3Acceptance.test.js` runs a synthetic device-data export in one process and import into an independent new SQLite installation: source package bytes/checksum/secret removal, 2 users / 4 punches, preview identity classes, explicit selection, imported vs unmatched/unknown counts, duplicate-safe retry, offline source settings, independent recovery SQLite integrity, tamper rejection. No device or live DB use.
+- Added `docs/IOT_PHASE3_ACCEPTANCE.md`: Gate A automated synthetic tests, Gate B office-only K40 TCP reachability, Gate C explicitly authorized disposable-database hardware validation and Excel open/manual time comparison.
+- Gate A remains pending the operator's local Node22 test output. Gate B/C require the office Windows computer; Phase 3 is NOT considered complete without Gate C.
+- No Cloudflare, production deployment, master merge, real K40 connection or live database changes occurred through these GitHub commits.
+
+Next action in Windows checkout:
+```powershell
+cd E:\AMS-cloud-relay-test
+git pull --ff-only
+node --test backend/test/iotPhase3Acceptance.test.js backend/test/deviceImportReview.test.js backend/test/deviceImportReview.integration.test.js backend/test/deviceDataTransfer.test.js backend/test/excelExport.test.js
+```
+Then review `docs/IOT_PHASE3_ACCEPTANCE.md` and perform only authorized, separately isolated K40 checks. Phase 4 hosted-Web/Bridge security review remains planned.
