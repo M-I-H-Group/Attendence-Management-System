@@ -158,28 +158,6 @@ async function syncEmployeeToDevice(deviceId, employeeId, opts = {}) {
   }
 }
 
-// Permanent safety rule: managing AMS mappings must never remove physical
-// K40 users or fingerprint enrollments. Retained as explicit fail-closed APIs
-// for legacy callers and remote transports.
-async function removeEmployeeFromDevice() {
-  return {
-    success: false,
-    code: 'PHYSICAL_USER_DELETION_DISABLED',
-    error: 'Physical biometric user deletion is disabled in AMS.',
-  };
-}
-
-async function removeEmployeeFromAllDevices() {
-  return {
-    success: false,
-    code: 'PHYSICAL_USER_DELETION_DISABLED',
-    results: [],
-    failures: [],
-    error: 'Physical biometric user deletion is disabled in AMS.',
-  };
-}
-
-
 async function syncAllEmployeesToDevice(deviceId) {
   const mappings = getMappings(deviceId);
   const results = [];
@@ -278,5 +256,5 @@ module.exports = {
   getMappings, getMappingByEmployee, getMappingByDeviceUser,
   upsertMapping, updateEnrollId, removeMapping, updateMapping,
   getUnmappedEmployees, getDeviceUsers, importDeviceUsersAsEmployees,
-  syncEmployeeToDevice, removeEmployeeFromDevice, removeEmployeeFromAllDevices, syncAllEmployeesToDevice, syncEmployeeToAllDevices,
+  syncEmployeeToDevice, syncAllEmployeesToDevice, syncEmployeeToAllDevices,
 };
