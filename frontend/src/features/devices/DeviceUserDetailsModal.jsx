@@ -6,7 +6,6 @@ export default function DeviceUserDetailsModal({
   open,
   user,
   status,
-  reconciling,
   onClose,
   onLink,
   onImport,
