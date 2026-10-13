@@ -9,7 +9,7 @@ async function fixture() {
   const SQL = await initSqlJs();
   const raw = new SQL.Database();
   raw.run('PRAGMA foreign_keys = ON');
-  raw.run(`CREATE TABLE employees (
+  raw.exec(`CREATE TABLE employees (
     id INTEGER PRIMARY KEY, employee_id TEXT NOT NULL UNIQUE,
     first_name TEXT, last_name TEXT, device_enroll_id TEXT,
     device_display_name TEXT, is_active INTEGER);
