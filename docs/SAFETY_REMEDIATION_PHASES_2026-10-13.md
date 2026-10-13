@@ -145,3 +145,12 @@ Operator used Node/sql.js to load **only the four evidence copies** into isolate
 This confirms the **backup-copy and offline SQLite structural-integrity sub-gates PASSED**. It does **not** establish why Demo has +5 stored punches, +5 raw events and two fewer mappings than Desktop; copying either DB over the other would be unsafe and is **not authorized**. The original biometric-template loss is unrelated to SQLite-integrity validity and remains an open incident.
 
 **Next:** preserve evidence and diagnose dates/device-event status using the read-only backup copies. The original applications' stopped state, physical K40 roster/template availability, deployed-binary version, source-of-truth reconciliation, runtime UI clicks, actual Excel opening and GitHub CI runner availability are separately pending. No merge or deployment.
+
+
+## 2026-10-14 — Five Demo-only October 13 K40 raw event signatures isolated
+
+Operator performed a **backup-only** in-memory SQLite comparison. Desktop and Demo share both Desktop October 13 event signatures (2 common); Demo has five additional raw event signatures and Desktop has none absent from Demo. Demo-only timestamps: **14:08:27** (`raw_state=0`, `check_in`), **14:08:31** (`0`, `check_in`), **14:33:20** (`0`, `check_in`), **14:33:22** (`0`, `check_in`), **15:34:37** (`1`, `check_out`), all `ingest_status=imported` and non-null `attendance_record_id` in Demo. These are **saved application-captured raw states**; there is no independent proof of which mode/function key was pressed on physical K40, and no automatic Check In → Out correction is authorized.
+
+Four Desktop mapping pairs and two Demo mapping pairs had **zero fingerprint overlap** when using the compound `employee code + enroll ID` key. Employee codes may differ across installation boundaries, so this does not establish actual K40 enroll-ID differences or prove mappings were removed. Check the two identity sets independently using copies only; validate the five reported attendance links without modifying saved punches or user data. Full pseudonymous evidence and earlier integrity hashes are in `docs/PROJECT_STATE.md`.
+
+**Release still blocked:** old installed binary safety, full button-click matrix, true Excel opening, GitHub CI runner, independently reviewed K40 configuration/biometric loss and release approval. No database merge, production restart, K40 write or deployment is authorized.
