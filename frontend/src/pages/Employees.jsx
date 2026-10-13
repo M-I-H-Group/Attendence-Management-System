@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../services/api';
+import { getSocket } from '../services/socket';
 import { useDateSystem } from '../context/DateSystemContext';
 import { adToBs, bsToAd } from '../utils/bikramSambat';
 import BsDatePicker from '../components/ui/BsDatePicker';
@@ -92,6 +93,26 @@ export default function Employees() {
   useEffect(() => { loadDepartments(); }, []);
   useEffect(() => { setEmployeePage(1); }, [filterDept, search]);
   useEffect(() => { loadEmployees(); }, [filterDept, search, employeePage]);
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket) return undefined;
+    let timer = null;
+    const refresh = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => loadEmployees(), 200);
+    };
+    for (const event of ['device:users-bulk-imported', 'device:user-imported', 'device:user-unmapped']) {
+      socket.on(event, refresh);
+    }
+    return () => {
+      if (timer) clearTimeout(timer);
+      for (const event of ['device:users-bulk-imported', 'device:user-imported', 'device:user-unmapped']) {
+        socket.off(event, refresh);
+      }
+    };
+    // Refresh the active employee-directory filters when a device import ends.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterDept, search, employeePage]);
 
   function openCreate() {
     setEditingId(null);
