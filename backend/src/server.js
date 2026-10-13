@@ -25,6 +25,7 @@ const { setSocketIO, startAutoSync } = require('./services/device/syncService');
 const connectionManager = require('./services/device/connectionManager');
 const bridgeHub = require('./services/device/bridgeHub');
 const securityHeaders = require('./middlewares/securityHeaders');
+const { frontendFallback } = require('./utils/frontendFallback');
 const { authenticate, authenticateSocket, enforceTrustedOrigin } = require('./middlewares/auth');
 const { bootstrapInitialUser } = require('./services/authService');
 const { runMigrations } = require('./services/migrations');
@@ -140,12 +141,7 @@ function mountFrontend() {
     },
   }));
 
-  app.get('*', (req, res, next) => {
-    if (req.path.startsWith('/api') || req.path.startsWith('/socket.io') || req.path === (process.env.BRIDGE_PATH || '/device-bridge')) {
-      return next();
-    }
-    return res.sendFile(indexFile);
-  });
+  app.get('*', frontendFallback(indexFile, process.env.BRIDGE_PATH || '/device-bridge'));
 
   console.log(`Serving frontend from ${frontendDist}`);
 }
