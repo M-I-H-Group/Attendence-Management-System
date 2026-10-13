@@ -1,0 +1,74 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { normalizePunchSequence } = require('../src/services/punchSession');
+const { validateSettingsUpdate } = require('../src/services/validateSettings');
+
+const source = (relativePath) => fs.readFileSync(path.join(__dirname, '..', relativePath), 'utf8');
+const frontend = (relativePath) => fs.readFileSync(path.join(__dirname, '../../frontend/src', relativePath), 'utf8');
+
+test('physical K40 deletion and attendance-clearing commands are entirely absent from both connector transports', () => {
+  for (const name of [
+    'services/device/connectors/zktecoAdapter.js',
+    'services/device/connectors/bridgeZktecoAdapter.js',
+    'services/device/bridgeRuntime.js',
+  ]) {
+    const code = source('src/' + name);
+    assert.doesNotMatch(code, /\.deleteUser\s*\(|deleteDeviceUser\s*\(|clearAttendanceLog\s*\(/, name);
+  }
+  assert.doesNotMatch(source('src/services/device/bridgeRuntime.js'), /case ['"]deleteDeviceUser['"]|case ['"]clearAttendanceLog['"]/);
+});
+
+test('no employee archive action can traverse into a physical user deletion', () => {
+  const ctrl = source('src/controllers/employeeController.js');
+  const mapping = source('src/services/device/deviceMapping.js');
+  const userService = source('src/services/device/deviceUserService.js');
+  const ui = frontend('pages/Employees.jsx');
+  assert.doesNotMatch(ctrl, /deleteEmployee\s*\(|removeEmployeeFromAllDevices/);
+  assert.doesNotMatch(mapping, /removeEmployeeFromDevice\s*\(|removeEmployeeFromAllDevices\s*\(/);
+  assert.doesNotMatch(userService, /async function deleteDeviceUser\s*\(/);
+  assert.doesNotMatch(ui, /handleDelete\(|Archive employee|Delete\s*<\/Button>/);
+  assert.match(source('src/routes/employees.js'), /EMPLOYEE_DELETE_REMOVED/);
+  assert.match(source('src/routes/deviceMappings.js'), /DEVICE_USER_DELETE_DISABLED/);
+});
+
+test('employee and mapping edits cannot automatically write biometric roster', () => {
+  const employee = source('src/controllers/employeeController.js');
+  const mapping = source('src/services/device/deviceMapping.js');
+  const remote = source('src/services/device/remoteCommandService.js');
+  assert.doesNotMatch(employee, /syncEmployeeToAllDevices/);
+  assert.doesNotMatch(mapping, /syncEmployeeToDevice|setDeviceUser/);
+  assert.doesNotMatch(remote, /case ['"]users.sync['"]/);
+  assert.doesNotMatch(frontend('pages/Employees.jsx'), /Sync device|pushToDevices\(/);
+  assert.doesNotMatch(frontend('features/devices/DeviceUserDetailsModal.jsx'), /Push to device/);
+});
+
+test('two original Check In punches are NEVER transformed into a fictional checkout', () => {
+  const first = new Date(2026, 9, 13, 9, 55);
+  const second = new Date(2026, 9, 13, 14, 8);
+  const result = normalizePunchSequence({ checkIns: [first, second], checkOuts: [] });
+  assert.deepEqual(result.checkIns, [first, second]);
+  assert.deepEqual(result.checkOuts, []);
+  assert.ok(result.repairs.some((r) => r.treated === 'review'));
+  const orphan = normalizePunchSequence({ checkIns: [], checkOuts: [second] });
+  assert.deepEqual(orphan.checkIns, []);
+  assert.deepEqual(orphan.checkOuts, [second]);
+});
+
+test('server refuses invalid settings before persisting any fields', () => {
+  assert.equal(validateSettingsUpdate({ sync_interval_seconds: 300 }).valid, true);
+  assert.equal(validateSettingsUpdate({ sync_interval_seconds: 5 }).valid, false);
+  assert.equal(validateSettingsUpdate({ formatted_correction_window_minutes: -1 }).valid, false);
+  assert.equal(validateSettingsUpdate({ formatted_standard_check_in: '28:99' }).valid, false);
+  assert.equal(validateSettingsUpdate({ enable_overtime_tracking: 'nonsense' }).valid, false);
+  assert.equal(validateSettingsUpdate({ weekend_days: '7,1' }).valid, false);
+  assert.equal(validateSettingsUpdate({ date_system: 'AD' }).valid, true);
+});
+
+test('live K40 catch-up uses dedicated command session on the recovery timer even with realtime active', () => {
+  const sync = source('src/services/device/syncService.js');
+  assert.match(sync, /await connector\.pullAttendanceLogsFresh\(\)/);
+  assert.doesNotMatch(sync, /if \(syncState\.realtime && syncState\.realtimeConnector === connector\)\s*\{\s*syncState\.status = 'realtime';\s*return;/);
+  assert.match(source('src/routes/devices.js'), /router\.post\('\/devices\/:id\/pull-logs'/);
+});
