@@ -14,13 +14,14 @@ function Assert-Exit([string]$Name) {
   if ($LASTEXITCODE -ne 0) { throw "$Name failed with exit code $LASTEXITCODE. The AMS release is NOT approved." }
 }
 
+$didPush = $false
 try {
   if (Test-Path (Join-Path $NodeDirectory 'node.exe')) {
     $env:Path = "$NodeDirectory;$env:Path"
   }
   $version = (& node --version).TrimStart('v')
   Assert-Exit 'Node version check'
-  if (-not $version.StartsWith('22.')) {
+  if (-not $version.StartsWith('22.') -or [Version]$version -lt [Version]'22.12.0') {
     throw "Use Node 22 (found v$version). No tests have been run."
   }
 
@@ -44,6 +45,7 @@ try {
   $env:NODE_ENV = 'test'
   $env:AMS_DB_PATH = $tempDb
   Push-Location $repo
+  $didPush = $true
 
   Write-Host '[1/5] Backend tests (isolated temp SQLite)' -ForegroundColor Cyan
   & npm --prefix backend test
@@ -66,7 +68,7 @@ try {
   Write-Host 'Physical user roster, Excel desktop, Cloudflare, and application acceptance remain separate checks.'
 }
 finally {
-  if ((Get-Location).Path -eq $repo) { Pop-Location }
+  if ($didPush) { Pop-Location }
   $env:Path = $oldPath
   [Environment]::SetEnvironmentVariable('AMS_DB_PATH', $oldDb, 'Process')
   [Environment]::SetEnvironmentVariable('NODE_ENV', $oldNodeEnv, 'Process')

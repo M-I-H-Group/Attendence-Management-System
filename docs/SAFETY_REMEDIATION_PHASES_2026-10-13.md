@@ -34,6 +34,7 @@ This remediation follows the confirmed incident in which the UI's employee Archi
 - Settings API now validates input before saving the batch (known number ranges, HH:MM, booleans, enums, weekdays).
 - Header device counts initialize from authoritative `GET /api/devices` instead of waiting for a realtime event.
 - Added `backend/test/criticalSafetyActions.test.js`, adjusted bridge production safety tests, and added `frontend/test/safetyActions.test.mjs` to the frontend regression suite.
+- Added `scripts/verify-safety-release.ps1` for isolated Windows safety tests using a temporary SQLite file and Node 22 (no backend startup, Cloudflare exposure, or physical device commands).
 
 ## Phase 3 — CI diagnosis and final read-only enforcement — IN PROGRESS
 - GitHub isolated test diagnostics for commit `1939e468d8af` found backend **197 pass / 1 failure** and frontend **43 pass / 2 failures**. All three failures were stale test expectations for features intentionally removed: legacy K40 push, All Dates filter, and Unlink Mapping caption. Test files were updated accordingly.
@@ -57,3 +58,13 @@ This remediation follows the confirmed incident in which the UI's employee Archi
 - claiming all buttons are verified simply because endpoints exist.
 
 **Working assumption for every patch:** local AMS employee deletion must NEVER send K40 user deletion; changing mappings must NEVER silently write to K40; raw punch types are evidence, not a value to guess.
+
+### Safe Windows verification command (backend stopped)
+
+```powershell
+cd E:\\AMS-cloud-relay-test
+git pull --ff-only
+powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\verify-safety-release.ps1
+```
+
+**Do not rebuild and launch the production Desktop installer or restart the live backend solely because a GitHub commit succeeded.** Confirm this test gate and a protected AMS database backup first. A passing gate is source/test verification, not proof of fingerprint restoration or real-device safety.
