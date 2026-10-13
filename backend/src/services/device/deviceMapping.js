@@ -2,6 +2,7 @@ const { getDb } = require('../../config/database');
 function db() { return getDb(); }
 const connectionManager = require('./connectionManager');
 const { sanitizeDeviceUser } = require('./deviceUserContract');
+const { unlinkMappingRecord } = require('./deviceMappingCleanup');
 
 function getMappings(deviceId) {
   return db().prepare(
@@ -40,8 +41,17 @@ function updateEnrollId(deviceId, employeeId, newEnrollId) {
 }
 
 function removeMapping(id) {
-  const result = db().prepare('DELETE FROM device_user_mapping WHERE id = ?').run(id);
-  return result.changes > 0;
+  const mapping = db().prepare('SELECT * FROM device_user_mapping WHERE id = ?').get(id);
+  if (!mapping) return false;
+  const cleaned = unlinkMappingRecord(db(), mapping);
+  if (cleaned.removed) {
+    connectionManager.emitEvent('device:user-unmapped', {
+      deviceId: Number(mapping.device_id),
+      deviceUserId: String(mapping.device_user_id),
+      employeeId: Number(mapping.employee_id),
+    });
+  }
+  return cleaned.removed;
 }
 
 async function updateMapping(deviceId, mappingId, fields) {
