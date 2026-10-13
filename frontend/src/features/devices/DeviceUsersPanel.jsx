@@ -151,21 +151,6 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
     }
   }
 
-  async function pushMappedUser(user) {
-    const employeeId = user?.mapping?.employee_id;
-    if (!employeeId) return;
-    setReconciling(true);
-    try {
-      const res = await api.post(`/devices/${device.id}/sync-employee/${employeeId}`);
-      if (res.data?.success === false) throw new Error(res.data.error || 'Device sync failed');
-      await loadUsers();
-    } catch (err) {
-      onError?.(err.response?.data?.error || err.message || 'Failed to push AMS employee to device');
-    } finally {
-      setReconciling(false);
-    }
-  }
-
   function openEditUser(user) {
     if (!user || user.mapping_status === 'ams_only') return;
     setEditOriginalId(user.device_user_id);
@@ -438,7 +423,6 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
         onLink={() => openLinkUser(selected)}
         onImport={() => openImportUser(selected)}
         onUnlink={() => setUnlinkDialog({ open: true, user: selected })}
-        onPush={() => pushMappedUser(selected)}
         onEdit={() => openEditUser(selected)}
       />
 
