@@ -80,11 +80,8 @@ async function updateMapping(deviceId, mappingId, fields) {
 
   db().prepare("UPDATE device_user_mapping SET device_user_id = ?, device_user_name = ?, sync_status = 'pending' WHERE id = ?").run(newDeviceUserId, newName, mappingId);
 
-  let push = null;
-  if (mapping.employee_id) {
-    try { push = await syncEmployeeToDevice(deviceId, mapping.employee_id, { prevUserId: String(mapping.device_user_id) }); } catch (e) { push = { success: false, error: e.message }; }
-  }
-  return { success: true, message: 'Mapping updated', mapping: { id: mappingId, device_id: deviceId, employee_id: mapping.employee_id, device_user_id: newDeviceUserId, device_user_name: newName }, push };
+  // Local mapping edits never write to physical K40 enrollments.
+  return { success: true, message: 'AMS mapping updated without changing the device', mapping: { id: mappingId, device_id: deviceId, employee_id: mapping.employee_id, device_user_id: newDeviceUserId, device_user_name: newName }, push: null };
 }
 
 function getUnmappedEmployees(deviceId) {
