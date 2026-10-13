@@ -6,6 +6,7 @@ const attendanceRepository = require('../../repositories/attendanceRepository');
 const { getCachedSettings, getTimezoneOffset, getDuplicatePunchGapMs } = require('../settings');
 const { buildAttendanceEventDto } = require('../attendanceEventDto');
 const { resyncPunchedEmployees } = require('../sandwichSync');
+const { validateDevicePunchType } = require('./punchState');
 
 const deviceLocks = new Map();
 const eventListeners = new Set();
@@ -112,15 +113,6 @@ function subscribeEvents(listener) {
   if (typeof listener !== 'function') throw new Error('Sync event listener must be a function.');
   eventListeners.add(listener);
   return () => eventListeners.delete(listener);
-}
-
-function isKnownDeviceState(record) {
-  const rawState = record?.inOutMode ?? record?.state;
-  if (rawState === null || rawState === undefined || rawState === '') {
-    return record?.checkType === 'check_in' || record?.checkType === 'check_out';
-  }
-  const numericState = Number(rawState);
-  return Number.isInteger(numericState) && numericState >= 0 && numericState <= 5;
 }
 
 function deviceInfoPayload(deviceConfig) {
@@ -257,10 +249,16 @@ function syncSingleRecord(record, deviceConfig, timezone, settings = getCachedSe
     return { ...baseOutcome, status: 'unknown_state', error: staged.error_message || null };
   }
 
-  if (!isKnownDeviceState(record) || !['check_in', 'check_out'].includes(record.checkType)) {
-    const message = `Unsupported ZKTeco punch state: ${record?.inOutMode ?? record?.state ?? 'unknown'}`;
-    deviceEventRepository.markStatus(staged.ingest_key, 'unknown_state', { errorMessage: message });
-    return { ...baseOutcome, status: 'unknown_state', error: message };
+  const punchType = validateDevicePunchType(record);
+  if (!punchType.valid) {
+    const mismatch = punchType.hasRawState && punchType.expectedType &&
+      ['check_in', 'check_out'].includes(record?.checkType);
+    const status = mismatch ? 'error' : 'unknown_state';
+    const message = mismatch
+      ? `K40 status conflict: raw state ${punchType.rawState} means ${punchType.expectedType} (overtime=${punchType.expectedOvertime}), but the imported punch was ${punchType.actualType} (overtime=${punchType.actualOvertime}). No attendance was created from this inconsistent record.`
+      : `Unsupported ZKTeco punch state: ${record?.inOutMode ?? record?.state ?? 'unknown'}`;
+    deviceEventRepository.markStatus(staged.ingest_key, status, { errorMessage: message });
+    return { ...baseOutcome, status, error: message };
   }
 
   // Device punches are resolved only through the per-device mapping table.
