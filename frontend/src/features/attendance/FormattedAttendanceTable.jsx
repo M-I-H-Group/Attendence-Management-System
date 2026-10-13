@@ -760,7 +760,7 @@ export default function FormattedAttendanceTable({
                           label={label}
                           sort={sort}
                           onSort={toggleSort}
-                          className={field === 'employee' ? 'sticky left-0 z-30 min-w-[230px] !bg-slate-50/95 backdrop-blur-xl shadow-[8px_0_18px_-16px_rgba(15,23,42,0.8)]' : ''}
+                          className={field === 'employee' ? 'sticky left-0 z-20 min-w-[230px] !bg-slate-50/95 backdrop-blur-xl shadow-[8px_0_18px_-16px_rgba(15,23,42,0.8)]' : ''}
                         />
                       ))}
                       {SORTABLE_COLUMNS.slice(4).map(([field, label]) => (
@@ -790,7 +790,7 @@ export default function FormattedAttendanceTable({
 
                       return (
                         <tr key={rowKey} className={`${rowTone} hover:bg-blue-50/40`}>
-                          <td className={`sticky left-0 z-20 border-b border-r border-slate-200 ${employeeStickyTone} px-4 py-3 backdrop-blur-xl shadow-[8px_0_18px_-16px_rgba(15,23,42,0.8)]`}>
+                          <td className={`sticky left-0 z-10 border-b border-r border-slate-200 ${employeeStickyTone} px-4 py-3 backdrop-blur-xl shadow-[8px_0_18px_-16px_rgba(15,23,42,0.8)]`}>
                             <div className="flex items-center gap-3">
                               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-600">
                                 {(record.employee_name || '?')[0]?.toUpperCase()}
