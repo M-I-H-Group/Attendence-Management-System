@@ -122,6 +122,45 @@ See [docs/DEPLOYMENT_CPANEL.md](docs/DEPLOYMENT_CPANEL.md) for the complete cPan
 
 Do **not** expose biometric port 4370 directly to the public internet.
 
+## Share the AMS web app with a Cloudflare Quick Tunnel (Windows demo)
+
+Use this when you want someone on **another Wi-Fi network** to open the AMS **website** in their browser. This is different from the experimental Desktop relay/named-tunnel feature below. A Quick Tunnel creates a new, temporary `https://...trycloudflare.com` link each time; **no domain or email allowlist is needed**. Visitors can reach the login page with the link, but still need an AMS username/password.
+
+**One-time setup:** install [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) if necessary (`winget install -e --id Cloudflare.cloudflared`). Build the frontend once with `npm run build` so the backend can serve it. Keep your test server settings in `backend/.env` (loaded automatically when the backend starts from that directory); for example:
+
+```env
+NODE_ENV=production
+PORT=5001
+SERVE_FRONTEND=true
+DEVICE_TRANSPORT=direct
+AMS_DB_PATH=C:/Users/DELL/AppData/Local/AMS-Cloudflare-Demo/ams.db
+AUTH_ADMIN_USERNAME=admin
+```
+
+The database path above is **only an example for the isolated Windows demo**; point it at your existing demo database if you already initialized one, to preserve the account and login password. Do not switch it to your live Desktop AMS database. Do not put `AUTH_ADMIN_PASSWORD` in the persistent file after the admin account is created. `backend/.env` and database files must stay private and untracked in Git.
+
+**Every time you want to share AMS:**
+
+**PowerShell window 1 — start Cloudflare and copy the new HTTPS URL:**
+
+```powershell
+cloudflared tunnel --url http://localhost:5001
+```
+
+**PowerShell window 2 — start the AMS backend from your Windows test checkout:**
+
+```powershell
+cd E:\AMS-cloud-relay-test
+
+$env:FRONTEND_URL = Read-Host "Paste Cloudflare HTTPS URL"
+
+npm --prefix backend start
+```
+
+Paste the **exact** `https://...trycloudflare.com` URL from window 1, without adding a path or using placeholder text. This is necessary because the backend validates browser origins. The above setting lasts only for that PowerShell session; `backend/.env` holds the other reusable settings, so you do **not** need to recreate the file or reset the password each time. Both windows and your office PC must stay running for the link to work. To verify the server locally, browse `http://localhost:5001/api/health`. If a new terminal cannot find `npm`, activate the supported Node 22 installation first.
+
+**Sharing and device safety:** anyone with the URL can open the login page; **only authenticated users** can use normal AMS APIs. The current AMS has no separate read-only roles, so a person you give login credentials to can also use write-capable device and attendance operations. For a real K40, the office PC must be able to reach the private device IP on the LAN; do **not** forward TCP port 4370 or expose the device directly. Keep this **test/demo only** until public exposure and device writes are security-reviewed. Do not share administrator credentials with untrusted people.
+
 ## Desktop remote device access (experimental)
 
 AMS Desktop keeps an independent local SQLite database on each computer. The office PC can run a relay bound to `127.0.0.1:8787`. A separately configured named Cloudflare Tunnel may forward a stable HTTPS/WSS hostname to this relay. Remote PCs use the `wss://` address and an eight-digit pairing code.
