@@ -736,7 +736,7 @@ export default function FormattedAttendanceTable({
                 )}
               </div>
               {employeesWithoutPunches.length > 0 && (
-                <details className="mt-2 border-t border-slate-100 pt-2">
+                <details open={employeesWithoutPunches.length <= 20} className="mt-2 border-t border-slate-100 pt-2">
                   <summary className="cursor-pointer select-none text-xs font-semibold text-amber-800">
                     Show {employeesWithoutPunches.length} employee{employeesWithoutPunches.length === 1 ? '' : 's'} without attendance punches
                   </summary>
