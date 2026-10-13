@@ -397,10 +397,12 @@ async function importDeviceData(req, res) {
     const result = await deviceDataTransferService.importDeviceDataPackage(
       packageData,
       {
-        createUnmappedEmployees:
-          options.create_unmapped_employees === true ||
-          String(req.query?.create_unmapped || '').toLowerCase() === 'true',
+        createUnmappedEmployees: options.create_unmapped_employees === true,
         selectedDeviceUserIds: options.selected_device_user_ids,
+        previewToken: options.preview_token,
+        confirmationText: options.confirmation_text,
+        acknowledgeUnverifiedSource: options.acknowledge_unverified_source === true,
+        approvedExistingLinks: options.approved_existing_links,
       }
     );
     return res.json({ message: 'Device data imported.', result });
