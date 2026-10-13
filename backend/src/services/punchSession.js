@@ -21,7 +21,7 @@ function pairPunchSessions(checkInTimes = [], checkOutTimes = [], minGapMs) {
   const events = [
     ...dedupePunches(checkInTimes, minGapMs).map((time) => ({ time, type: 'in' })),
     ...dedupePunches(checkOutTimes, minGapMs).map((time) => ({ time, type: 'out' })),
-  ].sort((a, b) => a.time - b.time || (a.type === 'out' ? -1 : 1));
+  ].sort((a, b) => a.time - b.time || (a.type === b.type ? 0 : a.type === 'out' ? -1 : 1));
 
   const sessions = [];
   let pendingIn = null;
