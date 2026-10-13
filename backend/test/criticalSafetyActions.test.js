@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { normalizePunchSequence } = require('../src/services/punchSession');
+const { normalizePunchSequence, pairPunchSessions } = require('../src/services/punchSession');
 const { validateSettingsUpdate } = require('../src/services/validateSettings');
 
 const source = (relativePath) => fs.readFileSync(path.join(__dirname, '..', relativePath), 'utf8');
@@ -54,6 +54,28 @@ test('two original Check In punches are NEVER transformed into a fictional check
   const orphan = normalizePunchSequence({ checkIns: [], checkOuts: [second] });
   assert.deepEqual(orphan.checkIns, []);
   assert.deepEqual(orphan.checkOuts, [second]);
+});
+
+
+test('ambiguous repeated Check In entries cannot fabricate a paid working session', () => {
+  const time = (hour, minute = 0) => new Date(2026, 9, 13, hour, minute);
+  assert.deepEqual(pairPunchSessions([time(10), time(14)], [time(18)]), []);
+  assert.deepEqual(pairPunchSessions([time(10), time(14), time(19)], [time(18), time(21)]), [
+    { in: time(19), out: time(21) },
+  ]);
+  assert.deepEqual(pairPunchSessions([time(10)], [time(18)]), [
+    { in: time(10), out: time(18) },
+  ]);
+  assert.deepEqual(pairPunchSessions([], [time(18)]), []);
+});
+
+test('deleting AMS device configuration and mapping rows is no longer reachable', () => {
+  assert.doesNotMatch(source('src/controllers/deviceController.js'), /async function deleteDevice\(/);
+  assert.match(source('src/routes/devices.js'), /DEVICE_DELETION_REMOVED/);
+  const devices = frontend('pages/Devices.jsx');
+  assert.doesNotMatch(devices, /handleDelete|confirmDelete|deleteDialog/);
+  assert.match(devices, /reactivateDevice\(/);
+  assert.match(devices, /confirmDeactivate\(/);
 });
 
 test('server refuses invalid settings before persisting any fields', () => {
