@@ -614,6 +614,27 @@ export default function FormattedAttendanceTable({
     return leftName.localeCompare(rightName, undefined, { numeric: true, sensitivity: 'base' });
   }), [employees]);
 
+  // A saved punch is required for an editable attendance-day row. Keep employees
+  // without punches visible in a separate read-only roster instead of silently
+  // hiding everyone except the one mapped employee who has attendance data.
+  const employeesWithPunches = new Set(allRows.map((record) => String(record.employee_id)));
+  const eligibleEmployees = sortedEmployees.filter((employee) => (
+    (!filters.employeeId || String(employee.id) === String(filters.employeeId)) &&
+    (!filters.departmentId || String(employee.department_id) === String(filters.departmentId)) &&
+    (employee.is_active !== false && employee.is_active !== 0 && employee.is_active !== '0'
+      || String(employee.id) === String(filters.employeeId))
+  ));
+  const employeesWithoutPunches = eligibleEmployees.filter((employee) => (
+    !employeesWithPunches.has(String(employee.id))
+  ));
+  const hasEmployeeFilter = Boolean(filters.employeeId || filters.departmentId);
+
+  function clearEmployeeFilters() {
+    setDraftEmployee('');
+    setDraftDepartment('');
+    setFilters((current) => ({ ...current, employeeId: '', departmentId: '' }));
+  }
+
   return (
     <div className="space-y-4">
       <div className="relative z-20 rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -705,6 +726,44 @@ export default function FormattedAttendanceTable({
 
       {tableTab === 'table' && (
         <>
+          {!loading && (
+            <div className="rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p>
+                  <strong className="text-slate-900">{summary.total_employees || 0}</strong> employees with saved punches
+                  {employeesWithoutPunches.length > 0 && (
+                    <> · <strong className="text-amber-800">{employeesWithoutPunches.length}</strong> employees without punches in this range</>
+                  )}.
+                  Only days with actual punches appear in the editable table.
+                </p>
+                {hasEmployeeFilter && (
+                  <button
+                    type="button"
+                    onClick={clearEmployeeFilters}
+                    className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                  >
+                    Clear employee / department filters
+                  </button>
+                )}
+              </div>
+              {employeesWithoutPunches.length > 0 && (
+                <details className="mt-2 border-t border-slate-100 pt-2">
+                  <summary className="cursor-pointer select-none text-xs font-semibold text-amber-800">
+                    Show {employeesWithoutPunches.length} employee{employeesWithoutPunches.length === 1 ? '' : 's'} without attendance punches
+                  </summary>
+                  <div className="mt-3 grid max-h-48 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2 xl:grid-cols-3">
+                    {employeesWithoutPunches.map((employee) => (
+                      <div key={employee.id} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+                        <span className="font-semibold text-slate-800">{employee.first_name} {employee.last_name}</span>
+                        <span className="ml-2 font-mono text-slate-500">{employee.employee_id}</span>
+                        <span className="block text-slate-500">No attendance punches in selected dates</span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </div>
+          )}
           <div className="rounded-xl border border-slate-200 bg-white">
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-slate-200 px-5 py-3 text-sm text-slate-500">
               <span><strong className="text-slate-900">{summary.total_records || 0}</strong> records</span>
