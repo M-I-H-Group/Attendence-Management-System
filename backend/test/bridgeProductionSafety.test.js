@@ -44,6 +44,15 @@ test('office bridge rejects bearer-token transport over unencrypted non-loopback
   assert.throws(() => runtime.validateConfiguration(), /wss/i);
 });
 
+test('office Bridge reports read-only status', () => {
+  const runtime = new BridgeRuntime({
+    token: 'a'.repeat(32),
+    url: 'wss://ams.example.com/device-bridge',
+    DeviceClass: FakeK40,
+  });
+  assert.equal(runtime.getStatus().deviceWritesAllowed, false);
+});
+
 test('Bridge timeout covers the K40 reader and its retry instead of dropping at 45 seconds', () => {
   const calc = BridgeZktecoAdapter.bridgeAttendanceReadTimeoutMs;
   assert.equal(calc('180'), 385000);
