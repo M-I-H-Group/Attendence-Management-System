@@ -109,6 +109,20 @@ test('server refuses invalid settings before persisting any fields', () => {
   assert.equal(validateSettingsUpdate({ date_system: 'AD' }).valid, true);
 });
 
+test('device transfer failure discloses existing identity mappings and committed batches', () => {
+  const service = source('src/services/device/deviceDataTransferService.js');
+  const api = source('src/controllers/deviceController.js');
+  const ui = frontend('pages/DeviceDataTransfer.jsx');
+  assert.match(service, /partial\.committedBatches = committedBatches/);
+  assert.match(service, /partial\.identitiesMayRemain = true/);
+  assert.match(service, /partial\.backupVerified = true/);
+  assert.match(api, /partial_import: error\.partialImport === true/);
+  assert.match(api, /committed_batches: error\.partialImport === true/);
+  assert.match(ui, /responseData\?\.partial_import === true/);
+  assert.match(ui, /already saved in AMS/);
+  assert.match(ui, /Do not assume a failed transfer means zero records were saved/);
+});
+
 test('live K40 catch-up uses dedicated command session on the recovery timer even with realtime active', () => {
   const sync = source('src/services/device/syncService.js');
   assert.match(sync, /await connector\.pullAttendanceLogsFresh\(\)/);
