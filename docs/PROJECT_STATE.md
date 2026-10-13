@@ -3016,3 +3016,16 @@ Operator switched to portable **Node v22.23.3** on `E:\AMS-cloud-relay-test`, in
 The dependency installation emitted **8 moderate npm audit advisories** and deprecated-package warnings. These remain undispositioned; do not claim security clearance or run `npm audit fix --force`. `bridge:check` produces a local application bundle **not** a signed Windows installer. Physical K40 read and in-memory export were confirmed earlier (12 user inventory, 622 logs, 114,255 JSON bytes). Hosted HTTPS/WSS integration with office Bridge, downloadable Windows installer validation, browser-to-K40 workflow, true offline JSON signer authentication and live database import have **not** been verified.
 
 Next release-check gate: on supported Node22 in isolated checkout, run the complete backend suite serially with `npm --prefix backend test -- --test-concurrency=1` to avoid the prior full-suite startup contention. Then review frontend tests/build and Bridge advisories. No domain, Cloudflare, merge, production host or live IoT mutation required for these checks.
+
+
+## 2026-10-13 — Full backend sequential gate 167/168; auth child startup isolation patch
+
+User's Windows Node22 `npm --prefix backend test -- --test-concurrency=1` result was **168 total, 167 pass, 1 fail**. All Bridge, device-data transfer, Excel, backups, records transfer and other backend checks passed. The only failure, the auth HTTP/Socket.IO integration, stopped at the 30-second `waitForHealth` deadline **before login**. Standalone auth integration had previously passed **1/1**, so do not attribute this to a confirmed authentication API defect. Serial test execution did **not** fix the startup symptom.
+
+A focused change to `backend/test/authIntegration.test.js` on this branch now:
+- Spawns the integration's server as an ordinary isolated Node process, stripping inherited `NODE_TEST_CONTEXT` and `NODE_TEST_WORKER_ID` (the parent is itself launched by the Node test runner).
+- Prints a child-start marker before loading the backend to distinguish failures to spawn JavaScript from stalls during application initialization.
+- Bounds each health probe to 1 second using `AbortSignal.timeout`; the overall deadline remains **30 seconds**, so the test does not silently pass a slow/hung server.
+- Adds PID, last probe status and captured subprocess output to error diagnostics. All actual login, protected API, Socket.IO auth, logout and post-logout assertions remain unchanged.
+
+This is a **test harness reliability and diagnostic patch**, not evidence the source of the issue is conclusively diagnosed. No production authentication or device logic changed. **Not yet verified on operator Windows checkout.** Next: `cd E:\AMS-cloud-relay-test; git pull --ff-only; npm --prefix backend test -- --test-concurrency=1`. On a repeated failure, inspect `childEnteredJs`, `lastProbe` and captured stdout/stderr to determine next fix. No live K40 or production AMS database needed.
