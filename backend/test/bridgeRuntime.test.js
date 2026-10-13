@@ -48,13 +48,11 @@ class FakeDevice {
       getInfo: async () => ({ logCount: 7 }),
       getUsers: async () => ({ data: [] }),
       setUser: async () => true,
-      deleteUser: async () => true,
       getPlatform: async () => 'fake-platform',
       getOS: async () => 'fake-os',
       getVendor: async () => 'ZKTeco',
       getMacAddress: async () => '00:00:00:00:00:00',
       restart: async () => true,
-      clearAttendanceLog: async () => true,
     };
     FakeDevice.instances.push(this);
   }
