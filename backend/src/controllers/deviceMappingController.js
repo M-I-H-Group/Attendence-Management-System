@@ -99,40 +99,6 @@ async function getDeviceUsers(req, res) {
 
 
 
-async function createDeviceUser(req, res) {
-  try {
-    const { deviceId } = req.params;
-    const device = await assertDeviceAccess(req, res, deviceId);
-    if (!device) return;
-    const user = await deviceUserService.createDeviceUser(deviceId, req.body || {});
-    res.status(201).json({ message: 'Device user created and verified.', user });
-  } catch (error) {
-    console.error('Create device user error:', error);
-    res.status(error.statusCode || 500).json({
-      error: error.message || 'Unable to create device user.',
-      details: error.details || undefined,
-    });
-  }
-}
-
-
-async function updateDeviceUser(req, res) {
-  try {
-    const { deviceId, deviceUserId } = req.params;
-    const device = await assertDeviceAccess(req, res, deviceId);
-    if (!device) return;
-    const user = await deviceUserService.updateDeviceUser(deviceId, deviceUserId, req.body || {});
-    res.json({ message: 'Device user updated and verified.', user });
-  } catch (error) {
-    console.error('Update device user error:', error);
-    res.status(error.statusCode || 500).json({
-      error: error.message || 'Unable to update device user.',
-      details: error.details || undefined,
-    });
-  }
-}
-
-
 async function linkDeviceUser(req, res) {
   try {
     const { deviceId, deviceUserId } = req.params;
@@ -232,4 +198,4 @@ async function importDeviceUsers(req, res) {
   }
 }
 
-module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, getDeviceUsers, createDeviceUser, updateDeviceUser, linkDeviceUser, unlinkDeviceUser, importSingleDeviceUser, reconcileDeviceUsers, importDeviceUsers, previewBulkDeviceUsers, bulkImportDeviceUsers };
+module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, getDeviceUsers, linkDeviceUser, unlinkDeviceUser, importSingleDeviceUser, reconcileDeviceUsers, importDeviceUsers, previewBulkDeviceUsers, bulkImportDeviceUsers };
