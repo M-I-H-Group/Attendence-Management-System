@@ -344,7 +344,7 @@ export default function Devices() {
   async function handlePullLogs(device) {
     setPulling(true); setDeviceLogs([]); setSyncResult(null); setPullTimings(null); setLogSummary(null); setEmpSummary([]);
     try {
-      const res = await api.get(`/devices/${device.id}/pull-logs`, { timeout: 300000 });
+      const res = await api.post(`/devices/${device.id}/pull-logs`, {}, { timeout: 300000 });
       setDeviceLogs(res.data.records || []);
       setLogSummary(res.data.summary || null);
       setEmpSummary(res.data.employeeSummary || []);
