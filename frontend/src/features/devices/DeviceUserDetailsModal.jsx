@@ -11,7 +11,6 @@ export default function DeviceUserDetailsModal({
   onLink,
   onImport,
   onUnlink,
-  onPush,
   onEdit,
 }) {
   if (!user) return null;
@@ -37,7 +36,6 @@ export default function DeviceUserDetailsModal({
             <Button variant="ghost" size="sm" onClick={onUnlink}>Unlink mapping</Button>
           )}
           {user.mapping_status === 'ams_only' && (
-            <Button variant="success" size="sm" loading={reconciling} onClick={onPush}>Push to device</Button>
           )}
           {hasDeviceRecord && (
             <>
