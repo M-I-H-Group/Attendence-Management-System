@@ -16,6 +16,8 @@ export default function DeviceBulkImportModal({ open, device, onClose, onImporte
   const [selectedIds, setSelectedIds] = useState([]);
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [pullingLogs, setPullingLogs] = useState(false);
+  const [logPullResult, setLogPullResult] = useState(null);
   const [error, setError] = useState('');
   const [summary, setSummary] = useState(null);
 
@@ -25,6 +27,7 @@ export default function DeviceBulkImportModal({ open, device, onClose, onImporte
     setPreview(null);
     setSelectedIds([]);
     setSummary(null);
+    setLogPullResult(null);
     setError('');
     setLoading(true);
     api.get(`/devices/${device.id}/import-users/preview`).then((res) => {
@@ -60,9 +63,32 @@ export default function DeviceBulkImportModal({ open, device, onClose, onImporte
     }
   }
 
+  async function pullAttendanceAfterImport() {
+    if (!summary || pullingLogs || !device?.id) return;
+    setPullingLogs(true);
+    setError('');
+    try {
+      // This is explicitly requested by the operator: importing users alone
+      // cannot retrieve punches that still exist only on the physical K40.
+      const res = await api.get(`/devices/${device.id}/pull-logs`, { timeout: 300000 });
+      setLogPullResult({
+        total: res.data.records_total ?? res.data.records?.length ?? 0,
+        imported: res.data.sync?.imported || 0,
+        unmatched: res.data.sync?.unmatched || 0,
+        errors: res.data.sync?.errors || 0,
+        warning: res.data.restore_warning || null,
+      });
+      onImported?.(summary);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Could not pull K40 attendance. Imported employees and mappings are still saved.');
+    } finally {
+      setPullingLogs(false);
+    }
+  }
+
   const eligible = preview?.rows.filter((row) => row.status === 'eligible') || [];
   const allSelected = eligible.length > 0 && selectedIds.length === eligible.length;
-  const busy = loading || importing;
+  const busy = loading || importing || pullingLogs;
   return (
     <Modal open={open} title="Bulk import K40 users into AMS"
       subtitle="Review identities before creating local employee records. The device and attendance logs remain unchanged."
@@ -71,10 +97,15 @@ export default function DeviceBulkImportModal({ open, device, onClose, onImporte
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={busy}>Close</Button>
-          {!summary && (
+          {!summary ? (
             <Button onClick={importSelected} loading={importing}
               disabled={busy || !preview || selectedIds.length === 0}>
               Import {selectedIds.length} selected users
+            </Button>
+          ) : (
+            <Button variant="secondary" onClick={pullAttendanceAfterImport} loading={pullingLogs}
+              disabled={busy}>
+              Pull K40 attendance into Records
             </Button>
           )}
         </>
@@ -149,9 +180,18 @@ export default function DeviceBulkImportModal({ open, device, onClose, onImporte
               )}
             </p>
             <p className="text-xs text-emerald-800">
-              To import attendance still stored only on the physical K40, use Devices → Pull logs after closing this dialog.
-              No K40 user or fingerprint was modified.
+              Employees are saved in AMS. Click <strong>Pull K40 attendance into Records</strong> to read
+              attendance still stored only on the device; this action does not change K40 user or fingerprint data.
             </p>
+            {pullingLogs && <p className="text-sm font-medium text-emerald-800">Reading K40 logs and updating AMS Records...</p>}
+            {logPullResult && (
+              <p role="status" className="rounded-lg border border-emerald-200 bg-white p-3 text-sm text-emerald-900">
+                Read {logPullResult.total} punches; saved {logPullResult.imported} new attendance records.
+                {logPullResult.unmatched > 0 && ` ${logPullResult.unmatched} punches still have no employee mapping.`}
+                {logPullResult.errors > 0 && ` ${logPullResult.errors} records could not be imported.`}
+                {logPullResult.warning && ` ${logPullResult.warning}`}
+              </p>
+            )}
             <div className="max-h-44 overflow-auto rounded-lg border border-emerald-200 bg-white">
               <table className="w-full text-left text-xs">
                 <thead className="sticky top-0 bg-slate-50">
