@@ -7,7 +7,7 @@ const { buildBulkPreview } = require('../src/services/device/deviceBulkImport');
 async function setup() {
   const SQL = await initSqlJs();
   const raw = new SQL.Database();
-  raw.run(`CREATE TABLE employees (
+  raw.exec(`CREATE TABLE employees (
     id INTEGER PRIMARY KEY, employee_id TEXT, device_enroll_id TEXT,
     first_name TEXT, last_name TEXT, updated_at TEXT);
   CREATE TABLE device_user_mapping (
