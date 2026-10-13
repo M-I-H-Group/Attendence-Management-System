@@ -99,10 +99,6 @@ class BridgeZKTecoAdapter extends DeviceConnector {
     return bridgeHub.command('setDeviceUser', this.config, { uid, userId, name, password, role, cardNo }, 20000);
   }
 
-  async deleteDeviceUser(uid) {
-    return bridgeHub.command('deleteDeviceUser', this.config, { uid }, 20000);
-  }
-
   async getDeviceUsers() {
     return bridgeHub.command('getDeviceUsers', this.config, {}, 30000);
   }
@@ -115,9 +111,7 @@ class BridgeZKTecoAdapter extends DeviceConnector {
     return bridgeHub.command('restartDevice', this.config, {}, 15000);
   }
 
-  async clearAttendanceLog() {
-    return bridgeHub.command('clearAttendanceLog', this.config, {}, 20000);
-  }
+
 }
 
 module.exports = BridgeZKTecoAdapter;
