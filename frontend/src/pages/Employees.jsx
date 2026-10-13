@@ -35,7 +35,6 @@ export default function Employees() {
     grace_period_minutes: '', late_threshold_minutes: '',
     working_hours_full_day: '', working_hours_half_day: '',
   });
-  const [devicePush, setDevicePush] = useState({});
   const [notice, setNotice] = useState(null);
   const [employeePage, setEmployeePage] = useState(1);
   const [pagination, setPagination] = useState({
@@ -200,30 +199,6 @@ export default function Employees() {
   }
 
 
-  async function pushToDevices(emp) {
-    setDevicePush(prev => ({ ...prev, [emp.id]: { syncing: true } }));
-    try {
-      const res = await api.post(`/employees/${emp.id}/push-to-devices`);
-      const results = res.data?.results || [];
-      setDevicePush(prev => ({ ...prev, [emp.id]: { syncing: false } }));
-      if (results.length === 0) {
-        setNotice(null);
-        toast.info(`${emp.first_name} ${emp.last_name} is not mapped to any device. Set a Device Enroll ID first.`);
-      } else {
-        const ok = results.filter(r => r.success).length;
-        const failed = results.filter(r => !r.success);
-        if (failed.length === 0) {
-          setNotice(null);
-          toast.success(`Synced ${emp.first_name} ${emp.last_name} to ${ok} device(s).`);
-        } else {
-          setNotice({ type: 'warning', text: `Synced ${ok}/${results.length} device(s). Failed: ${failed.map(f => `${f.device_name || 'device'} (${f.error})`).join('; ')}.` });
-        }
-      }
-    } catch (err) {
-      setDevicePush(prev => ({ ...prev, [emp.id]: { syncing: false } }));
-      setNotice({ type: 'error', text: err.response?.data?.error || err.message || 'Push to device failed' });
-    }
-  }
 
   const activeCount = directorySummary.active;
   const inactiveCount = directorySummary.inactive;
@@ -407,14 +382,6 @@ export default function Employees() {
                     </td>
                     <td className="td">
                       <div className="flex items-center justify-end gap-1 whitespace-nowrap">
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          onClick={() => pushToDevices(emp)}
-                          loading={devicePush[emp.id]?.syncing}
-                        >
-                          Sync device
-                        </Button>
                         <Button variant="ghost" size="xs" onClick={() => openEdit(emp)}>Edit</Button>
 
                       </div>
