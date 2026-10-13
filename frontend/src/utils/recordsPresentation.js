@@ -45,3 +45,19 @@ export function nextFormattedSort(current, field) {
 export function visibleFormattedRecords(records, needsReviewOnly) {
   return needsReviewOnly ? records.filter((record) => record.needs_review === true) : records;
 }
+
+/**
+ * The editable Attendance Table contains only days backed by stored punches.
+ * Report other roster employees separately so a partially mapped K40 does
+ * not make AMS look like it contains only one employee.
+ */
+export function employeesWithoutFormattedPunches(records, employees, filters = {}) {
+  const withPunches = new Set((records || []).map((record) => String(record.employee_id)));
+  return (employees || []).filter((employee) => (
+    (!filters.employeeId || String(employee.id) === String(filters.employeeId)) &&
+    (!filters.departmentId || String(employee.department_id) === String(filters.departmentId)) &&
+    (employee.is_active !== false && employee.is_active !== 0 && employee.is_active !== '0'
+      || String(employee.id) === String(filters.employeeId)) &&
+    !withPunches.has(String(employee.id))
+  ));
+}
