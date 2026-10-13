@@ -19,7 +19,7 @@ test('Device user management never offers physical deletion or legacy push', () 
   const details = read('features/devices/DeviceUserDetailsModal.jsx');
   assert.doesNotMatch(users, /pushMappedUser/);
   assert.doesNotMatch(details, /Push to device/);
-  assert.match(users, /Unlink mapping/);
+  assert.match(users, /Unlink Mapping/);
   assert.doesNotMatch(details, /Edit device user/);
   assert.doesNotMatch(users, /Add device user|openCreateUser|openEditUser/);
 });
