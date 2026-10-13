@@ -116,23 +116,29 @@ async function syncEmployeeToDevice(deviceId, employeeId, opts = {}) {
     if (!emp) return { success: false, error: 'Employee not found' };
     const connector = await connectionManager.ensureConnected(deviceId, device);
     const deviceUserId = String(mapping.device_user_id);
-    let uid = parseInt(deviceUserId, 10);
-    let role = 0, cardNo = 0, password = '';
-    try {
-      const deviceUsers = await connector.getDeviceUsers();
-      const users = (deviceUsers && deviceUsers.data) || [];
-      const prevUserId = opts?.prevUserId ? String(opts.prevUserId) : null;
-      const lookupId = prevUserId && prevUserId !== deviceUserId ? prevUserId : deviceUserId;
-      let existing = users.find(u => String(u.userId) === lookupId);
-      if (!existing && prevUserId && prevUserId !== deviceUserId) existing = users.find(u => String(u.userId) === deviceUserId);
-      if (existing) {
-        uid = parseInt(existing.uid, 10);
-        role = existing.role || 0;
-        cardNo = existing.cardno || 0;
-        password = existing.password || '';
-        if (cardNo > 65535) cardNo = 0;
-      }
-    } catch (_) {}
+    // Never use the enrollment/user ID as an internal UID. Read the actual
+    // physical roster and refuse writes when the intended identity is missing.
+    const deviceUsers = await connector.getDeviceUsers();
+    if (!Array.isArray(deviceUsers?.data)) {
+      throw new Error('K40 user roster could not be verified. No device changes were made.');
+    }
+    const prevUserId = opts?.prevUserId ? String(opts.prevUserId) : null;
+    const lookupId = prevUserId && prevUserId !== deviceUserId ? prevUserId : deviceUserId;
+    let existing = deviceUsers.data.find(u => String(u.userId) === lookupId);
+    if (!existing && prevUserId && prevUserId !== deviceUserId) {
+      existing = deviceUsers.data.find(u => String(u.userId) === deviceUserId);
+    }
+    if (!existing) throw new Error('The mapped device user was not found; refusing to create or overwrite any physical user.');
+    const uid = Number.parseInt(existing.uid, 10);
+    if (!Number.isInteger(uid) || uid <= 0) {
+      throw new Error('K40 returned an invalid internal UID; no device changes were made.');
+    }
+    if (deviceUsers.data.some(u => Number(u.uid) === uid && String(u.userId) !== String(existing.userId))) {
+      throw new Error('Duplicate K40 internal UID found; refusing any physical update.');
+    }
+    const role = existing.role || 0;
+    const cardNo = Math.max(0, Math.min(Number(existing.cardno) || 0, 65535));
+    const password = existing.password || '';
     const customName = (mapping.device_user_name || '').trim();
     const rawName = customName || (emp.full_name || '').trim();
     const deviceName = rawName.slice(0, 24);
@@ -152,58 +158,27 @@ async function syncEmployeeToDevice(deviceId, employeeId, opts = {}) {
   }
 }
 
-async function removeEmployeeFromDevice(deviceId, employeeId, { removeMapping = true } = {}) {
-  const mapping = getMappingByEmployee(deviceId, employeeId);
-  if (!mapping) return { success: false, error: 'No mapping found' };
-  try {
-    const device = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
-    if (!device) return { success: false, error: 'Device not found' };
-    const connector = await connectionManager.ensureConnected(deviceId, device);
-    let uid = parseInt(String(mapping.device_user_id), 10);
-    try {
-      const deviceUsers = await connector.getDeviceUsers();
-      const existing = (deviceUsers?.data || []).find(u => String(u.userId) === String(mapping.device_user_id));
-      if (existing) uid = parseInt(existing.uid, 10);
-    } catch (_) {}
-    await connector.deleteDeviceUser(uid);
-    if (removeMapping) {
-      db().prepare('DELETE FROM device_user_mapping WHERE id = ?').run(mapping.id);
-    } else {
-      db().prepare("UPDATE device_user_mapping SET sync_status = 'pending', updated_at = datetime('now') WHERE id = ?").run(mapping.id);
-    }
-    connectionManager.emitEvent('device:user-deleted', {
-      deviceId: Number(deviceId),
-      deviceName: device.name,
-      employeeId: Number(employeeId),
-      deviceUserId: String(mapping.device_user_id),
-      source: 'ams-delete',
-    });
-    return { success: true, message: 'Employee removed from device', device_id: Number(deviceId) };
-  } catch (err) { return { success: false, error: err.message }; }
+// Permanent safety rule: managing AMS mappings must never remove physical
+// K40 users or fingerprint enrollments. Retained as explicit fail-closed APIs
+// for legacy callers and remote transports.
+async function removeEmployeeFromDevice() {
+  return {
+    success: false,
+    code: 'PHYSICAL_USER_DELETION_DISABLED',
+    error: 'Physical biometric user deletion is disabled in AMS.',
+  };
 }
 
-
-async function removeEmployeeFromAllDevices(employeeId) {
-  const mappings = db().prepare(
-    `SELECT dum.device_id, d.name AS device_name
-       FROM device_user_mapping dum
-       JOIN device_configs d ON d.id = dum.device_id
-      WHERE dum.employee_id = ?
-      ORDER BY dum.device_id`
-  ).all(employeeId);
-
-  const results = [];
-  for (const mapping of mappings) {
-    const result = await removeEmployeeFromDevice(mapping.device_id, employeeId, { removeMapping: false });
-    results.push({ device_id: mapping.device_id, device_name: mapping.device_name, ...result });
-  }
-
-  const failures = results.filter((result) => !result.success);
-  if (failures.length === 0 && mappings.length > 0) {
-    db().prepare('DELETE FROM device_user_mapping WHERE employee_id = ?').run(employeeId);
-  }
-  return { success: failures.length === 0, results, failures };
+async function removeEmployeeFromAllDevices() {
+  return {
+    success: false,
+    code: 'PHYSICAL_USER_DELETION_DISABLED',
+    results: [],
+    failures: [],
+    error: 'Physical biometric user deletion is disabled in AMS.',
+  };
 }
+
 
 async function syncAllEmployeesToDevice(deviceId) {
   const mappings = getMappings(deviceId);
