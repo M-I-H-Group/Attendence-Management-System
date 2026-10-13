@@ -3246,3 +3246,23 @@ Operator supplied **cross-copy employee-code/enroll-ID comparisons using per-run
 **Code inspection (read only):** `backend/src/controllers/attendanceController.js` allows authorized, reason-required manual attendance updates and writes `attendance_audit_log` with before/after snapshots via `attendanceAuditRepository.recordMutation`. `attendanceChangeRepository.appendEvent` writes the newer `attendance_change_events` ledger in the same transaction. Such a correction could explain why an immutable original raw event no longer has the same type/time as its current attendance record; **not established until the copied DB audit history is examined**. Do not rewrite the raw state or silently alter the attendance to force agreement. Raw 14:08:27 state `0` still means originally captured Check In; the live K40 key/mode selected was not observed.
 
 **P0 protection:** block any automatic cross-installation employee matching, bulk import or attendance reconciliation by employee code or enroll ID alone until source device identity and operator-approved employee matching are verified. Do not change physical K40 enrollments, databases or payroll from the evidence. Next: use the protected **Demo backup in-memory only** to read **sanitized** linked attendance type/time plus `attendance_audit_log` and `attendance_change_events` entries for this single attendance ID, output **no raw employee IDs/codes, names, notes, reason text or device IPs**; if no audit event, distinguish possible early-record mutation, duplicate-link, or data migration and investigate without assumption. All prior source/test/backup gate results unchanged; release remains blocked.
+
+
+## 2026-10-14 — October 13 14:08:27 discrepancy confirmed as audited attendance override (backup evidence)
+
+Operator performed **read-only sql.js inspection of the protected Cloudflare Demo evidence copy** for exactly one raw-device event at `2026-10-13 14:08:27`. Evidence:
+
+| Field | Original raw device event | Linked saved attendance row |
+| --- | --- | --- |
+| Timestamp | `2026-10-13 14:08:27` | `2026-10-13 14:08:00` |
+| Type | `check_in` | `check_out` |
+| K40 raw state | `0` (Check In) | unchanged in raw-event row |
+| Attendance `source` | original device evidence | `override` |
+| Employee association | identical | identical |
+| Ingest key | identical | identical |
+
+**Audit evidence:** Both `attendance_audit_log` and `attendance_change_events` contain **exactly one `update`** for the linked attendance ID, with consistent before snapshot `{time:'2026-10-13 14:08:27',type:'check_in'}` and after snapshot `{time:'2026-10-13 14:08:00',type:'check_out'}`. Both report `reasonRecorded=true`, `actorRecorded=true`. Recorded timestamps are `2026-10-13 10:03:32` and `2026-10-13 10:03:32.092`, respectively (do not compare these with punch wall-clock times without checking timezone convention). The terminal command deliberately suppressed operator names/identifiers and free-text reasons.
+
+**Conclusion:** The previously unexplained raw/linked-attendance type-time mismatch is **explained by a logged override**, with original raw state still present; there is **no evidence from this record** that the original importer silently converted raw Check In to Check Out. **Operator authorization/accuracy is NOT established** merely because a reason/actor was recorded. The original disputed terminal key/mode use is still not proven, and any payroll consequences must be reviewed by an authorized operator. Keep this correction; do not automatically reverse or copy it.
+
+**Still open:** Cross-installation identity-map conflicts (0 shared employee-code/enroll pairs despite some shared individual keys), whether both original writer processes were stopped during backup, physical K40 enrollment/template-loss investigation, remaining `unmatched` raw events, button-by-button runtime acceptance, Excel/Cloudflare/CI/integrity of actual deployment. Preserve both DBs and their hashed backups as independent evidence. 317/317 Windows source tests, four SHA256-verified backups, four SQLite integrity and FK checks remain passed. Draft PR #12 stays unmerged.
