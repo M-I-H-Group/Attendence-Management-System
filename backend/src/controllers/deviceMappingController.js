@@ -151,26 +151,6 @@ async function updateDeviceUser(req, res) {
 }
 
 
-async function deleteDeviceUser(req, res) {
-  try {
-    const { deviceId, deviceUserId } = req.params;
-    const device = await assertDeviceAccess(req, res, deviceId);
-    if (!device) return;
-    const removeMapping = req.query.remove_mapping === 'true';
-    const result = await deviceUserService.deleteDeviceUser(deviceId, deviceUserId, { removeMapping });
-    res.json({
-      message: removeMapping
-        ? 'Device user deleted and mapping removed.'
-        : 'Device user deleted. AMS employee and mapping were preserved.',
-      result,
-    });
-  } catch (error) {
-    console.error('Delete device user error:', error);
-    res.status(error.statusCode || 500).json({ error: error.message || 'Unable to delete device user.' });
-  }
-}
-
-
 async function linkDeviceUser(req, res) {
   try {
     const { deviceId, deviceUserId } = req.params;
@@ -283,4 +263,4 @@ async function syncAllEmployees(req, res) {
   }
 }
 
-module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, syncEmployee, getDeviceUsers, createDeviceUser, updateDeviceUser, deleteDeviceUser, linkDeviceUser, unlinkDeviceUser, importSingleDeviceUser, reconcileDeviceUsers, importDeviceUsers, previewBulkDeviceUsers, bulkImportDeviceUsers, syncAllEmployees };
+module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, syncEmployee, getDeviceUsers, createDeviceUser, updateDeviceUser, linkDeviceUser, unlinkDeviceUser, importSingleDeviceUser, reconcileDeviceUsers, importDeviceUsers, previewBulkDeviceUsers, bulkImportDeviceUsers, syncAllEmployees };
