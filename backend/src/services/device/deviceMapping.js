@@ -94,6 +94,11 @@ async function getDeviceUsers(deviceId) {
   try {
     const device = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
     if (!device) return [];
+    if (Number(device.is_active) !== 1) {
+      const error = new Error('Device is deactivated in AMS.');
+      error.code = 'DEVICE_INACTIVE';
+      throw error;
+    }
     const connector = await connectionManager.ensureConnected(deviceId, device);
     const users = await connector.getDeviceUsers();
     return (users.data || []).map((u) => sanitizeDeviceUser(u));
