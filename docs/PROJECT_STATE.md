@@ -2975,3 +2975,30 @@ Operator ran a read-only Node check from `E:\AMS-cloud-relay-test` against `192.
 ### 2026-10-13 — Physical K40 full-history read: operator-confirmed PASS
 
 Operator's office Windows PC successfully used `ZKTecoDevice.connect(8000, 1)` plus `pullAttendanceLogs()` and disconnected from `192.168.1.201:4370` after the prior successful TCP and protocol checks. Reported aggregate results: **622 attendance records**, **10 unique device user IDs**, **0 unknown punch states**; output includes `Attendance read: PASS`. The script retained raw user/punch data only in process memory and did not call the AMS database ingestion path or modify device records. This verifies live device history extraction, but **not** actual K40 user inventory retrieval, installed Desktop `Device Data Transfer` export/download, database ingestion, real JSON reimport or Excel artifact. Next: read-only physical inventory via `getUsers()` and optional in-memory package validation, followed by the isolated database acceptance; do not use the live production AMS SQLite database as an import destination. `master` untouched; Phase 4 web Bridge release gate remains pending.
+
+
+## 2026-10-13 — Real K40 export-format gate passed; Phase 4 hosted-Bridge hardening authored
+
+Operator confirmation on office Wi-Fi / K40 `192.168.1.201:4370`:
+- Successful device protocol handshake, read-only `getUsers()`, read-only `pullAttendanceLogs()`, and conversion into `buildDeviceDataPackage`.
+- Counts: **12 physical K40 user entries**, **622 attendance logs**, **114,255 bytes** for the serialized portable JSON package, checksum/format validation **PASS**, using configured `Asia/Kathmandu`.
+- The package was created *only in process memory*, and was not written as a file or imported into the live AMS database. Personal/biometric data was not printed. This is strong evidence that the actual K40 inventory/log extraction and JSON serializer work together.
+- Distinguish 12 inventoried users from 10 distinct users who actually have punches. These counts are consistent; not every registered user must have attendance in history.
+- **Phase 3 partial exit:** network/protocol/read and real package formatting passed; live browser download, real-file re-import on an isolated destination database, timezone and actual Excel open/manual comparison remain pending. Synthetic two-installation gate 9/9 confirmed; do not mark full real-device acceptance complete.
+
+Phase 4 on `feature/ams-iot-transfer-hardening` (SOURCE CHANGES COMMITTED; LOCAL TESTS PENDING):
+- Office Bridge runtime now enforces WSS for non-loopback hosted AMS endpoints (local `ws://localhost` test allowed), prohibits embedded URL credentials and limits client/server WebSocket messages to 32 MiB. Bridge desktop Settings blocks unsecured remote HTTP.
+- Physical K40 target validation allows only RFC1918 private IPv4 and explicitly approved port(s): default `4370`. Optional office-local `AMS_BRIDGE_ALLOWED_DEVICE_IPS=192.168.1.201` pins device IP; optional `AMS_BRIDGE_ALLOWED_DEVICE_PORTS=4370,4371` permits specified alternate port. External/public, loopback, link-local, DNS and unapproved targets refuse to connect.
+- Sensitive K40 mutations (`setDeviceUser`, `deleteDeviceUser`, `restartDevice`, `clearAttendanceLog`) now **fail closed by default** at the local office Bridge, even if hosted backend requests them. An authorized administrator can opt-in with office-local `AMS_BRIDGE_ALLOW_DEVICE_WRITES=true` only for a separately approved management pilot. This intentionally limits hosted device-management functionality until such approval; attendance reads and user inventory remain enabled.
+- Hosted attendance-log request timeout now covers two device reader attempts (default 2×180 seconds + 25 seconds) rather than always timing out in 45 seconds. Override `DEVICE_PULL_TIMEOUT_SECONDS` consistently on backend and office Bridge if used.
+- Added `backend/test/bridgeProductionSafety.test.js` covering TLS, device-write opt-in, RFC1918/port and optional IP allowlists, and timeout range; updated `docs/DEPLOYMENT_CPANEL.md`.
+- This Phase 4 source is **not yet verified by operator tests or packaged installer**. No cPanel domain, public host, real hosted WSS test, Cloudflare tunnel or production deployment was created. `master` unchanged.
+- Remaining release gates: focused backend Bridge tests, `npm run bridge:check`, backend full suite, supported Windows Bridge installer build and isolated HTTPS/WSS cPanel pilot, browser UI/manual permission tests; security review of fine-grained auth remains a separate decision (current AMS is intentionally auth-only, no RBAC).
+
+Immediate validation:
+```powershell
+cd E:\AMS-cloud-relay-test
+git pull --ff-only
+node --test backend/test/bridgeRuntime.test.js backend/test/bridgeProductionSafety.test.js
+npm run bridge:check
+```
