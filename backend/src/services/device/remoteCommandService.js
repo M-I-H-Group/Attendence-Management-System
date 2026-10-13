@@ -42,6 +42,14 @@ async function executeRemoteDeviceCommand({ action, deviceId, payload = {}, clie
 
   const { id, device } = requireDevice(deviceId);
 
+  // Status may still be inspected, but a deactivated device must never be
+  // contacted through remote pairing or manual pull endpoints.
+  if (Number(device.is_active) !== 1 && action !== 'device.status' && action !== 'device.disconnect') {
+    const error = new Error('Device is deactivated in AMS. Reactivate it before requesting device operations.');
+    error.code = 'DEVICE_INACTIVE';
+    throw error;
+  }
+
   switch (action) {
     case 'device.status':
       return { device, status: connectionManager.getStatus(id) };
