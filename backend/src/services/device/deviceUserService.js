@@ -3,7 +3,7 @@ const deviceRepository = require('../../repositories/deviceRepository');
 const connectionManager = require('./connectionManager');
 const { reprocessUnmatchedEventsForDeviceUser } = require('./syncService');
 const { unlinkMappingRecord } = require('./deviceMappingCleanup');
-const { buildDeviceUserDto, validateDeviceUserPayload, sanitizeDeviceUser } = require('./deviceUserContract');
+const { buildDeviceUserDto, sanitizeDeviceUser } = require('./deviceUserContract');
 
 function db() { return getDb(); }
 
@@ -29,60 +29,8 @@ async function getConnectorAndRawUsers(deviceId) {
   return { device, connector, users: result?.data || [] };
 }
 
-function allocateUid(users, preferredUserId) {
-  const used = new Set(users.map((user) => Number.parseInt(user.uid, 10)).filter(Number.isInteger));
-  const preferred = Number.parseInt(preferredUserId, 10);
-  if (preferred > 0 && preferred <= 65535 && !used.has(preferred)) return preferred;
-  for (let uid = 1; uid <= 65535; uid += 1) {
-    if (!used.has(uid)) return uid;
-  }
-  throw new Error('The device has no available internal UID.');
-}
-
 function findRawUser(users, deviceUserId) {
   return users.find((user) => String(user.userId) === String(deviceUserId)) || null;
-}
-
-async function createDeviceUser(deviceId, payload) {
-  const validation = validateDeviceUserPayload(payload);
-  if (!validation.valid) {
-    const error = new Error('Invalid device user data.');
-    error.statusCode = 400;
-    error.details = validation.errors;
-    throw error;
-  }
-
-  return withDeviceMutation(deviceId, async () => {
-    const { device, connector, users } = await getConnectorAndRawUsers(deviceId);
-    const input = validation.value;
-    if (findRawUser(users, input.device_user_id)) {
-      const error = new Error(`Device user ID ${input.device_user_id} already exists.`);
-      error.statusCode = 409;
-      throw error;
-    }
-
-    const uid = allocateUid(users, input.device_user_id);
-    await connector.setDeviceUser(
-      uid,
-      input.device_user_id,
-      input.name,
-      input.new_password ?? '',
-      input.privilege ?? 0,
-      input.card_no ?? 0
-    );
-
-    const verifyResult = await connector.getDeviceUsers();
-    const createdRaw = findRawUser(verifyResult?.data || [], input.device_user_id);
-    if (!createdRaw) throw new Error('Device did not confirm the new user after creation.');
-
-    const created = buildDeviceUserDto(createdRaw, null);
-    connectionManager.emitEvent('device:user-created', {
-      deviceId: Number(deviceId),
-      deviceName: device.name,
-      user: created,
-    });
-    return created;
-  });
 }
 
 function getMappingRows(deviceId) {
@@ -97,98 +45,6 @@ function getMappingRows(deviceId) {
       WHERE dum.device_id = ?
       ORDER BY CAST(dum.device_user_id AS INTEGER), dum.device_user_id`
   ).all(deviceId);
-}
-
-
-async function updateDeviceUser(deviceId, currentDeviceUserId, payload) {
-  const validation = validateDeviceUserPayload(payload, { partial: true });
-  if (!validation.valid) {
-    const error = new Error('Invalid device user data.');
-    error.statusCode = 400;
-    error.details = validation.errors;
-    throw error;
-  }
-
-  return withDeviceMutation(deviceId, async () => {
-    const { device, connector, users } = await getConnectorAndRawUsers(deviceId);
-    const existing = findRawUser(users, currentDeviceUserId);
-    if (!existing) {
-      const error = new Error('Device user not found.');
-      error.statusCode = 404;
-      throw error;
-    }
-
-    const input = validation.value;
-    const nextUserId = input.device_user_id || String(existing.userId);
-    if (nextUserId !== String(existing.userId) && findRawUser(users, nextUserId)) {
-      const error = new Error(`Device user ID ${nextUserId} already exists.`);
-      error.statusCode = 409;
-      throw error;
-    }
-
-    const mapping = db().prepare(
-      'SELECT * FROM device_user_mapping WHERE device_id = ? AND device_user_id = ?'
-    ).get(deviceId, String(existing.userId));
-
-    if (mapping && nextUserId !== String(existing.userId)) {
-      const mappingConflict = db().prepare(
-        'SELECT id FROM device_user_mapping WHERE device_id = ? AND device_user_id = ? AND id <> ?'
-      ).get(deviceId, nextUserId, mapping.id);
-      if (mappingConflict) {
-        const error = new Error(`Device user ID ${nextUserId} is already mapped.`);
-        error.statusCode = 409;
-        throw error;
-      }
-    }
-
-    const nextName = input.name ?? String(existing.name || '').trim();
-    const nextPrivilege = input.privilege ?? (Number.parseInt(existing.role, 10) || 0);
-    const rawCard = input.card_no ?? (existing.cardno ?? 0);
-    const nextCard = Number.parseInt(rawCard, 10) || 0;
-    // A new PIN is explicitly supplied; existing passwords are not echoed to UI.
-    const password = input.new_password ?? existing.password ?? '';
-    const uid = Number.parseInt(existing.uid, 10);
-
-    await connector.setDeviceUser(uid, nextUserId, nextName, password, nextPrivilege, nextCard);
-
-    const verifyResult = await connector.getDeviceUsers();
-    const verifiedRaw = findRawUser(verifyResult?.data || [], nextUserId);
-    if (!verifiedRaw) throw new Error('Device did not confirm the updated user.');
-
-    if (mapping) {
-      db().prepare(
-        `UPDATE device_user_mapping
-            SET device_user_id = ?, device_user_name = ?, sync_status = 'synced', updated_at = datetime('now')
-          WHERE id = ?`
-      ).run(nextUserId, nextName, mapping.id);
-
-      const mappingCount = db().prepare(
-        'SELECT COUNT(*) AS cnt FROM device_user_mapping WHERE employee_id = ?'
-      ).get(mapping.employee_id);
-      const employee = db().prepare('SELECT device_enroll_id FROM employees WHERE id = ?').get(mapping.employee_id);
-      if (mappingCount?.cnt === 1 && String(employee?.device_enroll_id || '') === String(existing.userId)) {
-        db().prepare(
-          "UPDATE employees SET device_enroll_id = ?, device_display_name = ?, updated_at = datetime('now') WHERE id = ?"
-        ).run(nextUserId, nextName, mapping.employee_id);
-      }
-    }
-
-    const verifiedMapping = db().prepare(
-      `SELECT dum.*, e.employee_id AS emp_code, e.first_name || ' ' || e.last_name AS emp_name
-         FROM device_user_mapping dum
-         JOIN employees e ON e.id = dum.employee_id
-        WHERE dum.device_id = ? AND dum.device_user_id = ?`
-    ).get(deviceId, nextUserId) || null;
-
-    const updated = buildDeviceUserDto(verifiedRaw, verifiedMapping);
-    connectionManager.emitEvent('device:user-updated', {
-      deviceId: Number(deviceId),
-      deviceName: device.name,
-      previousDeviceUserId: String(existing.userId),
-      user: updated,
-    });
-    return updated;
-  });
 }
 
 
@@ -494,8 +350,6 @@ module.exports = {
   getMappingRows,
   getDeviceUsers,
   getDeviceReconciliation,
-  createDeviceUser,
-  updateDeviceUser,
   linkDeviceUserToEmployee,
   unlinkDeviceUser,
   importDeviceUserAsEmployee,
