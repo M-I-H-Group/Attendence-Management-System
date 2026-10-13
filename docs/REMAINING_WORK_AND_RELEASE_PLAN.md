@@ -107,7 +107,8 @@ The existing read-only inventory is `docs/ACTION_BUTTON_AUDIT_2026-10-13.md`. It
 | Old installed app/backend | GitHub code changes do not update processes or EXE | Stop old instances; release only a validated replacement |
 | Excel corruption warning | Original broken XLSX and repair log not independently inspected | Inspect provided files, reproduce, verify with actual Excel |
 | Partial transfer commits | Per-chunk device transfer; partial-import reports added | Design/test atomicity or explicitly resumable semantics |
-| Physical Check Out discrepancy | Device-reported raw 0/1 not yet verified for reported punch | Read evidence, don't guess or overwrite |
+| Physical Check Out discrepancy | Demo saved K40 raw state 0 for two 14:08 Check Ins; **14:08:27 linked attendance has different time AND type** from raw event | Check the particular attendance record's sanitized correction/audit trail on the **Demo backup only**; independently inspect terminal mode, never auto-rewrite |
+| Cross-database identity conflict | Zero matching employee-code/enroll-ID pairs, despite two shared codes and two shared enroll IDs | **Do not auto-link/import/merge**; independently establish device serial and operator-approved employee mapping |
 | Whole-app buttons | Source inventory exists, no complete runtime click matrix | Browser/Desktop automated and controlled acceptance suite |
 
 ## Resume point for the next session
@@ -147,3 +148,12 @@ On **2026-10-13 only**, the Desktop copy has 2 saved attendance records and 2 ra
 ## 2026-10-14 — Five K40 event fingerprints and mapping identity remain unresolved
 
 Protected-backup read-only comparison identified the Demo-only five raw events (October 13) with **raw terminal status 0/Check In** at 14:08:27, 14:08:31, 14:33:20, 14:33:22, and **raw status 1/Check Out** at 15:34:37. All five have `ingest_status=imported` and an attendance-record link. The two disputed **14:08** checkouts are stored as Check In **because the saved raw state is 0**; independently confirm physical K40 punch mode/function-key configuration without modifying the device. A saved raw-event row is not absolute proof of the actual button pressed. Mapping pair fingerprints have **zero overlap** (4 Desktop and 2 Demo), but may differ because AMS employee codes are installation-specific. Do not assert physical enrollments are all different until employee codes and enroll IDs are independently compared. See `docs/PROJECT_STATE.md` for full evidence and original identifiers' pseudonymous fingerprints.
+
+
+## 2026-10-14 — STOP-SHIP: cross-installation mapping conflicts + edited/stale punch candidate
+
+Backup-only HMAC comparison found **2 shared employee codes, 2 shared enrollment IDs but 0 identical employee-code/enroll-ID pairs** across Desktop (4 mappings) and Cloudflare Demo (2 mappings). The same pseudonymous employee code is paired with *different* enroll IDs across installations; the same two enrollment IDs are paired with *different* employee codes. Device serial/physical terminal identity is not yet checked, so do not equate an enroll number alone with a human identity. This is a **cross-database automatic matching/merge blocker**; neither installation may be chosen as source of truth without a human-approved identity reconciliation.
+
+Five Demo-only K40 raw events have attendance links and consistent local employee IDs, but the event at **2026-10-13 14:08:27** has a saved attendance **type and time that do not match its linked raw check_in event**. The other four match type/time. Determine the actual saved attendance type/time plus any saved `attendance_audit_log` / `attendance_change_events` modifications using **read-only in-memory inspection of the protected Demo copy**; suppress employee identifiers/names and free-text reasons in terminal output. Audit records are a plausible explanation, but not yet demonstrated. Never quietly overwrite this attendance punch or the raw record; original K40 raw state 0 is still unverified against the physical device's function-key/mode at scan time.
+
+Phase 0 backup checks and 317 Windows source tests remain passed. Runtime app acceptance, real physical K40 biometric restoration, CI job execution and release approval remain open. Details in `docs/PROJECT_STATE.md`.
