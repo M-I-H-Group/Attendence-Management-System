@@ -65,7 +65,7 @@ export default function Sidebar({ isOpen, onClose }) {
         {isOpen && (
           <motion.button
             type="button"
-            className="fixed inset-0 z-30 cursor-default bg-slate-950/35 lg:hidden"
+            className="fixed inset-0 z-40 cursor-default bg-slate-950/35 lg:hidden"
             onClick={onClose}
             aria-label="Close navigation"
             initial={reduceMotion ? false : { opacity: 0 }}
@@ -76,7 +76,7 @@ export default function Sidebar({ isOpen, onClose }) {
       </AnimatePresence>
 
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex h-screen w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 ${isOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}
+        className={`fixed inset-y-0 left-0 z-50 flex h-screen w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 ${isOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}
         aria-hidden={mobileDrawerHidden || undefined}
         inert={mobileDrawerHidden ? true : undefined}
       >
