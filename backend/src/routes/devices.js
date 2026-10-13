@@ -12,7 +12,10 @@ router.get('/devices/bridge/status', ctrl.bridgeStatus);
 router.post('/devices/test-connection', ctrl.testDeviceConnection);
 router.post('/devices', ctrl.createDevice);
 router.put('/devices/:id', ctrl.updateDevice);
-router.delete('/devices/:id', ctrl.deleteDevice);
+router.delete('/devices/:id', (_req, res) => res.status(405).json({
+  code: 'DEVICE_DELETION_REMOVED',
+  error: 'Deleting AMS devices and mappings is disabled. Deactivate the device instead.',
+}));
 router.post('/devices/:id/test-connection', ctrl.testSavedDeviceConnection);
 router.post('/devices/:id/connect', ctrl.connectDevice);
 router.post('/devices/:id/disconnect', ctrl.disconnectDevice);
