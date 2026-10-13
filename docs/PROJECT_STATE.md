@@ -2965,3 +2965,8 @@ Phase 4 hosted-web Bridge readiness remains pending; Cloudflare named tunnel def
 ### 2026-10-13 — Physical K40 Phase 3 reachability verified (TCP only)
 
 User confirmed `Test-NetConnection 192.168.1.201 -Port 4370` from office Wi-Fi source `192.168.1.82` returned `TcpTestSucceeded: True`. This is **not** a verified ZKTeco protocol handshake, successful attendance pull, proof of full device export, or physical K40 Phase 3 acceptance. The next safe gate is a stand-alone `ZKTecoDevice.connect(8000,1)` + `ping()` (which reads device time) + `disconnect()`, provided no concurrent production sync is in progress; this should not open or modify the AMS database. Hold physical pull, import and export until isolated DB pilot.
+
+
+### 2026-10-13 — Physical K40 device protocol confirmed by operator
+
+Operator ran a read-only Node check from `E:\AMS-cloud-relay-test` against `192.168.1.201:4370` on office Wi-Fi using `ZKTecoDevice.connect(8000,1)` followed by `device.ping()` and `disconnect()`. Observed `TCP connection successful`, `ZKTeco: connected to 192.168.1.201:4370 (attempt 1)`, and `K40 protocol: PASS`. This confirms the actual ZKTeco time-read handshake, **not** full attendance-log extraction or AMS ingestion. There was no AMS SQLite import and no physical device mutation in this check. Next gate: read real attendance history into process memory only, report counts rather than personal data, and disconnect. Do not deploy or merge before isolated two-installation/physical acceptance.
