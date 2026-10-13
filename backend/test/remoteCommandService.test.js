@@ -17,7 +17,7 @@ test('remote attendance pull forwards only its device operation progress and uns
   let unsubscribed = false;
   const progress = [];
 
-  deviceRepository.findById = (id) => ({ id, name: 'Office K40' });
+  deviceRepository.findById = (id) => ({ id, name: 'Office K40', is_active: 1 });
   syncService.subscribeEvents = (handler) => {
     eventHandler = handler;
     return () => { unsubscribed = true; };
@@ -49,7 +49,7 @@ test('remote attendance pull forwards only its device operation progress and uns
 
 test('remote user sync is removed and cannot write the physical K40 roster', async () => {
   const originalFindById = deviceRepository.findById;
-  deviceRepository.findById = (id) => ({ id, name: 'Office K40' });
+  deviceRepository.findById = (id) => ({ id, name: 'Office K40', is_active: 1 });
   try {
     await assert.rejects(
       () => executeRemoteDeviceCommand({ action: 'users.sync', deviceId: 7 }),
