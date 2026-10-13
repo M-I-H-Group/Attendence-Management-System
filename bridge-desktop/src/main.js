@@ -119,6 +119,10 @@ function normalizeServerUrl(value) {
   if (parsed.username || parsed.password) {
     throw new Error('Do not include credentials in the AMS server address.');
   }
+  const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname.toLowerCase());
+  if (parsed.protocol === 'http:' && !isLocal) {
+    throw new Error('Office Bridge requires HTTPS for any remote AMS server (unsecured HTTP is allowed only on localhost).');
+  }
 
   return parsed.origin;
 }
