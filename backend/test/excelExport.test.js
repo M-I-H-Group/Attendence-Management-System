@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  ExcelJS, EXCEL_MIME, safeExcelCell, requireExcelFormat, sendExcelWorkbook,
+  ExcelJS, EXCEL_MIME, EXCEL_MAX_CELL_LENGTH, safeExcelCell, completePageMargins, requireExcelFormat, sendExcelWorkbook,
 } = require('../src/services/excelExport');
 
 test('Excel exporter refuses CSV and other formats rather than relabeling them .xlsx', () => {
@@ -20,6 +20,40 @@ test('biometric names and notes are made XML safe, without creating spreadsheet 
   assert.equal(safeExcelCell(12.5), 12.5);
   assert.equal(safeExcelCell(Number.POSITIVE_INFINITY), '');
   assert.equal(safeExcelCell(null), '');
+});
+
+
+test('Excel compatibility: text values respect the 32,767-character limit and cannot contain malformed XML Unicode', () => {
+  assert.equal(EXCEL_MAX_CELL_LENGTH, 32767);
+  assert.equal(safeExcelCell('a'.repeat(40000)).length, EXCEL_MAX_CELL_LENGTH);
+  assert.equal(safeExcelCell('=' + 'a'.repeat(40000)).length, EXCEL_MAX_CELL_LENGTH);
+  assert.equal(safeExcelCell('Bad\u007fName\ud800Cell\udc00'), 'BadNameCell');
+  assert.equal(safeExcelCell('Surrogate 😀 pair'), 'Surrogate 😀 pair');
+  assert.ok(!/[\ud800-\udbff]$/.test(safeExcelCell('a'.repeat(32766) + '😀')));
+});
+
+test('formatted and daily Excel reports use complete print margins, including mandatory header/footer', async () => {
+  const margins = completePageMargins({ top: 0.4, right: 0.4, bottom: 0.4, left: 0.4 });
+  assert.deepEqual(margins, { top: 0.4, right: 0.4, bottom: 0.4, left: 0.4, header: 0.3, footer: 0.3 });
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet('Attendance Table', {
+    pageSetup: { orientation: 'landscape', fitToPage: true, margins },
+  });
+  sheet.addRow(['Name', 'Notes']);
+  sheet.addRow([safeExcelCell('Test Employee'), safeExcelCell('a'.repeat(38000))]);
+  sheet.views = [{ state: 'frozen', xSplit: 1, ySplit: 1 }];
+  sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 2 } };
+  const bytes = await book.xlsx.writeBuffer();
+  const roundtrip = new ExcelJS.Workbook();
+  await roundtrip.xlsx.load(bytes);
+  assert.equal(roundtrip.getWorksheet('Attendance Table').getCell('B2').value.length, EXCEL_MAX_CELL_LENGTH);
+  assert.equal(roundtrip.getWorksheet('Attendance Table').pageSetup.margins.header, 0.3);
+  assert.equal(roundtrip.getWorksheet('Attendance Table').pageSetup.margins.footer, 0.3);
+  const { readFileSync } = require('node:fs');
+  const { join } = require('node:path');
+  const report = readFileSync(join(__dirname, '../src/controllers/reportController.js'), 'utf8');
+  assert.ok(report.includes('margins: completePageMargins({ top: 0.4'));
+  assert.ok(report.includes('margins: completePageMargins({ top: 0.5'));
 });
 
 test('generated XLSX is a complete Excel ZIP and round-trips with saved headers and Unicode punches', async () => {
