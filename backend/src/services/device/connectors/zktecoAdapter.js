@@ -131,22 +131,11 @@ class ZKTecoAdapter extends DeviceConnector {
     this._device.stopRealTimeLogs();
   }
 
-  async setDeviceUser(uid, userId, name, password, role = 0, cardNo = 0) {
-    if (!this.connected) throw new Error('Not connected');
-    return this._withCommandDevice((device) =>
-      device.zk.setUser(uid, userId, name, password, role, cardNo)
-    );
-  }
-
   async getDeviceUsers() {
     if (!this.connected) throw new Error('Not connected');
     return this._withCommandDevice((device) => device.zk.getUsers());
   }
 
-  async restartDevice() {
-    if (!this.connected) throw new Error('Not connected');
-    return this._withCommandDevice((device) => device.zk.restart());
-  }
 
 
 }
