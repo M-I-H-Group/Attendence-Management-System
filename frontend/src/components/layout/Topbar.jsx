@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { useDateSystem } from '../../context/DateSystemContext';
 import { useAuth } from '../../context/AuthContext';
 import { getSocket } from '../../services/socket';
+import api from '../../services/api';
 import StatusPulse from '../ui/StatusPulse';
 
 const TITLES = {
@@ -25,8 +26,18 @@ export default function Topbar({ onToggleSidebar }) {
   const [devices, setDevices] = useState({});
 
   useEffect(() => {
+    let mounted = true;
     const socket = getSocket();
-    if (!socket) return undefined;
+    api.get('/devices').then(({ data }) => {
+      if (!mounted) return;
+      setDevices((previous) => {
+        const initial = Object.fromEntries((data.devices || []).map((d) => [
+          d.id, d.connection_status || (d.is_online ? 'connected' : 'disconnected'),
+        ]));
+        // Prefer newer live status events received while the GET was pending.
+        return { ...initial, ...previous };
+      });
+    }).catch(() => { /* Status widget degrades to live events. */ });
 
     const handler = (payload) => {
       if (!payload?.deviceId) return;
@@ -36,8 +47,11 @@ export default function Topbar({ onToggleSidebar }) {
       }));
     };
 
-    socket.on('device:status', handler);
-    return () => socket.off('device:status', handler);
+    socket?.on('device:status', handler);
+    return () => {
+      mounted = false;
+      socket?.off('device:status', handler);
+    };
   }, []);
 
   const statuses = Object.values(devices);
