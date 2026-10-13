@@ -80,3 +80,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-safety-rele
 6. **Release gate:** run `scripts/verify-safety-release.ps1` from the feature-branch Windows checkout with the backend stopped. It uses a disposable temp SQLite DB, runs backend tests, frontend regressions/lint/build, and Desktop static checks. **No live device or database acceptance has occurred.**
 
 **Remaining issues, not silently waived:** GitHub CI runner availability, actual Windows safety-gate result and build, protected AMS SQLite backup, Excel workbook acceptance in Microsoft Excel, import transaction redesign for whole-package atomicity if required, browser/Web/desktop integration tests, and historical K40 enrollment recovery from approved backup or re-enrollment. No generated code can restore a missing fingerprint template from attendance punches.
+
+
+## 2026-10-13 — follow-up: single-user import must never hard-delete employees (DRAFT PR, NOT VERIFIED)
+
+**Branch:** `fix/ams-safe-single-user-import-20261013`, based on `feature/ams-iot-transfer-hardening`. This is a separate safety fix; it is **not** merged, installed or deployed.
+
+- Found a remaining compensating `DELETE FROM employees WHERE id = ?` in `deviceUserService.importDeviceUserAsEmployee`: if a new local employee row was inserted and its device mapping insert failed, the catch block issued a hard-delete. Because AMS has cascading employee foreign keys, this pattern is prohibited even in a recovery path.
+- Removed the employee-deletion statement. The new `deviceUserImportCommit.commitDeviceUserImport` uses `BEGIN` / `COMMIT` / `ROLLBACK` to insert **only the new AMS employee and its local mapping** as one transaction. Existing employees and attendance are not removed. Device roster reads and the post-commit unmatched-event reconciliation remain outside the transaction; neither performs biometric K40 writes.
+- Added `backend/test/deviceUserImportCommit.test.js`: mapping collision must roll back new local rows while preserving a previously saved employee, its attendance record, and the original mapping; successful import saves both new rows; the import service may not issue employee-delete SQL.
+- Hardened `scripts/verify-safety-release.ps1` to reject `DELETE FROM employees` anywhere under executable `backend/src/**/*.js`, and corrected the outdated README that still advertised physical K40 user deletion.
+- Source syntax parsed for the three modified JavaScript files and relevant K40/AMS modules were inspected for hardware user-write methods. **No Node.js tests, Windows PowerShell gate, live DB/physical K40 tests, Excel tests or real installer upgrade ran here.**
+
+**Next release gate (user's isolated Windows test checkout, no live backend):**
+
+```powershell
+git status --short
+git fetch origin
+git switch fix/ams-safe-single-user-import-20261013
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-safety-release.ps1
+```
+
+Only switch branches when `git status --short` shows no unrelated uncommitted changes, or after safely preserving them. The gate requires Node 22 and installed workspace dependencies; it uses a disposable SQLite path and does not communicate with a K40. If it fails, do not rebuild/restart an old unsafe server. After the gate passes, separately back up the correct Desktop/web SQLite file and perform controlled UI/manual and physical **read-only** acceptance. Never infer restored biometric templates from AMS attendance.
