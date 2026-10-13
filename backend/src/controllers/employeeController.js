@@ -148,14 +148,5 @@ async function pushEmployeeToDevices(req, res) {
   }
 }
 
-// Never delete AMS employees or physical K40 enrollments from this endpoint.
-// This operation was previously destructive despite being labelled Archive.
-// Preserve all records and mappings; deactivation is a separate explicit action.
-async function deleteEmployee(req, res) {
-  return res.status(405).json({
-    code: 'EMPLOYEE_DELETE_DISABLED',
-    error: 'Employee deletion and archive-by-delete are disabled for safety. No AMS employee, biometric user, mapping, or attendance record was removed.',
-  });
-}
 
-module.exports = { listEmployees, getEmployee, createEmployee, updateEmployee, pushEmployeeToDevices, deleteEmployee };
+module.exports = { listEmployees, getEmployee, createEmployee, updateEmployee, pushEmployeeToDevices };
