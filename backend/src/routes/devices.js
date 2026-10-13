@@ -18,7 +18,11 @@ router.post('/devices/:id/connect', ctrl.connectDevice);
 router.post('/devices/:id/disconnect', ctrl.disconnectDevice);
 router.get('/devices/:id/status', ctrl.deviceStatus);
 router.get('/devices/:id/info', ctrl.deviceInfo);
-router.get('/devices/:id/pull-logs', ctrl.pullLogsFromDevice);
+// Pulling logs writes to AMS storage; never trigger it with an ordinary GET.
+router.get('/devices/:id/pull-logs', (_req, res) => res.status(405).json({
+  error: 'Use POST to explicitly pull attendance logs.',
+}));
+router.post('/devices/:id/pull-logs', ctrl.pullLogsFromDevice);
 router.post('/devices/:id/data-transfer/export', ctrl.exportDeviceData);
 router.post('/devices/:id/sync-to-db', ctrl.syncLogsToDatabase);
 router.get('/devices/:id/sync-status', ctrl.getAutoSyncStatus);
