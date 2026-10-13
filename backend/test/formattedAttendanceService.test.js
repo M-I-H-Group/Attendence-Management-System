@@ -51,7 +51,7 @@ test('formatted attendance auto mapping fills four chronological typed slots', (
   assert.equal(result.exceptions.length, 0);
 });
 
-test('formatted attendance flags a nearby wrong-type punch as a mis-press', () => {
+test('formatted attendance describes unexpected typed punches without claiming operator mistake', () => {
   const records = [
     punch(1, '2026-08-24 09:39:00', 'check_in'),
     punch(2, '2026-08-24 14:00:00', 'check_in'),
@@ -62,7 +62,44 @@ test('formatted attendance flags a nearby wrong-type punch as a mis-press', () =
   const result = cleanPunches(records, 10);
 
   assert.equal(result.slots.out1.id, 3);
-  assert.equal(result.exceptions.some((item) => item.reason.includes('Mis-press')), true);
+  assert.equal(result.exceptions.some((item) => item.reason.includes('Mis-press')), false);
+  assert.equal(result.exceptions.some((item) => item.reason.includes('Unexpected check_in')), true);
+});
+
+
+test('a K40 raw Check In at 14:08 remains a stored Check In, but anomaly reveals device state', () => {
+  const result = cleanPunches([
+    punch(10, '2026-10-13 10:00:00', 'check_in'),
+    { ...punch(11, '2026-10-13 14:08:00', 'check_in'), device_raw_state: '0' },
+  ], 10);
+  const issue = result.exceptions.find((entry) => entry.slot === 'out1');
+  assert.ok(issue);
+  assert.equal(issue.device_raw_state, '0');
+  assert.equal(issue.type, 'check_in');
+  assert.match(issue.reason, /Stored check_in where check_out was expected/);
+  assert.doesNotMatch(issue.reason, /Mis-press/);
+  assert.equal(result.slots.out1, null, 'Never fabricate a checkout based on chronological order');
+});
+
+test('an anomaly carries raw Check Out state as evidence without rewriting saved punch type', () => {
+  const result = cleanPunches([
+    punch(20, '2026-10-13 10:00:00', 'check_in'),
+    { ...punch(21, '2026-10-13 14:08:00', 'check_in'), device_raw_state: '1' },
+  ], 10);
+  assert.equal(result.exceptions[0].device_raw_state, '1');
+  assert.equal(result.exceptions[0].type, 'check_in');
+  assert.equal(result.slots.out1, null);
+});
+
+test('formatted anomaly query loads original raw_device_events state for diagnosis', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const source = fs.readFileSync(path.join(__dirname, '../src/services/formattedAttendanceService.js'), 'utf8');
+  assert.match(source, /SELECT rde\.raw_state/);
+  assert.match(source, /AS device_raw_state/);
+  const ui = fs.readFileSync(path.join(__dirname, '../../frontend/src/features/attendance/FormattedAttendanceTable.jsx'), 'utf8');
+  assert.match(ui, /K40 Raw State/);
+  assert.match(ui, /exception\.device_raw_state/);
 });
 
 test('formatted attendance sorting keeps employee rows grouped by date', () => {
