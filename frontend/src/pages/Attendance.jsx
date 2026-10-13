@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import api from '../services/api';
 import { useDateSystem } from '../context/DateSystemContext';
-import { todayLocal } from '../utils/date';
+import { todayLocal, toDateStrLocal } from '../utils/date';
 import { adToBs, bsToAd } from '../utils/bikramSambat';
 import BsDatePicker from '../components/ui/BsDatePicker';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
@@ -1166,7 +1166,6 @@ export default function Attendance() {
             if (recordView !== 'formatted') await loadRecords();
           }}
           onRefresh={loadMeta}
-          onSettingsChanged={setSettings}
           refreshToken={formattedRefreshToken}
         />
       ) : recordView === 'day' ? (
