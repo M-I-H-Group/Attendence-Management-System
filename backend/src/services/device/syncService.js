@@ -879,10 +879,12 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
         return;
       }
 
-      // Realtime is the primary ingest path. Never open a second full-history
-      // command session while a healthy realtime stream is active.
-      if (syncState.realtime && syncState.realtimeConnector === connector) {
-        syncState.status = 'realtime';
+      // Realtime can drop individual packets while the socket remains healthy.
+      // Always perform periodic read-only catch-up over the connector's own
+      // isolated command session; never send bulk reads on the realtime socket.
+      if (typeof connector.pullAttendanceLogsFresh !== 'function') {
+        syncState.status = syncState.realtime ? 'realtime' : 'error';
+        syncState.lastDiagnostics = { warning: 'Dedicated recovery read unavailable; missed events may need manual recovery.' };
         return;
       }
 
@@ -898,7 +900,7 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
       // This prevents two full-history requests from competing on the terminal.
       await withDeviceLock(deviceId, async () => {
         if (syncState.cancelled || syncStateMap.get(deviceId) !== syncState) return;
-        const logs = await connector.pullAttendanceLogs();
+        const logs = await connector.pullAttendanceLogsFresh();
         const settings2 = getCachedSettings();
         const processed = await processDeviceLogs(logs, deviceConfig, settings2);
 
