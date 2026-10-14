@@ -28,12 +28,20 @@ function assertAcceptanceIsolation() {
     throw new Error('Unsafe AMS acceptance launch: require test, mock device, loopback frontend and dedicated DB/port.');
   }
 
+  // On Windows, os.tmpdir() may have different drive/user/path casing than
+  // realpathSync() even though both refer to the SAME directory. Compare real
+  // paths with case-insensitive rules on Windows, without relaxing containment.
   const root = path.resolve(rootRaw);
   const database = path.resolve(dbRaw);
   const temp = fs.realpathSync(os.tmpdir());
+  const normalized = (value) => {
+    const resolved = path.normalize(value);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  const canonicalRoot = fs.existsSync(root) ? fs.realpathSync(root) : root;
   if (!path.basename(root).startsWith('ams-acceptance-isolated-') ||
-      path.dirname(root) !== temp ||
-      database !== path.join(root, 'ams.db') ||
+      normalized(path.dirname(canonicalRoot)) !== normalized(temp) ||
+      normalized(database) !== normalized(path.join(root, 'ams.db')) ||
       process.env.FRONTEND_URL !== 'http://127.0.0.1:' + port ||
       !fs.existsSync(root) ||
       fs.lstatSync(root).isSymbolicLink() ||
