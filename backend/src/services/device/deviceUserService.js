@@ -5,7 +5,7 @@ const { reprocessUnmatchedEventsForDeviceUser } = require('./syncService');
 const { unlinkMappingRecord } = require('./deviceMappingCleanup');
 const { commitDeviceUserImport } = require('./deviceUserImportCommit');
 const { buildDeviceUserDto, sanitizeDeviceUser } = require('./deviceUserContract');
-const { CONFIRMATION, assertRosterWriteEnabled, userId, userName } = require('./deviceRosterWrite');
+const { userId, userName } = require('./deviceRosterWrite');
 
 function db() { return getDb(); }
 
@@ -27,9 +27,8 @@ function withDeviceMutation(deviceId, operation) {
 // Employees and AMS mapping edits. No automatic sync or mapping creation.
 async function writePhysicalDeviceUser(deviceId, mode, data = {}) {
   return withDeviceMutation(deviceId, async () => {
-    assertRosterWriteEnabled(); // Fail before even connecting to the terminal.
-    if (data.confirmation !== CONFIRMATION) {
-      const error = new Error('Type WRITE TO K40 to confirm a physical terminal change.');
+    if (data.confirm_device_write !== true) {
+      const error = new Error('Confirm the physical K40 write in the device warning dialog before saving.');
       error.statusCode = 400;
       throw error;
     }
@@ -56,7 +55,7 @@ async function writePhysicalDeviceUser(deviceId, mode, data = {}) {
       mode, device_user_id, name,
       expected_uid: data.expected_uid,
       expected_name: data.expected_name,
-      confirmation: CONFIRMATION,
+      confirm_device_write: true,
     });
     connectionManager.emitEvent(mode === 'create' ? 'device:user-created' : 'device:user-updated', {
       deviceId: Number(deviceId), deviceName: device.name, deviceUserId: device_user_id,
