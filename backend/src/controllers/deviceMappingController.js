@@ -1,6 +1,7 @@
 const mappingService = require('../services/device/deviceMapping');
 const deviceRepository = require('../repositories/deviceRepository');
 const deviceUserService = require('../services/device/deviceUserService');
+const { isAcceptanceMode } = require('../config/acceptanceIsolation');
 
 async function assertDeviceAccess(req, res, deviceId) {
   const device = await deviceRepository.findById(deviceId);
@@ -107,7 +108,9 @@ async function createPhysicalDeviceUser(req, res) {
       req.params.deviceId, 'create', req.body || {}
     );
     return res.status(201).json({
-      message: 'Physical K40 user created and re-read. AMS employee/mapping unchanged.',
+      message: isAcceptanceMode()
+        ? 'SIMULATED ONLY: user created on mock K40. AMS employee/mapping unchanged.'
+        : 'Physical K40 user created and re-read. AMS employee/mapping unchanged.',
       result,
     });
   } catch (error) {
@@ -128,7 +131,9 @@ async function updatePhysicalDeviceUser(req, res) {
       }
     );
     return res.json({
-      message: 'Physical K40 user name updated and re-read. AMS employee/mapping unchanged.',
+      message: isAcceptanceMode()
+        ? 'SIMULATED ONLY: user name changed on mock K40. AMS employee/mapping unchanged.'
+        : 'Physical K40 user name updated and re-read. AMS employee/mapping unchanged.',
       result,
     });
   } catch (error) {
