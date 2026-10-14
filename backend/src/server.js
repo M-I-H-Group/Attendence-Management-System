@@ -1,5 +1,7 @@
 require('dotenv').config();
 process.env.NODE_ENV = process.env.NODE_ENV || 'development';
+const { isAcceptanceMode, assertAcceptanceIsolation } = require('./config/acceptanceIsolation');
+assertAcceptanceIsolation();
 
 const http = require('http');
 const fs = require('fs');
@@ -210,7 +212,8 @@ function listenHttpServer() {
 
     server.once('error', onError);
     server.once('listening', onListening);
-    server.listen(PORT);
+    if (isAcceptanceMode()) server.listen(PORT, '127.0.0.1');
+    else server.listen(PORT);
   });
 }
 
@@ -231,8 +234,9 @@ async function startServer() {
   console.log(`Health check: http://localhost:${PORT}/api/health`);
   console.log('Company: MIH Group Pvt Ltd');
 
-  if (dbConnected) startDailySandwichSync();
-  autoConnectDevices();
+  if (isAcceptanceMode()) console.log('ISOLATED ACCEPTANCE: loopback only, disposable SQLite, simulated K40; no live hardware');
+  else if (dbConnected) startDailySandwichSync();
+  if (!isAcceptanceMode()) autoConnectDevices();
 }
 
 let sandwichSyncRunning = false;
