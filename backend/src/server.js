@@ -218,16 +218,20 @@ function listenHttpServer() {
 }
 
 async function startServer() {
+  if (isAcceptanceMode()) console.log('[AMS acceptance startup] initializing disposable SQLite');
   await initDatabase();
   const dbConnected = testConnection();
   if (dbConnected) {
+    if (isAcceptanceMode()) console.log('[AMS acceptance startup] running migrations');
     runMigrations();
+    if (isAcceptanceMode()) console.log('[AMS acceptance startup] initializing temporary login');
     await bootstrapInitialUser();
     warmUpSettings();
   } else {
     console.warn('Starting server without database connection');
   }
 
+  if (isAcceptanceMode()) console.log('[AMS acceptance startup] binding 127.0.0.1 HTTP listener');
   await listenHttpServer();
 
   console.log(`Server running on http://localhost:${PORT}`);
@@ -261,7 +265,18 @@ function startDailySandwichSync() {
   run();
 }
 
-startServer().catch((error) => {
-  console.error('Server startup failed:', error.message);
-  process.exitCode = 1;
-});
+// The isolated HTTP acceptance runner starts this exact server in-process so
+// Windows child-process launches cannot silently hang before printing logs.
+// This does not alter normal Desktop/hosted startup behavior.
+if (process.env.AMS_ACCEPTANCE_EMBEDDED === 'true') {
+  if (!isAcceptanceMode()) {
+    throw new Error('Embedded AMS startup is reserved for verified isolated acceptance only.');
+  }
+} else {
+  startServer().catch((error) => {
+    console.error('Server startup failed:', error.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { startServer, server, io };
