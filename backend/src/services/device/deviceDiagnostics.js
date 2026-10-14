@@ -27,7 +27,7 @@ function managedConnectionTestResult(status) {
 async function testConnection({ ip_address, port = 4370, timeoutMs = 5000 }) {
   if (!isValidIp(ip_address)) throw new Error('Invalid IP address format.');
   const normalizedPort = normalizePort(port);
-  if (!isAcceptanceMode() && process.env.DEVICE_TRANSPORT === 'mock') {
+  if (!isAcceptanceMode() && String(process.env.DEVICE_TRANSPORT || '').toLowerCase() === 'mock') {
     throw new Error('Mock K40 transport requires verified AMS acceptance isolation.');
   }
   if (isAcceptanceMode()) {
