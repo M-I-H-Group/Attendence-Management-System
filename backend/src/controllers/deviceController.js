@@ -15,6 +15,7 @@ const {
 const { parseId, isValidIp } = require('../utils/validate');
 const { testConnection, normalizePort, getDeviceInformation, managedConnectionTestResult } = require('../services/device/deviceDiagnostics');
 const deviceDataTransferService = require('../services/device/deviceDataTransferService');
+const { isAcceptanceMode } = require('../config/acceptanceIsolation');
 
 
 
@@ -58,7 +59,7 @@ async function testDeviceConnection(req, res) {
       return res.status(400).json({ error: 'A valid IP address is required.' });
     }
     const result = await testConnection({ ip_address, port });
-    res.json({ message: 'Device is reachable and responded to the ZKTeco handshake.', result });
+    res.json({ message: isAcceptanceMode() ? 'SIMULATED ONLY: no physical K40 handshake was attempted.' : 'Device is reachable and responded to the ZKTeco handshake.', result });
   } catch (error) {
     console.warn('Test device connection failed:', error.message);
     res.status(400).json({
