@@ -5,6 +5,7 @@ const { reprocessUnmatchedEventsForDeviceUser } = require('./syncService');
 const { unlinkMappingRecord } = require('./deviceMappingCleanup');
 const { commitDeviceUserImport } = require('./deviceUserImportCommit');
 const { buildDeviceUserDto, sanitizeDeviceUser } = require('./deviceUserContract');
+const { CONFIRMATION, assertRosterWriteEnabled, userId, userName } = require('./deviceRosterWrite');
 
 function db() { return getDb(); }
 
@@ -20,6 +21,48 @@ function withDeviceMutation(deviceId, operation) {
   });
   mutationQueues.set(key, tracked);
   return tracked;
+}
+
+// A human-requested physical roster write is deliberately isolated from
+// Employees and AMS mapping edits. No automatic sync or mapping creation.
+async function writePhysicalDeviceUser(deviceId, mode, data = {}) {
+  return withDeviceMutation(deviceId, async () => {
+    assertRosterWriteEnabled(); // Fail before even connecting to the terminal.
+    if (data.confirmation !== CONFIRMATION) {
+      const error = new Error('Type WRITE TO K40 to confirm a physical terminal change.');
+      error.statusCode = 400;
+      throw error;
+    }
+    const device_user_id = userId(data.device_user_id);
+    const name = userName(data.name);
+    const device = deviceRepository.findById(deviceId);
+    if (!device) {
+      const error = new Error('Device not found.');
+      error.statusCode = 404;
+      throw error;
+    }
+    if (Number(device.is_active) !== 1) {
+      const error = new Error('Device is deactivated. No K40 roster change attempted.');
+      error.statusCode = 409;
+      throw error;
+    }
+    const connector = await connectionManager.ensureConnected(deviceId, device);
+    if (typeof connector.setDeviceUser !== 'function') {
+      const error = new Error('Physical roster editing is not supported by this device connector.');
+      error.statusCode = 503;
+      throw error;
+    }
+    const result = await connector.setDeviceUser({
+      mode, device_user_id, name,
+      expected_uid: data.expected_uid,
+      expected_name: data.expected_name,
+      confirmation: CONFIRMATION,
+    });
+    connectionManager.emitEvent(mode === 'create' ? 'device:user-created' : 'device:user-updated', {
+      deviceId: Number(deviceId), deviceName: device.name, deviceUserId: device_user_id,
+    });
+    return result;
+  });
 }
 
 async function getConnectorAndRawUsers(deviceId) {
@@ -352,4 +395,5 @@ module.exports = {
   unlinkDeviceUser,
   importDeviceUserAsEmployee,
   bulkImportPreview, bulkImportUsers,
+  writePhysicalDeviceUser,
 };
