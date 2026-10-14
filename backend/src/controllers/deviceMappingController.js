@@ -99,6 +99,46 @@ async function getDeviceUsers(req, res) {
 
 
 
+// Explicit hardware administration, never invoked by AMS employee edits.
+async function createPhysicalDeviceUser(req, res) {
+  try {
+    if (!await assertDeviceAccess(req, res, req.params.deviceId)) return;
+    const result = await deviceUserService.writePhysicalDeviceUser(
+      req.params.deviceId, 'create', req.body || {}
+    );
+    return res.status(201).json({
+      message: 'Physical K40 user created and re-read. AMS employee/mapping unchanged.',
+      result,
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 503).json({
+      code: error.code || 'DEVICE_ROSTER_WRITE_FAILED',
+      error: error.message || 'Could not safely create the K40 user.',
+    });
+  }
+}
+
+async function updatePhysicalDeviceUser(req, res) {
+  try {
+    if (!await assertDeviceAccess(req, res, req.params.deviceId)) return;
+    const result = await deviceUserService.writePhysicalDeviceUser(
+      req.params.deviceId, 'edit', {
+        ...req.body,
+        device_user_id: req.params.deviceUserId,
+      }
+    );
+    return res.json({
+      message: 'Physical K40 user name updated and re-read. AMS employee/mapping unchanged.',
+      result,
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 503).json({
+      code: error.code || 'DEVICE_ROSTER_WRITE_FAILED',
+      error: error.message || 'Could not safely edit the K40 user.',
+    });
+  }
+}
+
 async function linkDeviceUser(req, res) {
   try {
     const { deviceId, deviceUserId } = req.params;
@@ -198,4 +238,4 @@ async function importDeviceUsers(req, res) {
   }
 }
 
-module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, getDeviceUsers, linkDeviceUser, unlinkDeviceUser, importSingleDeviceUser, reconcileDeviceUsers, importDeviceUsers, previewBulkDeviceUsers, bulkImportDeviceUsers };
+module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, getDeviceUsers, createPhysicalDeviceUser, updatePhysicalDeviceUser, linkDeviceUser, unlinkDeviceUser, importSingleDeviceUser, reconcileDeviceUsers, importDeviceUsers, previewBulkDeviceUsers, bulkImportDeviceUsers };
