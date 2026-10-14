@@ -40,7 +40,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
   const [reconcileError, setReconcileError] = useState('');
   const [unlinkDialog, setUnlinkDialog] = useState({ open: false, user: null });
   const [reconciling, setReconciling] = useState(false);
-  const [rosterEditor, setRosterEditor] = useState({ open: false, mode: 'create', user: null });
+  const [rosterEditor, setRosterEditor] = useState({ open: false, mode: 'create', user: null, syncSource: null });
   const [rosterForm, setRosterForm] = useState({ device_user_id: '', name: '' });
   const [rosterConfirmOpen, setRosterConfirmOpen] = useState(false);
   const [rosterSaving, setRosterSaving] = useState(false);
@@ -73,7 +73,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
 
 
   function openCreateDeviceUser() {
-    setRosterEditor({ open: true, mode: 'create', user: null });
+    setRosterEditor({ open: true, mode: 'create', user: null, syncSource: null });
     setRosterForm({ device_user_id: '', name: '' });
     setRosterConfirmOpen(false);
     setRosterError('');
@@ -81,8 +81,20 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
 
   function openEditDeviceUser(user) {
     if (!user || user.mapping_status === 'ams_only') return;
-    setRosterEditor({ open: true, mode: 'edit', user });
+    setRosterEditor({ open: true, mode: 'edit', user, syncSource: null });
     setRosterForm({ device_user_id: String(user.device_user_id), name: user.name || '' });
+    setRosterConfirmOpen(false);
+    setRosterError('');
+  }
+
+  // Sync One: push the AMS employee name to the already-mapped K40 user.
+  // Only available when the device user is linked to an AMS employee.
+  // Uses the same confirmed K40 edit path — no silent writes.
+  function openSyncEmployeeName(user) {
+    const employeeName = user?.mapping?.employee_name;
+    if (!employeeName || user.mapping_status === 'ams_only' || user.mapping_status === 'device_only') return;
+    setRosterEditor({ open: true, mode: 'edit', user, syncSource: employeeName });
+    setRosterForm({ device_user_id: String(user.device_user_id), name: employeeName });
     setRosterConfirmOpen(false);
     setRosterError('');
   }
@@ -373,6 +385,11 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
                         ) : <span className="text-gray-400">—</span>}
                       </td>
                       <td className="td text-right">
+                        {user.mapping_status === 'name_mismatch' && (
+                          <Button variant="warning" size="xs" className="mr-1" onClick={() => openSyncEmployeeName(user)}>
+                            Sync Name
+                          </Button>
+                        )}
                         <Button variant="ghost" size="xs" onClick={() => setSelectedId(user.device_user_id)}>View</Button>
                       </td>
                     </tr>
@@ -388,8 +405,18 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
 
       <Modal
         open={rosterEditor.open}
-        title={rosterEditor.mode === 'edit' ? 'Edit user on physical K40' : 'Add user to physical K40'}
-        subtitle={`Hardware action on ${device.name} (${device.ip_address}). Not an AMS employee edit.`}
+        title={
+          rosterEditor.syncSource
+            ? 'Sync AMS employee name to K40'
+            : rosterEditor.mode === 'edit'
+            ? 'Edit user on physical K40'
+            : 'Add user to physical K40'
+        }
+        subtitle={
+          rosterEditor.syncSource
+            ? `Sync "${rosterEditor.syncSource}" to ${device.name} (${device.ip_address}). Not an AMS employee edit.`
+            : `Hardware action on ${device.name} (${device.ip_address}). Not an AMS employee edit.`
+        }
         onClose={() => !rosterSaving && !rosterConfirmOpen && setRosterEditor({ open: false, mode: 'create', user: null })}
         width="max-w-lg"
         footer={
@@ -419,16 +446,36 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
           <Input label="Name on K40 *" required
             value={rosterForm.name} disabled={rosterSaving || rosterConfirmOpen}
             onChange={(event) => setRosterForm({ ...rosterForm, name: event.target.value })}
-            hint="Maximum 24 characters. Only this name is editable for existing users."
+            hint={
+              rosterEditor.syncSource
+                ? `Pre-filled from AMS employee "${rosterEditor.syncSource}". You may adjust before confirming. Max 24 characters.`
+                : 'Maximum 24 characters. Only this name is editable for existing users.'
+            }
           />
         </form>
       </Modal>
 
       <ConfirmDialog
         open={rosterConfirmOpen}
-        title={rosterEditor.mode === 'edit' ? 'Confirm physical K40 user edit' : 'Confirm physical K40 user creation'}
-        message={`WARNING: This writes directly to K40 ${device.name} (${device.ip_address}). ${rosterEditor.mode === 'edit' ? 'Change the existing device user name' : 'Create a new user on the device'} for ID ${rosterForm.device_user_id} (${rosterForm.name.trim()}). This does NOT edit AMS employees or mappings. A K40 firmware write might affect fingerprint enrollment, PIN or card data, so back up the device and verify the exact user first. Continue?`}
-        confirmLabel={rosterEditor.mode === 'edit' ? 'Confirm K40 Edit' : 'Confirm K40 Add'}
+        title={
+          rosterEditor.syncSource
+            ? 'Confirm Sync AMS name to K40'
+            : rosterEditor.mode === 'edit'
+            ? 'Confirm physical K40 user edit'
+            : 'Confirm physical K40 user creation'
+        }
+        message={
+          rosterEditor.syncSource
+            ? `WARNING: This writes directly to K40 ${device.name} (${device.ip_address}). Sync AMS employee name "${rosterEditor.syncSource}" to K40 user ID ${rosterForm.device_user_id}. The device name will become "${rosterForm.name.trim()}". This does NOT edit AMS employees or mappings. A K40 firmware write might affect fingerprint enrollment, PIN or card data. Continue?`
+            : `WARNING: This writes directly to K40 ${device.name} (${device.ip_address}). ${rosterEditor.mode === 'edit' ? 'Change the existing device user name' : 'Create a new user on the device'} for ID ${rosterForm.device_user_id} (${rosterForm.name.trim()}). This does NOT edit AMS employees or mappings. A K40 firmware write might affect fingerprint enrollment, PIN or card data, so back up the device and verify the exact user first. Continue?`
+        }
+        confirmLabel={
+          rosterEditor.syncSource
+            ? 'Confirm Sync to K40'
+            : rosterEditor.mode === 'edit'
+            ? 'Confirm K40 Edit'
+            : 'Confirm K40 Add'
+        }
         confirmColor="red"
         onConfirm={savePhysicalDeviceUser}
         onCancel={() => !rosterSaving && setRosterConfirmOpen(false)}
@@ -447,6 +494,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
         onImport={() => openImportUser(selected)}
         onUnlink={() => setUnlinkDialog({ open: true, user: selected })}
         onEditDeviceUser={() => openEditDeviceUser(selected)}
+        onSyncEmployeeName={() => openSyncEmployeeName(selected)}
       />
 
       <ConfirmDialog

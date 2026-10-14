@@ -11,10 +11,13 @@ export default function DeviceUserDetailsModal({
   onImport,
   onUnlink,
   onEditDeviceUser,
+  onSyncEmployeeName,
 }) {
   if (!user) return null;
 
   const hasDeviceRecord = user.mapping_status !== 'ams_only';
+  const canSyncName = hasDeviceRecord && user.mapping?.employee_name &&
+    (user.mapping_status === 'name_mismatch' || user.mapping_status === 'mapped');
 
   return (
     <Modal
@@ -30,6 +33,9 @@ export default function DeviceUserDetailsModal({
               <Button variant="success" size="sm" onClick={onLink}>Link AMS employee</Button>
               <Button variant="secondary" size="sm" onClick={onImport}>Import to AMS</Button>
             </>
+          )}
+          {canSyncName && (
+            <Button variant="warning" size="sm" onClick={onSyncEmployeeName}>Sync AMS name to K40</Button>
           )}
           {hasDeviceRecord && (
             <Button variant="secondary" size="sm" onClick={onEditDeviceUser}>Edit K40 user name</Button>

@@ -65,6 +65,26 @@ test('employee and mapping edits cannot automatically write biometric roster', (
   assert.doesNotMatch(frontend('features/devices/DeviceUserDetailsModal.jsx'), /Push to device/);
 });
 
+test('Sync One is explicit-only: uses K40 edit path, legacy sync endpoint stays 405', () => {
+  const panel = frontend('features/devices/DeviceUsersPanel.jsx');
+  // Sync One must exist in the Device Users panel only
+  assert.match(panel, /openSyncEmployeeName/);
+  // It pre-fills from the AMS employee name, identified by the syncSource state
+  assert.match(panel, /syncSource/);
+  // Confirmation is mandatory before any K40 write
+  assert.match(panel, /Confirm Sync to K40/);
+  // It uses the standard PUT endpoint (K40 edit path) — no new unguarded route
+  assert.match(panel, /\/devices\/.*\/users\/.*encodeURIComponent/);
+  // Must not use the legacy unsafe sync-employee endpoint
+  assert.doesNotMatch(panel, /\/sync-employee\//);
+  // Legacy sync routes still blocked at the server
+  const routes = source('src/routes/deviceMappings.js');
+  assert.match(routes, /Legacy biometric sync removed/);
+  assert.match(routes, /Bulk biometric sync removed/);
+  // No automatic sync triggered from employee controller
+  assert.doesNotMatch(source('src/controllers/employeeController.js'), /syncEmployeeToAllDevices/);
+});
+
 test('two original Check In punches are NEVER transformed into a fictional checkout', () => {
   const first = new Date(2026, 9, 13, 9, 55);
   const second = new Date(2026, 9, 13, 14, 8);
