@@ -65,16 +65,18 @@ test('employee and mapping edits cannot automatically write biometric roster', (
   assert.doesNotMatch(frontend('features/devices/DeviceUserDetailsModal.jsx'), /Push to device/);
 });
 
-test('Sync One is explicit-only: uses K40 edit path, legacy sync endpoint stays 405', () => {
+test('Sync One is explicit-only: uses K40 edit/create path, legacy sync endpoint stays 405', () => {
   const panel = frontend('features/devices/DeviceUsersPanel.jsx');
-  // Sync One must exist in the Device Users panel only
+  // Sync One (name update) for mapped/name_mismatch users
   assert.match(panel, /openSyncEmployeeName/);
-  // It pre-fills from the AMS employee name, identified by the syncSource state
+  // Sync One (recreate slot) for ams_only users whose K40 slot is absent
+  assert.match(panel, /openSyncEmployeeCreate/);
+  // Both use syncSource state — device_user_id locked, no free-form UID guessing
   assert.match(panel, /syncSource/);
-  // Confirmation is mandatory before any K40 write
+  assert.match(panel, /Boolean\(rosterEditor\.syncSource\)/);
+  // Confirmation is mandatory; recreate path explicitly warns fingerprints are NOT restored
   assert.match(panel, /Confirm Sync to K40/);
-  // It uses the standard PUT endpoint (K40 edit path) — no new unguarded route
-  assert.match(panel, /\/devices\/.*\/users\/.*encodeURIComponent/);
+  assert.match(panel, /biometric fingerprint templates are NOT restored/);
   // Must not use the legacy unsafe sync-employee endpoint
   assert.doesNotMatch(panel, /\/sync-employee\//);
   // Legacy sync routes still blocked at the server

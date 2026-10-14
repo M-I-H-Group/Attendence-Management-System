@@ -87,13 +87,25 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
     setRosterError('');
   }
 
-  // Sync One: push the AMS employee name to the already-mapped K40 user.
-  // Only available when the device user is linked to an AMS employee.
-  // Uses the same confirmed K40 edit path — no silent writes.
+  // Sync One (name update): push the AMS employee name to the already-mapped K40 user.
+  // Only available for mapped/name_mismatch users that exist on K40.
   function openSyncEmployeeName(user) {
     const employeeName = user?.mapping?.employee_name;
     if (!employeeName || user.mapping_status === 'ams_only' || user.mapping_status === 'device_only') return;
     setRosterEditor({ open: true, mode: 'edit', user, syncSource: employeeName });
+    setRosterForm({ device_user_id: String(user.device_user_id), name: employeeName });
+    setRosterConfirmOpen(false);
+    setRosterError('');
+  }
+
+  // Sync One (create): recreate the K40 user for an AMS employee whose physical
+  // slot is absent on the device (ams_only status). Uses the mapping's device_user_id
+  // and the employee's AMS name. Fingerprint templates are NOT restored — the operator
+  // must re-enroll biometrics separately after the K40 user slot is recreated.
+  function openSyncEmployeeCreate(user) {
+    const employeeName = user?.mapping?.employee_name;
+    if (!employeeName || user.mapping_status !== 'ams_only') return;
+    setRosterEditor({ open: true, mode: 'create', user, syncSource: employeeName });
     setRosterForm({ device_user_id: String(user.device_user_id), name: employeeName });
     setRosterConfirmOpen(false);
     setRosterError('');
@@ -385,6 +397,11 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
                         ) : <span className="text-gray-400">—</span>}
                       </td>
                       <td className="td text-right">
+                        {user.mapping_status === 'ams_only' && user.mapping?.employee_name && (
+                          <Button variant="warning" size="xs" className="mr-1" onClick={() => openSyncEmployeeCreate(user)}>
+                            Sync to K40
+                          </Button>
+                        )}
                         {user.mapping_status === 'name_mismatch' && (
                           <Button variant="warning" size="xs" className="mr-1" onClick={() => openSyncEmployeeName(user)}>
                             Sync Name
@@ -439,9 +456,13 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
           {rosterError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{rosterError}</p>}
           <Input label="K40 enrollment / User ID *" required
             value={rosterForm.device_user_id}
-            disabled={rosterSaving || rosterConfirmOpen || rosterEditor.mode === 'edit'}
+            disabled={rosterSaving || rosterConfirmOpen || rosterEditor.mode === 'edit' || Boolean(rosterEditor.syncSource)}
             onChange={(event) => setRosterForm({ ...rosterForm, device_user_id: event.target.value })}
-            hint={rosterEditor.mode === 'edit' ? 'The physical user ID and internal UID cannot be changed here.' : 'New physical user ID (1–3000), not an AMS employee code.'}
+            hint={
+              rosterEditor.mode === 'edit' || rosterEditor.syncSource
+                ? 'The physical user ID cannot be changed here.'
+                : 'New physical user ID (1–3000), not an AMS employee code.'
+            }
           />
           <Input label="Name on K40 *" required
             value={rosterForm.name} disabled={rosterSaving || rosterConfirmOpen}
@@ -458,14 +479,18 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
       <ConfirmDialog
         open={rosterConfirmOpen}
         title={
-          rosterEditor.syncSource
+          rosterEditor.syncSource && rosterEditor.mode === 'create'
+            ? 'Confirm recreate K40 user slot for AMS employee'
+            : rosterEditor.syncSource
             ? 'Confirm Sync AMS name to K40'
             : rosterEditor.mode === 'edit'
             ? 'Confirm physical K40 user edit'
             : 'Confirm physical K40 user creation'
         }
         message={
-          rosterEditor.syncSource
+          rosterEditor.syncSource && rosterEditor.mode === 'create'
+            ? `WARNING: This writes directly to K40 ${device.name} (${device.ip_address}). Recreate K40 user slot ID ${rosterForm.device_user_id} for AMS employee "${rosterEditor.syncSource}" with name "${rosterForm.name.trim()}". IMPORTANT: this recreates the roster entry only — biometric fingerprint templates are NOT restored and must be re-enrolled separately. This does NOT create an AMS employee or mapping. Continue?`
+            : rosterEditor.syncSource
             ? `WARNING: This writes directly to K40 ${device.name} (${device.ip_address}). Sync AMS employee name "${rosterEditor.syncSource}" to K40 user ID ${rosterForm.device_user_id}. The device name will become "${rosterForm.name.trim()}". This does NOT edit AMS employees or mappings. A K40 firmware write might affect fingerprint enrollment, PIN or card data. Continue?`
             : `WARNING: This writes directly to K40 ${device.name} (${device.ip_address}). ${rosterEditor.mode === 'edit' ? 'Change the existing device user name' : 'Create a new user on the device'} for ID ${rosterForm.device_user_id} (${rosterForm.name.trim()}). This does NOT edit AMS employees or mappings. A K40 firmware write might affect fingerprint enrollment, PIN or card data, so back up the device and verify the exact user first. Continue?`
         }
@@ -495,6 +520,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
         onUnlink={() => setUnlinkDialog({ open: true, user: selected })}
         onEditDeviceUser={() => openEditDeviceUser(selected)}
         onSyncEmployeeName={() => openSyncEmployeeName(selected)}
+        onSyncEmployeeCreate={() => openSyncEmployeeCreate(selected)}
       />
 
       <ConfirmDialog
