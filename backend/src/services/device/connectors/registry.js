@@ -26,6 +26,7 @@ function createConnector(deviceConfig) {
     return new MockZktecoAdapter(deviceConfig);
   }
   const transport = String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase();
+  if (transport === 'mock') throw new Error('Mock K40 transport requires verified AMS acceptance isolation.');
   if (transport === 'bridge') return new BridgeZKTecoAdapter(deviceConfig);
   const AdapterClass = getAdapterClass(deviceConfig.model);
   return new AdapterClass(deviceConfig);
