@@ -1,5 +1,6 @@
 const DeviceConnector = require('./baseConnector');
 const ZKTecoDevice = require('../zkteco');
+const { performDeviceRosterWrite } = require('../deviceRosterWrite');
 
 class ZKTecoAdapter extends DeviceConnector {
   constructor(config) {
@@ -134,6 +135,11 @@ class ZKTecoAdapter extends DeviceConnector {
   async getDeviceUsers() {
     if (!this.connected) throw new Error('Not connected');
     return this._withCommandDevice((device) => device.zk.getUsers());
+  }
+
+  async setDeviceUser(request) {
+    if (!this.connected) throw new Error('Device must already be connected before an explicit roster write.');
+    return this._withCommandDevice(device => performDeviceRosterWrite(device.zk, request));
   }
 
 
