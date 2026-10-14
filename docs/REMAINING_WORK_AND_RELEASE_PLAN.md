@@ -216,3 +216,17 @@ The new `backend/src/services/device/deviceRosterWrite.js` performs roster prefl
 3. Do not allow any user-identity auto-merge/import based on the currently conflicting Desktop and Demo mapping pairs. No installation/deployment/release or changes to production K40 until written operator approval. Physical profile write effects cannot be rolled back safely using a local SQLite transaction.
 
 See `docs/PROJECT_STATE.md` for exact implementation evidence and source-phase limitations.
+
+## 2026-10-14 — CURRENT Windows source gate passed for separate K40 Add/Edit
+
+Operator updated `E:\AMS-cloud-relay-test` from `7769a95` → `863e593` via clean fast-forward, then ran `scripts/verify-safety-release.ps1` under portable Node **v22.23.3**. The **current** full source gate completed: **backend 213 PASS**, **frontend 45 PASS**, **Desktop 67 PASS** = **325 / 325 PASS, 0 fail**; **frontend lint 0 warnings/errors** and **Vite production build PASS**. The reported >500 kB Vite bundle chunk is an advisory performance warning, not an error. In the script, the K40 write feature flag was deliberately OFF and SQLite storage disposable; **no physical device command** was sent.
+
+**Updated checklist status:**
+- [x] Source/Node22 backend, frontend, Desktop safety regression + lint/build for new explicit default-OFF K40 Add/Edit source as of code revision `863e593`.
+- [ ] Actual isolated browser + Electron **button-by-button** acceptance using disposable AMS DB and fail-closed fake K40 connector; never start a production device target to satisfy a click.
+- [ ] Physically verify `setUser` behavior (especially biometric fingerprint-template, PIN/card retention) on a **sacrificial test terminal/user only**, and test office Bridge separately before any production hardware write opt-in.
+- [ ] Verify old AMS processes are disconnected from physical K40 and correct Desktop/Cloudflare deployment versions.
+- [ ] Reconcile conflicting Desktop/Demo employee-code/enroll-ID mappings with authorized operator review; no automatic data merge.
+- [ ] GitHub CI runner execution, actual Microsoft Excel acceptance, final verified installer/rollout and explicit release approval.
+
+**Gate still STOP-SHIP** for physical writes and deployment. Successful source/mock regression tests cannot prove firmware-side biometric-template safety. Do not set `AMS_ENABLE_K40_USER_WRITES=true` on the production backend or office Bridge, and do not touch existing production enrollments while accepting the UI.
