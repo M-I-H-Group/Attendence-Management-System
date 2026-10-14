@@ -8,7 +8,7 @@ const { validateSettingsUpdate } = require('../src/services/validateSettings');
 const source = (relativePath) => fs.readFileSync(path.join(__dirname, '..', relativePath), 'utf8');
 const frontend = (relativePath) => fs.readFileSync(path.join(__dirname, '../../frontend/src', relativePath), 'utf8');
 
-test('K40 destructive operations stay absent; only isolated opt-in roster writes exist', () => {
+test('K40 destructive operations stay absent; only explicitly confirmed roster writes exist', () => {
   for (const name of [
     'services/device/connectors/zktecoAdapter.js',
     'services/device/connectors/bridgeZktecoAdapter.js',
@@ -21,8 +21,8 @@ test('K40 destructive operations stay absent; only isolated opt-in roster writes
   }
   assert.doesNotMatch(source('src/services/device/bridgeRuntime.js'), /case ['"]deleteDeviceUser['"]|case ['"]clearAttendanceLog['"]/);
   const write = source('src/services/device/deviceRosterWrite.js');
-  assert.match(write, /AMS_ENABLE_K40_USER_WRITES/);
-  assert.match(write, /WRITE TO K40/);
+  assert.match(write, /confirm_device_write/);
+  assert.doesNotMatch(write, /AMS_ENABLE_K40_USER_WRITES|assertRosterWriteEnabled/);
   assert.match(write, /\.setUser\s*\(/);
   assert.match(write, /existing\.password/);
   assert.match(write, /expected_uid/);
