@@ -10,7 +10,7 @@ function isAcceptanceMode() {
 
 function assertAcceptanceIsolation() {
   if (!isAcceptanceMode()) {
-    if (process.env.DEVICE_TRANSPORT === 'mock') {
+    if (String(process.env.DEVICE_TRANSPORT || '').toLowerCase() === 'mock') {
       throw new Error('Mock K40 transport requires verified AMS acceptance isolation.');
     }
     return false;
