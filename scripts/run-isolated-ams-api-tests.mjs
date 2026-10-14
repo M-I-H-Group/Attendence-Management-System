@@ -1,7 +1,7 @@
 // Integration test: actual HTTP backend, disposable SQLite, MOCK K40 only.
 // No external network, physical device, previously installed app, or original DB.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,10 +12,11 @@ import net from 'node:net';
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const root = mkdtempSync(join(tmpdir(), 'ams-acceptance-isolated-'));
 const password = randomBytes(32).toString('base64url');
-let child, port, cookie = '', logs = '';
-let spawnError = null;
-let lastHealthError = 'No HTTP readiness response yet';
+const require = createRequire(import.meta.url);
+let runtime, port, cookie = '';
+let started = false;
 let passed = 0;
+let previousEnvironment = null;
 
 async function getFreePort() {
   const server = net.createServer();
@@ -28,44 +29,10 @@ async function getFreePort() {
   return value;
 }
 
-function stopChild() {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  child.kill('SIGTERM');
-}
-
 function check(label, condition) {
   assert.ok(condition, label);
   console.log('PASS ' + label);
   passed++;
-}
-
-async function waitForReady() {
-  // Real Windows machines may perform antivirus scans during first Node loads;
-  // print actionable errors rather than a blank startup failure.
-  for (let i = 0; i < 150; i++) {
-    if (spawnError) throw new Error('Could not spawn temporary backend: ' + spawnError.message);
-    if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error('Temporary backend exited: code=' + child.exitCode +
-        ', signal=' + child.signalCode + '. ' + logs.slice(-4000));
-    }
-    try {
-      const response = await fetch('http://127.0.0.1:' + port + '/api/health', {
-        signal: AbortSignal.timeout(1000),
-      });
-      if (response.ok) return;
-      lastHealthError = 'Health endpoint returned HTTP ' + response.status;
-    } catch (error) {
-      lastHealthError = error?.cause?.message || error.message;
-    }
-    if ((i + 1) % 25 === 0) {
-      console.log('Waiting for isolated backend: attempt ' + (i + 1) +
-        '/150; latest health response: ' + lastHealthError);
-    }
-    await new Promise(resolve => setTimeout(resolve, 200));
-  }
-  throw new Error('Isolated backend readiness timeout. Last health result: ' + lastHealthError +
-    '; exited=' + child.exitCode + '; signal=' + child.signalCode +
-    '; latest backend logs: ' + (logs.slice(-4000) || '[no child output]'));
 }
 
 async function call(method, route, body, auth = true) {
@@ -102,30 +69,26 @@ try {
 
   console.log('Starting isolated mock AMS HTTP service: Node ' + process.version +
     ', temporary SQLite under OS temp, 127.0.0.1:' + port + '.');
-  child = spawn(process.execPath, [join(repo, 'backend', 'src', 'server.js')], {
-    cwd: repo,
-    env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
+  // Load the actual AMS server in this same Node process, with strict
+  // acceptance flags already applied. It still opens a real 127.0.0.1 HTTP
+  // socket and executes every HTTP request, but no Windows child-process
+  // startup can hang before emitting its first diagnostic log.
+  env.AMS_ACCEPTANCE_EMBEDDED = 'true';
+  previousEnvironment = new Map(Object.keys(env).map(key => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(env)) process.env[key] = value;
+  console.log('Starting isolated mock AMS HTTP service IN PROCESS: Node ' + process.version +
+    ', temporary SQLite under OS temp, 127.0.0.1:' + port + '.');
+  console.log('[acceptance] requiring real AMS server module');
+  runtime = require(join(repo, 'backend', 'src', 'server.js'));
+  console.log('[acceptance] server loaded; starting isolated database + HTTP');
+  await runtime.startServer();
+  started = runtime.server.listening;
+  check('Real isolated backend HTTP listener is running on 127.0.0.1',
+    started && runtime.server.address()?.address === '127.0.0.1');
+  const response = await fetch('http://127.0.0.1:' + port + '/api/health', {
+    signal: AbortSignal.timeout(10000),
   });
-  child.on('error', error => {
-    spawnError = error;
-    console.error('Isolated backend process launch error:', error.message);
-  });
-  child.on('exit', (code, signal) => {
-    if (code !== 0 || signal) console.error('Isolated backend stopped: code=' + code + ', signal=' + signal);
-  });
-  for (const stream of [child.stdout, child.stderr]) {
-    stream.on('data', buffer => {
-      const value = String(buffer);
-      logs = (logs + value).slice(-16000);
-      // Show the startup problem at the moment it happens on Windows.
-      process.stdout.write('[isolated backend] ' + value);
-    });
-  }
-
-  await waitForReady();
-  check('HTTP server starts on the isolated localhost port', child.exitCode === null && port > 1024);
+  check('Real isolated /api/health returns HTTP 200', response.status === 200);
 
   const denied = await call('GET', '/api/employees', undefined, false);
   check('Unauthenticated AMS employee access denied', denied.status === 401);
@@ -226,20 +189,31 @@ try {
   check('Session cannot read employees after logout', afterLogout.status === 401);
 
   console.log('\nPASS: ' + passed + ' real-HTTP isolated AMS acceptance assertions; fake K40 only.');
-} catch (error) {
-  console.error('\nFAILED isolated AMS HTTP acceptance:', error.message);
-  console.error(logs.slice(-2400));
+ } catch (error) {
+  console.error('\nFAILED isolated AMS HTTP acceptance:', error.stack || error.message);
   process.exitCode = 1;
 } finally {
-  stopChild();
-  if (child) {
-    await Promise.race([
-      new Promise(resolve => child.once('exit', resolve)),
-      new Promise(resolve => setTimeout(resolve, 2500)),
-    ]);
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  if (runtime) {
+    try {
+      const connectionManager = require(join(repo, 'backend', 'src', 'services', 'device', 'connectionManager.js'));
+      await connectionManager.shutdown();
+    } catch (error) {
+      console.warn('Mock connection cleanup:', error.message);
+    }
+    if (runtime.server?.listening) {
+      await Promise.race([
+        new Promise(resolve => runtime.io.close(resolve)),
+        new Promise(resolve => setTimeout(resolve, 3000)),
+      ]);
+    }
   }
-  // Remove only the newly created disposable directory.
+  if (previousEnvironment) {
+    for (const [key, value] of previousEnvironment) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  // This directory was created by this run; cleanup never touches an existing DB.
   if (root.startsWith(join(tmpdir(), 'ams-acceptance-isolated-')) &&
       root.slice(0, -1).includes(sep)) {
     rmSync(root, { recursive: true, force: true });
