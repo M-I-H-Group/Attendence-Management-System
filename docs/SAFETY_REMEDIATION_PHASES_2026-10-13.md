@@ -187,3 +187,12 @@ Supersedes **only** the earlier statement that the full Windows/Node22 safety ga
 - **325/325 total, 0 failures**, script exited with `SAFETY RELEASE SOURCE TEST GATE PASSED. No K40 command was sent.`
 
 Test gate uses disposable SQLite and forces `AMS_ENABLE_K40_USER_WRITES=false`. **These are offline/isolated source and fake-device checks only**, not physical K40 acceptance, actual biometric-template retention, live office Bridge, installed Desktop/UI click acceptance or deployment. Keep physical K40 writes disabled until supervised sacrificial device/user checks and explicit approval. PR #12 remains draft/unmerged, and the cross-DB mapping identity conflicts remain unresolved.
+
+
+## 2026-10-14 — Add/Edit default available; hardware warning now at Save
+
+**Operator requirement supersedes earlier physical-write feature-flag choice.** `Devices → Device Users` now allows **Add K40 User** and **Edit K40 user name** by default when the K40 is active/connected. Saving first opens a separate, detailed physical-hardware warning and requires an explicit **Confirm K40 Add/Edit** click; Cancel sends no hardware request. The prior `AMS_ENABLE_K40_USER_WRITES` setting and typed `WRITE TO K40` input were removed; backend plus office Bridge each independently require `confirm_device_write === true` to proceed with the isolated physical roster write.
+
+**Safety still enforced:** employee edit and AMS mapping edit cannot silently change K40; physical user deletion, attendance clear, restart and legacy push stay absent. Existing K40 user edit is limited to **name only**; UID/enroll/PIN/privilege/card must not be overwritten or guessed, and stale roster edits fail. Backend validates device activation and re-reads roster. New-user enrollment or updating existing names is potentially dangerous because `zkteco-js setUser` has not been physically proven to preserve fingerprint templates on this specific K40 firmware; there is **no guarantee** that dialog acknowledgment prevents enrollment loss. A confirmed write must be tested first on a dedicated sacrificial device/test user with verified recoverability.
+
+**Verification:** existing **325/325 Node22 operator test pass belongs to the previous flag-gated commit `863e593`**, not to this newly committed default-available flow. Current complete test gate, real browser/Desktop interactions and actual K40 biometric retention remain pending. Draft PR #12 open/unmerged; no original databases, production backend or physical K40 were changed during this GitHub-only patch.
