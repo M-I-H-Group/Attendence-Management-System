@@ -10,6 +10,7 @@ export default function DeviceUserDetailsModal({
   onLink,
   onImport,
   onUnlink,
+  onEditDeviceUser,
 }) {
   if (!user) return null;
 
@@ -29,6 +30,9 @@ export default function DeviceUserDetailsModal({
               <Button variant="success" size="sm" onClick={onLink}>Link AMS employee</Button>
               <Button variant="secondary" size="sm" onClick={onImport}>Import to AMS</Button>
             </>
+          )}
+          {hasDeviceRecord && (
+            <Button variant="secondary" size="sm" onClick={onEditDeviceUser}>Edit K40 user name</Button>
           )}
           {user.mapping && hasDeviceRecord && (
             <Button variant="ghost" size="sm" onClick={onUnlink}>Unlink mapping</Button>
