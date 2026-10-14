@@ -187,13 +187,14 @@ Read-only inspection of the hashed **Cloudflare Demo copy** established that the
 | Settings Save/Discard & Attendance Table settings | Invalid values fail without partial persistence; valid saved values affect expected displayed calculations | UNTESTED |
 | Devices Add/Edit/Deactivate/Test/Connect/Disconnect | Hardware access only through authorized **read-only stub**; deactivated device never connects; no hard-delete | UNTESTED |
 | Device Pull Logs and re-sync | Explicit POST; fake-connector progress/restore/errors and exactly-once attendance ingestion; no physical user write | UNTESTED |
-| Device Users view/link/unlink/import | Only AMS mapping/import changes; original employees/history preserved; no K40 Add/Edit/Delete/Push exposure | UNTESTED |
+| Device Users view/link/unlink/import | AMS mapping/import stays local, preserves history; no physical writes from local employee edit | UNTESTED |
+| Explicit **Add K40 User / Edit K40 Name** | Dedicated warned physical-device modal; typed `WRITE TO K40`, server/Bridge `AMS_ENABLE_K40_USER_WRITES` default OFF, safe UID and original PIN/role/card preservation checks, read-back; **never Delete** | MOCK-ONLY; PHYSICAL TEST BLOCKED |
 | Bulk device-user preview/import | Explicit eligibility/selection; atomic local employee/map creation; staged evidence recovery and truthful results | UNTESTED |
 | Device-data transfer preview/import/retry | Source approval, partial-commit visibility and idempotency; failure and restore paths tested on disposable copies | UNTESTED |
 | AMS Records signed export/import | Source trust, verified backup, identity approval, fingerprint signing, duplicate detection and no source deletion | UNTESTED |
 | Desktop gateway, Cloudflare, remote pairing/revoke | Authenticated IPC, WSS only, independent office pin, revoked transport blocked, stale grants ignored | UNTESTED |
 
-**Stop conditions:** Any attempt to call `setUser`, `deleteUser`, clear logs or restart K40; any loss of employee/attendance history from Unlink/Deactivate; any silently reassigned enrollment ID; unexpected SQLite writes to original/evidence files; any payroll calculation that silently treats an original state-0 Check In as device state-1 Check Out. Mark each runtime action PASS only with actual browser/Desktop/API evidence and an identified disposable database. Record failures with issue IDs; do not mark the whole app safe from unit tests alone.
+**Stop conditions:** Any **unapproved/non-isolated** `setUser` call, any physical `deleteUser`, clear logs or restart K40; any loss of employee/attendance history from Unlink/Deactivate; any silently reassigned enrollment ID; unexpected SQLite writes to original/evidence files; any payroll calculation that silently treats an original state-0 Check In as device state-1 Check Out. Mark each runtime action PASS only with actual browser/Desktop/API evidence and an identified disposable database. Record failures with issue IDs; do not mark the whole app safe from unit tests alone.
 
 
 ## 2026-10-14 — Runtime acceptance harness must be network/device-isolated
@@ -201,3 +202,17 @@ Read-only inspection of the hashed **Cloudflare Demo copy** established that the
 Source review before any live click-testing found two operational risks in `backend/src/server.js`: `server.listen(PORT)` does **not explicitly bind loopback** (can accept connections on interfaces beyond localhost), and `autoConnectDevices()` attempts to connect any active auto-sync-enabled saved K40 configs at startup. `backend/src/controllers/deviceController.js` also performs direct device diagnostics for test-connection actions. Therefore **do not start a test browser/backend against either production DB or the copied evidence DB**, and do not claim `PORT=5099` alone prevents network or K40 access.
 
 Before actual Phase 4 clicks, a separate **new disposable AMS_DB_PATH**, explicit loopback-only listener, and fail-closed fake/disabled hardware connector for **every** device access path (including Test Connection) are required. The old installed Desktop and Cloudflare instances should remain offline from the K40. Existing Windows source tests are green but do not substitute for this runtime isolation. No connector or network isolation code was changed in this checkpoint; acceptance remains UNTESTED.
+
+
+## 2026-10-14 — Requested separate K40 Add/Edit control (source code committed; physical writes OFF)
+
+Operator requires two **distinct database targets**: employee/profile/edit/map actions remain **local AMS DB only**, while `Devices → Device Users` has separate **Add K40 User** and **Edit K40 user name** actions. The physical operation now has a visible warning naming the device, a typed `WRITE TO K40` confirmation, and both backend and (when used) office Bridge processes must independently set `AMS_ENABLE_K40_USER_WRITES=true` to enable the SDK call. **Default is OFF / HTTP 503**. Physical user DELETE, clear, restart, legacy implicit Push/Sync remain removed (405 as applicable).
+
+The new `backend/src/services/device/deviceRosterWrite.js` performs roster preflight, rejects duplicate enrollment IDs, chooses unused internal UID (max+1) for new user, restricts existing-user edits to name only with exact prior name and internal UID, preserves PIN/privilege/card from fresh physical roster data and refuses edits if any are unavailable; rejects editing privileged users. It calls the supported SDK `setUser` on direct/Bridge paths and re-reads the physical user roster for name/UID verification, **but cannot validate retained biometric templates** from `getUsers` alone. Neither mode writes AMS employees/mappings. New fake-SDK unit tests and source safety checks were added. Source parse and minimal V8 mocked create/edit/default-off/stale-UID checks passed; **full new Windows tests and actual K40 effects have not been verified**.
+
+**Required before ever enabling production hardware-write flag:**
+1. Pass current Node22 `scripts/verify-safety-release.ps1` on a disposable SQLite database. The earlier 317-test pass predates these new K40 Add/Edit commits.
+2. Test with a **dedicated sacrificial terminal/user**, independent hardware backup and authorized operator. Confirm name edit preserves the actual **fingerprint template, PIN, card, privilege, UID and linked attendance** through both direct/office Bridge transports, including timeout/interrupted-write outcomes. If `getUsers` omits PIN/role/card, the code MUST refuse name edit; never add unsafe guess fallback.
+3. Do not allow any user-identity auto-merge/import based on the currently conflicting Desktop and Demo mapping pairs. No installation/deployment/release or changes to production K40 until written operator approval. Physical profile write effects cannot be rolled back safely using a local SQLite transaction.
+
+See `docs/PROJECT_STATE.md` for exact implementation evidence and source-phase limitations.
