@@ -8,27 +8,37 @@ const { validateSettingsUpdate } = require('../src/services/validateSettings');
 const source = (relativePath) => fs.readFileSync(path.join(__dirname, '..', relativePath), 'utf8');
 const frontend = (relativePath) => fs.readFileSync(path.join(__dirname, '../../frontend/src', relativePath), 'utf8');
 
-test('physical K40 deletion and attendance-clearing commands are entirely absent from both connector transports', () => {
-  for (const name of [
-    'services/device/connectors/zktecoAdapter.js',
-    'services/device/connectors/bridgeZktecoAdapter.js',
-    'services/device/bridgeRuntime.js',
-  ]) {
-    const code = source('src/' + name);
-    assert.doesNotMatch(code, /\.deleteUser\s*\(|deleteDeviceUser\s*\(|clearAttendanceLog\s*\(/, name);
-  }
-  assert.doesNotMatch(source('src/services/device/bridgeRuntime.js'), /case ['"]deleteDeviceUser['"]|case ['"]clearAttendanceLog['"]/);
+test('K40 destructive operations stay absent; only isolated opt-in roster writes exist', () => {
   for (const name of [
     'services/device/connectors/zktecoAdapter.js',
     'services/device/connectors/bridgeZktecoAdapter.js',
     'services/device/bridgeRuntime.js',
     'services/device/deviceUserService.js',
+    'services/device/deviceRosterWrite.js',
   ]) {
     const code = source('src/' + name);
-    assert.doesNotMatch(code, /\.setUser\s*\(|setDeviceUser\s*\(|\.restart\s*\(|restartDevice\s*\(/, name);
+    assert.doesNotMatch(code, /\.deleteUser\s*\(|deleteDeviceUser\s*\(|clearAttendanceLog\s*\(|\.restart\s*\(/, name);
   }
-  assert.match(source('src/routes/deviceMappings.js'), /Physical K40 user creation is not available/);
-  assert.match(source('src/routes/deviceMappings.js'), /Physical K40 user editing is not available/);
+  assert.doesNotMatch(source('src/services/device/bridgeRuntime.js'), /case ['"]deleteDeviceUser['"]|case ['"]clearAttendanceLog['"]/);
+  const write = source('src/services/device/deviceRosterWrite.js');
+  assert.match(write, /AMS_ENABLE_K40_USER_WRITES/);
+  assert.match(write, /WRITE TO K40/);
+  assert.match(write, /\.setUser\s*\(/);
+  assert.match(write, /existing\.password/);
+  assert.match(write, /expected_uid/);
+  for (const name of [
+    'services/device/connectors/zktecoAdapter.js',
+    'services/device/connectors/bridgeZktecoAdapter.js',
+    'services/device/bridgeRuntime.js',
+    'services/device/deviceUserService.js',
+    'services/device/deviceMapping.js',
+    'controllers/employeeController.js',
+  ]) {
+    assert.doesNotMatch(source('src/' + name), /\.setUser\s*\(/, name);
+  }
+  assert.match(source('src/routes/deviceMappings.js'), /createPhysicalDeviceUser/);
+  assert.match(source('src/routes/deviceMappings.js'), /updatePhysicalDeviceUser/);
+  assert.match(source('src/routes/deviceMappings.js'), /DEVICE_USER_DELETE_DISABLED/);
 });
 
 test('no employee archive action can traverse into a physical user deletion', () => {
