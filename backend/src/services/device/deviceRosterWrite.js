@@ -1,17 +1,7 @@
 // Explicit K40 roster writes only. Never call from AMS employee/mapping edits.
 // No delete, clear, restart, biometric-template, or attendance mutation here.
-const CONFIRMATION = 'WRITE TO K40';
-const WRITE_FLAG = 'AMS_ENABLE_K40_USER_WRITES';
-
-function assertRosterWriteEnabled() {
-  if (process.env[WRITE_FLAG] !== 'true') {
-    const error = new Error('Physical K40 Add/Edit is disabled until separately enabled by an authorized operator after hardware safety acceptance.');
-    error.statusCode = 503;
-    error.code = 'DEVICE_USER_WRITES_DISABLED';
-    throw error;
-  }
-}
-
+// Every physical K40 roster write requires a separate, explicit confirmation
+// from the hardware-warning dialog, even though Add/Edit are available by default.
 function refuse(message, statusCode = 400) {
   const error = new Error(message);
   error.statusCode = statusCode;
@@ -55,7 +45,7 @@ function normalizeUsers(result) {
 }
 
 function assertConfirm(request) {
-  if (!request || request.confirmation !== CONFIRMATION ||
+  if (!request || request.confirm_device_write !== true ||
       !['create', 'edit'].includes(request.mode)) {
     refuse('Explicit K40 write confirmation and valid create/edit action required.');
   }
@@ -66,7 +56,6 @@ function findById(users, id) {
 }
 
 async function performDeviceRosterWrite(zk, request) {
-  assertRosterWriteEnabled();
   assertConfirm(request);
   if (!zk || typeof zk.getUsers !== 'function' || typeof zk.setUser !== 'function') {
     refuse('Connected K40 connector cannot safely read and write its roster.', 503);
@@ -131,6 +120,5 @@ async function performDeviceRosterWrite(zk, request) {
 }
 
 module.exports = {
-  CONFIRMATION, assertRosterWriteEnabled, performDeviceRosterWrite,
-  userId, userName, normalizeUsers,
+  performDeviceRosterWrite, userId, userName, normalizeUsers,
 };
