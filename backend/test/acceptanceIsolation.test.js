@@ -106,6 +106,18 @@ test('mock K40 never imports the SDK or dials LAN while it receives device Add/E
   }
 });
 
+test('HTTP acceptance uses the real server in-process with no Windows child spawn', () => {
+  const server = fs.readFileSync(path.join(__dirname, '../src/server.js'), 'utf8');
+  const runner = fs.readFileSync(path.join(__dirname, '../../scripts/run-isolated-ams-api-tests.mjs'), 'utf8');
+  assert.match(server, /AMS_ACCEPTANCE_EMBEDDED === 'true'/);
+  assert.match(server, /if \(!isAcceptanceMode\(\)\)/);
+  assert.match(server, /module\.exports = \{ startServer, server, io \}/);
+  assert.match(runner, /runtime\.startServer\(\)/);
+  assert.match(runner, /127\.0\.0\.1:/);
+  assert.doesNotMatch(runner, /\bspawn\s*\(/);
+  assert.doesNotMatch(runner, /\.listen\s*\(.*0\.0\.0\.0/);
+});
+
 test('isolated server and diagnostic paths cannot fall through to physical K40', () => {
   const server = fs.readFileSync(path.join(__dirname, '../src/server.js'), 'utf8');
   const registry = fs.readFileSync(path.join(__dirname, '../src/services/device/connectors/registry.js'), 'utf8');
