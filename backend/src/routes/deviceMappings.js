@@ -8,8 +8,9 @@ router.put('/devices/:deviceId/mappings/:mappingId', ctrl.updateMapping);
 router.delete('/device-mappings/:id', ctrl.deleteMapping);
 router.get('/devices/:deviceId/unmapped-employees', ctrl.getUnmappedEmployees);
 router.get('/devices/:deviceId/device-users', ctrl.getDeviceUsers);
-router.post('/devices/:deviceId/users', (_req, res) => res.status(405).json({ error: 'Physical K40 user creation is not available from AMS.' }));
-router.put('/devices/:deviceId/users/:deviceUserId', (_req, res) => res.status(405).json({ error: 'Physical K40 user editing is not available from AMS.' }));
+// Explicit K40 administration only; both handlers require opt-in and typed confirmation.
+router.post('/devices/:deviceId/users', ctrl.createPhysicalDeviceUser);
+router.put('/devices/:deviceId/users/:deviceUserId', ctrl.updatePhysicalDeviceUser);
 // This workflow intentionally permits editing the K40 user roster but not
 // deleting physical users or rewriting their attendance/history.
 router.delete('/devices/:deviceId/users/:deviceUserId', (_req, res) => res.status(405).json({
