@@ -276,3 +276,12 @@ git pull --ff-only origin fix/ams-safe-single-user-import-20261013
 Optionally launch actual browser click checks with `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-isolated-ams-acceptance.ps1`; use the printed one-time admin password and never add your real K40 IP/config or import Desktop/Demo backups into the test server. Confirm Add/Edit save warning **Cancel** leaves mock roster unchanged, Confirm changes only mock roster, Employees Edit only local AMS. A click result can be marked PASS only after an operator/browser actually performs it.
 
 **Stop-ship still:** Cross-installation mapping conflicts and K40 biometric-template preservation on actual hardware remain unverified. API/mock tests do not authorize a production rollout or installed Desktop replacement.
+
+
+## 2026-10-14 — Isolated HTTP readiness failure: diagnostic patch, rerun required
+
+The operator's first execution of `scripts/run-isolated-ams-api-tests.mjs` reported only **`FAILED isolated AMS HTTP acceptance: Isolated backend failed to start.`** after a clean `git pull --ff-only` returned "Already up to date". **Zero HTTP acceptance checks passed because the startup readiness probe never succeeded**, and the runner captured no backend stdout/stderr. Do not attribute this failure to the production backend or device itself without diagnostics; no SQLite merge and no physical K40 call was issued.
+
+**Immediate source corrections committed:** Windows OS-temp canonical path checks in `backend/src/config/acceptanceIsolation.js` now tolerate harmless path-letter casing differences (source of the actual failure remains *unproven*); test runner now prints live child stdout/stderr, PID/exit/launch status, detailed failed HTTP health result and progress, with a more generous cold-start window. No relaxation of mock-only connector, unique temporary DB, 127.0.0.1 binding or no-device-auto-connect restrictions.
+
+**Status:** Runtime acceptance is **BLOCKED / DIAGNOSTICS PATCHED**, not PASS. Operator should update branch and rerun `node scripts/run-isolated-ams-api-tests.mjs` once; if it fails again, the improved logs will identify the next exact code path. Old 325/325 source PASS is unaffected; latest source after this patch requires retesting. Continue to forbid physical K40 and original Desktop/Demo DB writes while debugging.
