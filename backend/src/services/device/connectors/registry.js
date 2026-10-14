@@ -1,5 +1,7 @@
 const ZKTecoAdapter = require('./zktecoAdapter');
 const BridgeZKTecoAdapter = require('./bridgeZktecoAdapter');
+const MockZktecoAdapter = require('./mockZktecoAdapter');
+const { assertAcceptanceIsolation, isAcceptanceMode } = require('../../../config/acceptanceIsolation');
 
 const ADAPTER_MAP = {
   'ZKTeco K40 Pro': ZKTecoAdapter,
@@ -19,6 +21,10 @@ function getAdapterClass(modelName) {
 }
 
 function createConnector(deviceConfig) {
+  if (isAcceptanceMode()) {
+    assertAcceptanceIsolation();
+    return new MockZktecoAdapter(deviceConfig);
+  }
   const transport = String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase();
   if (transport === 'bridge') return new BridgeZKTecoAdapter(deviceConfig);
   const AdapterClass = getAdapterClass(deviceConfig.model);
