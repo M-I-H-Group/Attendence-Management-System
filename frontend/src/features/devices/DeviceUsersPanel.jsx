@@ -42,7 +42,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
   const [reconciling, setReconciling] = useState(false);
   const [rosterEditor, setRosterEditor] = useState({ open: false, mode: 'create', user: null });
   const [rosterForm, setRosterForm] = useState({ device_user_id: '', name: '' });
-  const [rosterConfirmation, setRosterConfirmation] = useState('');
+  const [rosterConfirmOpen, setRosterConfirmOpen] = useState(false);
   const [rosterSaving, setRosterSaving] = useState(false);
   const [rosterError, setRosterError] = useState('');
   const loadSequence = useRef(0);
@@ -75,7 +75,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
   function openCreateDeviceUser() {
     setRosterEditor({ open: true, mode: 'create', user: null });
     setRosterForm({ device_user_id: '', name: '' });
-    setRosterConfirmation('');
+    setRosterConfirmOpen(false);
     setRosterError('');
   }
 
@@ -83,19 +83,27 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
     if (!user || user.mapping_status === 'ams_only') return;
     setRosterEditor({ open: true, mode: 'edit', user });
     setRosterForm({ device_user_id: String(user.device_user_id), name: user.name || '' });
-    setRosterConfirmation('');
+    setRosterConfirmOpen(false);
     setRosterError('');
   }
 
-  async function savePhysicalDeviceUser(event) {
+  function requestPhysicalDeviceUserSave(event) {
     event.preventDefault();
-    if (!device?.is_online || rosterConfirmation !== 'WRITE TO K40') return;
+    if (!device?.is_online || rosterSaving || !rosterForm.device_user_id || !rosterForm.name.trim()) return;
+    setRosterError('');
+    // A separate warning is mandatory even though the buttons are available by default.
+    setRosterConfirmOpen(true);
+  }
+
+  async function savePhysicalDeviceUser() {
+    if (!device?.is_online || !rosterConfirmOpen || rosterSaving) return;
+    setRosterConfirmOpen(false);
     setRosterSaving(true);
     setRosterError('');
     try {
       const payload = {
         ...rosterForm,
-        confirmation: 'WRITE TO K40',
+        confirm_device_write: true,
       };
       if (rosterEditor.mode === 'edit') {
         payload.expected_uid = rosterEditor.user?.uid;
@@ -382,44 +390,49 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
         open={rosterEditor.open}
         title={rosterEditor.mode === 'edit' ? 'Edit user on physical K40' : 'Add user to physical K40'}
         subtitle={`Hardware action on ${device.name} (${device.ip_address}). Not an AMS employee edit.`}
-        onClose={() => !rosterSaving && setRosterEditor({ open: false, mode: 'create', user: null })}
+        onClose={() => !rosterSaving && !rosterConfirmOpen && setRosterEditor({ open: false, mode: 'create', user: null })}
         width="max-w-lg"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setRosterEditor({ open: false, mode: 'create', user: null })} disabled={rosterSaving}>Cancel</Button>
+            <Button variant="secondary" onClick={() => setRosterEditor({ open: false, mode: 'create', user: null })} disabled={rosterSaving || rosterConfirmOpen}>Cancel</Button>
             <Button type="submit" form="physicalK40UserForm"
               loading={rosterSaving}
-              disabled={!device.is_online || rosterConfirmation !== 'WRITE TO K40' || !rosterForm.device_user_id || !rosterForm.name.trim()}>
-              {rosterEditor.mode === 'edit' ? 'Write name to K40' : 'Create user on K40'}
+              disabled={!device.is_online || rosterSaving || rosterConfirmOpen || !rosterForm.device_user_id || !rosterForm.name.trim()}>
+              {rosterEditor.mode === 'edit' ? 'Save K40 User' : 'Add K40 User'}
             </Button>
           </>
         }
       >
-        <form id="physicalK40UserForm" onSubmit={savePhysicalDeviceUser} className="space-y-4">
+        <form id="physicalK40UserForm" onSubmit={requestPhysicalDeviceUserSave} className="space-y-4">
           <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" role="alert">
             <strong>Warning: this writes to the physical K40 terminal.</strong>
             <p className="mt-1">This does not edit or create an AMS employee or mapping. K40 user profiles can include a PIN, card and biometric enrollment. Device-side effects depend on the terminal firmware, so a verified backup and authorized operator are required. No physical delete is available.</p>
-            <p className="mt-1">This function is disabled on the server until separately enabled after supervised device testing.</p>
+            <p className="mt-1">When you save, a separate confirmation will appear before any K40 write is attempted.</p>
           </div>
           {rosterError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{rosterError}</p>}
           <Input label="K40 enrollment / User ID *" required
             value={rosterForm.device_user_id}
-            disabled={rosterSaving || rosterEditor.mode === 'edit'}
+            disabled={rosterSaving || rosterConfirmOpen || rosterEditor.mode === 'edit'}
             onChange={(event) => setRosterForm({ ...rosterForm, device_user_id: event.target.value })}
             hint={rosterEditor.mode === 'edit' ? 'The physical user ID and internal UID cannot be changed here.' : 'New physical user ID (1–3000), not an AMS employee code.'}
           />
           <Input label="Name on K40 *" required
-            value={rosterForm.name} disabled={rosterSaving}
+            value={rosterForm.name} disabled={rosterSaving || rosterConfirmOpen}
             onChange={(event) => setRosterForm({ ...rosterForm, name: event.target.value })}
             hint="Maximum 24 characters. Only this name is editable for existing users."
           />
-          <Input label="To confirm the K40 write, type WRITE TO K40 *" required
-            value={rosterConfirmation} disabled={rosterSaving}
-            onChange={(event) => setRosterConfirmation(event.target.value)}
-            hint="This confirmation is not required for ordinary AMS employee edits."
-          />
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={rosterConfirmOpen}
+        title={rosterEditor.mode === 'edit' ? 'Confirm physical K40 user edit' : 'Confirm physical K40 user creation'}
+        message={`WARNING: This writes directly to K40 ${device.name} (${device.ip_address}). ${rosterEditor.mode === 'edit' ? 'Change the existing device user name' : 'Create a new user on the device'} for ID ${rosterForm.device_user_id} (${rosterForm.name.trim()}). This does NOT edit AMS employees or mappings. A K40 firmware write might affect fingerprint enrollment, PIN or card data, so back up the device and verify the exact user first. Continue?`}
+        confirmLabel={rosterEditor.mode === 'edit' ? 'Confirm K40 Edit' : 'Confirm K40 Add'}
+        confirmColor="red"
+        onConfirm={savePhysicalDeviceUser}
+        onCancel={() => !rosterSaving && setRosterConfirmOpen(false)}
+      />
 
       <DeviceBulkImportModal open={showBulkImport} device={device}
         onClose={() => setShowBulkImport(false)}
