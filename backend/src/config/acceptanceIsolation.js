@@ -9,7 +9,12 @@ function isAcceptanceMode() {
 }
 
 function assertAcceptanceIsolation() {
-  if (!isAcceptanceMode()) return false;
+  if (!isAcceptanceMode()) {
+    if (process.env.DEVICE_TRANSPORT === 'mock') {
+      throw new Error('Mock K40 transport requires verified AMS acceptance isolation.');
+    }
+    return false;
+  }
 
   const rootRaw = process.env.AMS_ACCEPTANCE_ROOT;
   const dbRaw = process.env.AMS_DB_PATH;
