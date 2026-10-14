@@ -13,6 +13,8 @@ const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const root = mkdtempSync(join(tmpdir(), 'ams-acceptance-isolated-'));
 const password = randomBytes(32).toString('base64url');
 let child, port, cookie = '', logs = '';
+let spawnError = null;
+let lastHealthError = 'No HTTP readiness response yet';
 let passed = 0;
 
 async function getFreePort() {
@@ -38,17 +40,32 @@ function check(label, condition) {
 }
 
 async function waitForReady() {
-  for (let i = 0; i < 120; i++) {
-    if (child.exitCode !== null) throw new Error('Backend exited before ready. ' + logs.slice(-2400));
+  // Real Windows machines may perform antivirus scans during first Node loads;
+  // print actionable errors rather than a blank startup failure.
+  for (let i = 0; i < 150; i++) {
+    if (spawnError) throw new Error('Could not spawn temporary backend: ' + spawnError.message);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error('Temporary backend exited: code=' + child.exitCode +
+        ', signal=' + child.signalCode + '. ' + logs.slice(-4000));
+    }
     try {
       const response = await fetch('http://127.0.0.1:' + port + '/api/health', {
-        signal: AbortSignal.timeout(500),
+        signal: AbortSignal.timeout(1000),
       });
       if (response.ok) return;
-    } catch (_) {}
-    await new Promise(resolve => setTimeout(resolve, 150));
+      lastHealthError = 'Health endpoint returned HTTP ' + response.status;
+    } catch (error) {
+      lastHealthError = error?.cause?.message || error.message;
+    }
+    if ((i + 1) % 25 === 0) {
+      console.log('Waiting for isolated backend: attempt ' + (i + 1) +
+        '/150; latest health response: ' + lastHealthError);
+    }
+    await new Promise(resolve => setTimeout(resolve, 200));
   }
-  throw new Error('Isolated backend failed to start. ' + logs.slice(-2400));
+  throw new Error('Isolated backend readiness timeout. Last health result: ' + lastHealthError +
+    '; exited=' + child.exitCode + '; signal=' + child.signalCode +
+    '; latest backend logs: ' + (logs.slice(-4000) || '[no child output]'));
 }
 
 async function call(method, route, body, auth = true) {
@@ -83,15 +100,27 @@ try {
     AUTH_ADMIN_PASSWORD: password,
   };
 
+  console.log('Starting isolated mock AMS HTTP service: Node ' + process.version +
+    ', temporary SQLite under OS temp, 127.0.0.1:' + port + '.');
   child = spawn(process.execPath, [join(repo, 'backend', 'src', 'server.js')], {
     cwd: repo,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  child.on('error', error => {
+    spawnError = error;
+    console.error('Isolated backend process launch error:', error.message);
+  });
+  child.on('exit', (code, signal) => {
+    if (code !== 0 || signal) console.error('Isolated backend stopped: code=' + code + ', signal=' + signal);
+  });
   for (const stream of [child.stdout, child.stderr]) {
     stream.on('data', buffer => {
-      logs = (logs + String(buffer)).slice(-16000);
+      const value = String(buffer);
+      logs = (logs + value).slice(-16000);
+      // Show the startup problem at the moment it happens on Windows.
+      process.stdout.write('[isolated backend] ' + value);
     });
   }
 
