@@ -13,6 +13,7 @@ const Attendance = lazy(() => import('./pages/Attendance'));
 const Holidays = lazy(() => import('./pages/Holidays'));
 const Leaves = lazy(() => import('./pages/Leaves'));
 const Devices = lazy(() => import('./pages/Devices'));
+const DeviceDataTransfer = lazy(() => import('./pages/DeviceDataTransfer'));
 const MonthlySummary = lazy(() => import('./pages/MonthlySummary'));
 const Punctuality = lazy(() => import('./pages/Punctuality'));
 const Settings = lazy(() => import('./pages/Settings'));
@@ -32,6 +33,7 @@ function AuthenticatedRoutes() {
           <Route path="/leaves" element={<Leaves />} />
           <Route path="/devices" element={<Devices />} />
           <Route path="/devices/:deviceId" element={<Devices />} />
+          <Route path="/device-data-transfer" element={<DeviceDataTransfer />} />
           <Route path="/settings" element={<Settings />} />
         </Route>
       </Routes>

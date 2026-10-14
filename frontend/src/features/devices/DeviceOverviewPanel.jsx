@@ -13,11 +13,12 @@ function displayValue(value) {
   return String(value);
 }
 
-export default function DeviceOverviewPanel({ device, onError, embedded = false }) {
+export default function DeviceOverviewPanel({ device, onError, embedded = false, pullInProgress = false }) {
   const [info, setInfo] = useState(null);
   const [loading, setLoading] = useState(false);
 
   async function loadInfo() {
+    if (pullInProgress) return;
     if (!device?.id || !device?.is_online) {
       setInfo(null);
       return;
@@ -36,9 +37,27 @@ export default function DeviceOverviewPanel({ device, onError, embedded = false 
   useEffect(() => {
     loadInfo();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [device?.id, device?.is_online]);
+  }, [device?.id, device?.is_online, pullInProgress]);
 
   if (!device) return null;
+
+  if (pullInProgress) {
+    return (
+      <section className={embedded ? 'overflow-hidden' : 'card overflow-hidden'}>
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">Device Overview</h3>
+            <p className="card-subtitle">{device.name} · {device.ip_address}:{device.port}</p>
+          </div>
+          <Badge variant="yellow" dot>Pulling logs...</Badge>
+        </div>
+        <p className="p-5 text-sm text-slate-600">
+          AMS has temporarily paused the normal K40 session to read attendance history.
+          The managed connection will be restored when the pull finishes.
+        </p>
+      </section>
+    );
+  }
 
   if (!device.is_online) {
     return (

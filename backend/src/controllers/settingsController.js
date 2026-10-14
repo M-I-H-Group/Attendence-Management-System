@@ -1,6 +1,7 @@
 const settingsRepository = require('../repositories/settingsRepository');
 const { DEFAULT_SETTINGS, SETTINGS_META, SETTINGS_GROUPS, loadSettings } = require('../services/settings');
 const { syncOrg } = require('../services/sandwichSync');
+const { validateSettingsUpdate } = require('../services/validateSettings');
 
 const SANDWICH_SENSITIVE_KEYS = new Set([
   'sandwich_leave_enabled',
@@ -23,12 +24,9 @@ async function getSettings(req, res) {
 
 async function updateSettings(req, res) {
   try {
-    const updates = req.body;
-    const allowed = Object.keys(DEFAULT_SETTINGS);
-    const filtered = {};
-    for (const [key, value] of Object.entries(updates)) {
-      if (allowed.includes(key)) filtered[key] = value;
-    }
+    const validation = validateSettingsUpdate(req.body);
+    if (!validation.valid) return res.status(400).json({ error: validation.error });
+    const filtered = validation.values;
 
     const affectsSandwich = Object.keys(filtered).some(k => SANDWICH_SENSITIVE_KEYS.has(k));
 

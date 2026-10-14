@@ -1,6 +1,7 @@
 const mappingService = require('../services/device/deviceMapping');
 const deviceRepository = require('../repositories/deviceRepository');
 const deviceUserService = require('../services/device/deviceUserService');
+const { isAcceptanceMode } = require('../config/acceptanceIsolation');
 
 async function assertDeviceAccess(req, res, deviceId) {
   const device = await deviceRepository.findById(deviceId);
@@ -64,7 +65,7 @@ async function deleteMapping(req, res) {
     const { id } = req.params;
     const deleted = await mappingService.removeMapping(id, null);
     if (!deleted) return res.status(404).json({ error: 'Mapping not found.' });
-    res.json({ message: 'Mapping deleted successfully' });
+    res.json({ message: 'AMS mapping unlinked. Physical K40 user and past attendance are preserved; future punches may require a new employee link.' });
   } catch (error) {
     console.error('Delete mapping error:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -84,24 +85,6 @@ async function getUnmappedEmployees(req, res) {
   }
 }
 
-async function syncEmployee(req, res) {
-  try {
-    const { deviceId, employeeId } = req.params;
-    const device = await assertDeviceAccess(req, res, deviceId);
-    if (!device) return;
-    const employeeRepository = require('../repositories/employeeRepository');
-    const empId = parseInt(employeeId, 10);
-    if (!empId || !(await employeeRepository.findById(empId))) {
-      return res.status(404).json({ error: 'Employee not found.' });
-    }
-    const result = await mappingService.syncEmployeeToDevice(deviceId, empId);
-    res.json(result);
-  } catch (error) {
-    console.error('Sync employee error:', error);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-}
-
 async function getDeviceUsers(req, res) {
   try {
     const { deviceId } = req.params;
@@ -117,59 +100,49 @@ async function getDeviceUsers(req, res) {
 
 
 
-async function createDeviceUser(req, res) {
+// Explicit hardware administration, never invoked by AMS employee edits.
+async function createPhysicalDeviceUser(req, res) {
   try {
-    const { deviceId } = req.params;
-    const device = await assertDeviceAccess(req, res, deviceId);
-    if (!device) return;
-    const user = await deviceUserService.createDeviceUser(deviceId, req.body || {});
-    res.status(201).json({ message: 'Device user created and verified.', user });
-  } catch (error) {
-    console.error('Create device user error:', error);
-    res.status(error.statusCode || 500).json({
-      error: error.message || 'Unable to create device user.',
-      details: error.details || undefined,
-    });
-  }
-}
-
-
-async function updateDeviceUser(req, res) {
-  try {
-    const { deviceId, deviceUserId } = req.params;
-    const device = await assertDeviceAccess(req, res, deviceId);
-    if (!device) return;
-    const user = await deviceUserService.updateDeviceUser(deviceId, deviceUserId, req.body || {});
-    res.json({ message: 'Device user updated and verified.', user });
-  } catch (error) {
-    console.error('Update device user error:', error);
-    res.status(error.statusCode || 500).json({
-      error: error.message || 'Unable to update device user.',
-      details: error.details || undefined,
-    });
-  }
-}
-
-
-async function deleteDeviceUser(req, res) {
-  try {
-    const { deviceId, deviceUserId } = req.params;
-    const device = await assertDeviceAccess(req, res, deviceId);
-    if (!device) return;
-    const removeMapping = req.query.remove_mapping === 'true';
-    const result = await deviceUserService.deleteDeviceUser(deviceId, deviceUserId, { removeMapping });
-    res.json({
-      message: removeMapping
-        ? 'Device user deleted and mapping removed.'
-        : 'Device user deleted. AMS employee and mapping were preserved.',
+    if (!await assertDeviceAccess(req, res, req.params.deviceId)) return;
+    const result = await deviceUserService.writePhysicalDeviceUser(
+      req.params.deviceId, 'create', req.body || {}
+    );
+    return res.status(201).json({
+      message: isAcceptanceMode()
+        ? 'SIMULATED ONLY: user created on mock K40. AMS employee/mapping unchanged.'
+        : 'Physical K40 user created and re-read. AMS employee/mapping unchanged.',
       result,
     });
   } catch (error) {
-    console.error('Delete device user error:', error);
-    res.status(error.statusCode || 500).json({ error: error.message || 'Unable to delete device user.' });
+    return res.status(error.statusCode || 503).json({
+      code: error.code || 'DEVICE_ROSTER_WRITE_FAILED',
+      error: error.message || 'Could not safely create the K40 user.',
+    });
   }
 }
 
+async function updatePhysicalDeviceUser(req, res) {
+  try {
+    if (!await assertDeviceAccess(req, res, req.params.deviceId)) return;
+    const result = await deviceUserService.writePhysicalDeviceUser(
+      req.params.deviceId, 'edit', {
+        ...req.body,
+        device_user_id: req.params.deviceUserId,
+      }
+    );
+    return res.json({
+      message: isAcceptanceMode()
+        ? 'SIMULATED ONLY: user name changed on mock K40. AMS employee/mapping unchanged.'
+        : 'Physical K40 user name updated and re-read. AMS employee/mapping unchanged.',
+      result,
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 503).json({
+      code: error.code || 'DEVICE_ROSTER_WRITE_FAILED',
+      error: error.message || 'Could not safely edit the K40 user.',
+    });
+  }
+}
 
 async function linkDeviceUser(req, res) {
   try {
@@ -227,33 +200,47 @@ async function reconcileDeviceUsers(req, res) {
   }
 }
 
+async function previewBulkDeviceUsers(req, res) {
+  try {
+    const { deviceId } = req.params;
+    if (!await assertDeviceAccess(req, res, deviceId)) return;
+    const preview = await deviceUserService.bulkImportPreview(deviceId);
+    return res.json({ preview });
+  } catch (error) {
+    console.error('Bulk device user preview error:', error.message);
+    return res.status(error.statusCode || 503).json({
+      code: error.code || 'BULK_PREVIEW_FAILED', error: error.message,
+    });
+  }
+}
+
+async function bulkImportDeviceUsers(req, res) {
+  try {
+    const { deviceId } = req.params;
+    if (!await assertDeviceAccess(req, res, deviceId)) return;
+    const result = await deviceUserService.bulkImportUsers(deviceId, req.body || {});
+    return res.json(result);
+  } catch (error) {
+    console.error('Bulk device user import error:', error.message);
+    return res.status(error.statusCode || 409).json({
+      code: error.code || 'BULK_IMPORT_FAILED', error: error.message,
+    });
+  }
+}
+
 async function importDeviceUsers(req, res) {
   try {
     const { deviceId } = req.params;
     const device = await assertDeviceAccess(req, res, deviceId);
     if (!device) return;
-    const result = await mappingService.importDeviceUsersAsEmployees(deviceId, null);
-    if (!result.success) {
-      return res.status(400).json({ error: result.error });
-    }
-    res.json(result);
+    return res.status(410).json({
+      code: 'BULK_PREVIEW_REQUIRED',
+      error: 'This legacy bulk-import route is disabled. Preview device users and confirm selected employees using /import-users/preview and /import-users/bulk.',
+    });
   } catch (error) {
     console.error('Import device users error:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 }
 
-async function syncAllEmployees(req, res) {
-  try {
-    const { deviceId } = req.params;
-    const device = await assertDeviceAccess(req, res, deviceId);
-    if (!device) return;
-    const results = await mappingService.syncAllEmployeesToDevice(deviceId, null);
-    res.json({ results });
-  } catch (error) {
-    console.error('Sync all employees error:', error);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-}
-
-module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, syncEmployee, getDeviceUsers, createDeviceUser, updateDeviceUser, deleteDeviceUser, linkDeviceUser, unlinkDeviceUser, importSingleDeviceUser, reconcileDeviceUsers, importDeviceUsers, syncAllEmployees };
+module.exports = { listMappings, createMapping, updateMapping, deleteMapping, getUnmappedEmployees, getDeviceUsers, createPhysicalDeviceUser, updatePhysicalDeviceUser, linkDeviceUser, unlinkDeviceUser, importSingleDeviceUser, reconcileDeviceUsers, importDeviceUsers, previewBulkDeviceUsers, bulkImportDeviceUsers };

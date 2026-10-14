@@ -1,6 +1,14 @@
 const DeviceConnector = require('./baseConnector');
 const bridgeHub = require('../bridgeHub');
 
+// The physical K40 connector may spend up to DEVICE_PULL_TIMEOUT_SECONDS on
+// each of two read attempts. The WSS request must not expire after only 45s.
+function bridgeAttendanceReadTimeoutMs(value = process.env.DEVICE_PULL_TIMEOUT_SECONDS) {
+  const parsed = Number.parseInt(value || '180', 10);
+  const seconds = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 30), 600) : 180;
+  return seconds * 2000 + 25000;
+}
+
 class BridgeZKTecoAdapter extends DeviceConnector {
   constructor(config) {
     super(config);
@@ -50,13 +58,13 @@ class BridgeZKTecoAdapter extends DeviceConnector {
   }
 
   async pullAttendanceLogs(onProgress) {
-    const records = await bridgeHub.command('pullAttendanceLogs', this.config, {}, 45000);
+    const records = await bridgeHub.command('pullAttendanceLogs', this.config, {}, bridgeAttendanceReadTimeoutMs());
     if (onProgress) onProgress({ fetched: records.length, total: records.length });
     return records;
   }
 
   async pullAttendanceLogsFresh(onProgress) {
-    const records = await bridgeHub.command('pullAttendanceLogsFresh', this.config, {}, 45000);
+    const records = await bridgeHub.command('pullAttendanceLogsFresh', this.config, {}, bridgeAttendanceReadTimeoutMs());
     if (onProgress) onProgress({ fetched: records.length, total: records.length });
     return records;
   }
@@ -87,29 +95,22 @@ class BridgeZKTecoAdapter extends DeviceConnector {
     }
   }
 
-  async setDeviceUser(uid, userId, name, password, role = 0, cardNo = 0) {
-    return bridgeHub.command('setDeviceUser', this.config, { uid, userId, name, password, role, cardNo }, 20000);
-  }
-
-  async deleteDeviceUser(uid) {
-    return bridgeHub.command('deleteDeviceUser', this.config, { uid }, 20000);
-  }
-
   async getDeviceUsers() {
     return bridgeHub.command('getDeviceUsers', this.config, {}, 30000);
+  }
+
+  async setDeviceUser(request) {
+    if (!this.connected) throw new Error('Device must already be connected before an explicit roster write.');
+    return bridgeHub.command('setDeviceUser', this.config, request, 45000);
   }
 
   async getDeviceInfo() {
     return bridgeHub.command('getDeviceInfo', this.config, {}, 20000);
   }
 
-  async restartDevice() {
-    return bridgeHub.command('restartDevice', this.config, {}, 15000);
-  }
 
-  async clearAttendanceLog() {
-    return bridgeHub.command('clearAttendanceLog', this.config, {}, 20000);
-  }
+
 }
 
 module.exports = BridgeZKTecoAdapter;
+module.exports.bridgeAttendanceReadTimeoutMs = bridgeAttendanceReadTimeoutMs;

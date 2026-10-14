@@ -1,8 +1,79 @@
 import { io } from 'socket.io-client';
 
 let socket = null;
+let desktopBridgeReady = false;
+const desktopHandlers = new Map();
+
+function isDesktopRuntime() {
+  return typeof window !== 'undefined' && !!window.amsDesktop?.isDesktop;
+}
+
+function emitDesktopEvent(event, data) {
+  const handlers = desktopHandlers.get(event);
+  if (!handlers) return;
+  for (const handler of handlers) {
+    try { handler(data); } catch (error) {
+      console.error('[Desktop Events] Handler failed:', error);
+    }
+  }
+}
+
+function createDesktopSocket() {
+  return {
+    connected: true,
+    on(event, handler) {
+      if (!desktopHandlers.has(event)) desktopHandlers.set(event, new Set());
+      desktopHandlers.get(event).add(handler);
+      return this;
+    },
+    off(event, handler) {
+      const handlers = desktopHandlers.get(event);
+      if (!handlers) return this;
+      if (handler) handlers.delete(handler);
+      else handlers.clear();
+      if (handlers.size === 0) desktopHandlers.delete(event);
+      return this;
+    },
+    connect() {
+      this.connected = true;
+      return this;
+    },
+    disconnect() {
+      this.connected = false;
+      return this;
+    },
+  };
+}
+
+function ensureDesktopEventBridge() {
+  if (desktopBridgeReady || !window.amsDesktop?.onEvent) return;
+  desktopBridgeReady = true;
+
+  window.amsDesktop.onEvent((payload) => {
+    if (!payload?.event) return;
+    emitDesktopEvent(payload.event, payload.data);
+  });
+
+  window.amsDesktop.getDeviceStatuses?.().then((statuses) => {
+    for (const [deviceId, state] of Object.entries(statuses || {})) {
+      emitDesktopEvent('device:status', {
+        deviceId: Number(deviceId),
+        deviceName: state?.deviceName || null,
+        status: state?.status || 'disconnected',
+        error: state?.lastError || null,
+      });
+    }
+  }).catch(() => {});
+}
 
 export function connectSocket() {
+  if (isDesktopRuntime()) {
+    if (!socket) socket = createDesktopSocket();
+    socket.connect();
+    ensureDesktopEventBridge();
+    return socket;
+  }
+
   if (socket) {
     if (!socket.connected) socket.connect();
     return socket;
@@ -39,10 +110,15 @@ export function getSocket() {
 }
 
 export function disconnectSocket() {
-  if (socket) {
-    socket.disconnect();
-    socket = null;
+  if (!socket) return;
+  socket.disconnect();
+
+  if (isDesktopRuntime()) {
+    desktopHandlers.clear();
+    window.amsDesktop?.clearEventListener?.();
+    desktopBridgeReady = false;
   }
+  socket = null;
 }
 
 export default { connectSocket, getSocket, disconnectSocket };

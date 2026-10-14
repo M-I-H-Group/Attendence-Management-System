@@ -2,6 +2,7 @@ const { getDb } = require('../config/database');
 function db() { return getDb(); }
 const attendanceRepository = require('../repositories/attendanceRepository');
 const attendanceAuditRepository = require('../repositories/attendanceAuditRepository');
+const changeRepository = require('../repositories/attendanceChangeRepository');
 const employeeRepository = require('../repositories/employeeRepository');
 const deviceRepository = require('../repositories/deviceRepository');
 const { getCachedSettings, todayInTimezone } = require('../services/settings');
@@ -21,6 +22,11 @@ const {
 const { buildDaySummary } = require('../services/attendanceDayService');
 const { isPresentLike } = require('../services/dayStatus');
 const { normalizePagination, paginationMeta } = require('../services/pagination');
+const {
+  getFormattedAttendance,
+  saveFormattedSelection,
+  releaseAttendanceRecordSelection,
+} = require('../services/formattedAttendanceService');
 
 async function resyncEmployee(employeeId, anchorStart, anchorEnd) {
   try { await syncEmployee(employeeId, { anchorStart, anchorEnd }); } catch (err) { console.error('Sandwich resync failed:', err.message); }
@@ -39,6 +45,75 @@ function nextDay(dateStr) {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(y, m - 1, d + 1);
   return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+}
+
+async function getFormattedAttendanceTable(req, res) {
+  try {
+    const { from, to, employee_id, department_id, sort_by, sort_dir } = req.query;
+    const payload = getFormattedAttendance({
+      from,
+      to,
+      employeeId: employee_id ? Number(employee_id) : null,
+      departmentId: department_id ? Number(department_id) : null,
+      sortBy: sort_by,
+      sortDir: sort_dir,
+    });
+    res.json(payload);
+  } catch (error) {
+    console.error('Formatted attendance error:', error);
+    res.status(error.statusCode || 500).json({ error: error.message || 'Internal server error' });
+  }
+}
+
+async function putFormattedAttendanceSelection(req, res) {
+  try {
+    const employeeId = Number(req.body?.employee_id);
+    const date = String(req.body?.date || '');
+    if (!Number.isSafeInteger(employeeId) || employeeId <= 0) {
+      return res.status(400).json({ error: 'A valid employee_id is required.' });
+    }
+
+    const record = saveFormattedSelection({
+      employeeId,
+      date,
+      values: {
+        check_in: req.body?.check_in,
+        out1: req.body?.out1,
+        in2: req.body?.in2,
+        out2: req.body?.out2,
+      },
+      actor: auditActor(req),
+    });
+
+    res.json({ message: 'Attendance mapping saved', record });
+  } catch (error) {
+    console.error('Formatted attendance selection error:', error);
+    res.status(error.statusCode || 500).json({ error: error.message || 'Internal server error' });
+  }
+}
+
+async function getAttendanceRecordHistory(req, res) {
+  try {
+    const result = changeRepository.listByRecord(req.params.id, {
+      page: req.query.page,
+      limit: req.query.limit,
+    });
+    res.json(result);
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Unable to load attendance history.' });
+  }
+}
+
+async function getAttendanceEmployeeDayHistory(req, res) {
+  try {
+    const result = changeRepository.listByEmployeeDate(req.params.employee_id, req.params.date, {
+      page: req.query.page,
+      limit: req.query.limit,
+    });
+    res.json(result);
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Unable to load attendance history.' });
+  }
 }
 
 async function listAttendance(req, res) {
@@ -183,12 +258,31 @@ async function setDayStatus(req, res) {
     const employee = employeeRepository.findById(employeeId);
     if (!employee) return res.status(404).json({ error: 'Employee not found.' });
 
-    if (status) {
-      db().prepare(`INSERT INTO attendance_day_status (employee_id, date, status, note) VALUES (?, ?, ?, ?)
-        ON CONFLICT(employee_id, date) DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = datetime('now')`
-      ).run(employeeId, date, status, note);
-    } else {
-      db().prepare('DELETE FROM attendance_day_status WHERE employee_id = ? AND date = ?').run(employeeId, date);
+    const before = db().prepare('SELECT * FROM attendance_day_status WHERE employee_id = ? AND date = ?').get(employeeId, date) || null;
+    if ((before?.status ?? null) === status && (before?.note ?? null) === (status ? note : null)) {
+      return res.json({ message: 'Day status unchanged' });
+    }
+
+    db().exec('BEGIN');
+    try {
+      if (status) {
+        db().prepare(`INSERT INTO attendance_day_status (employee_id, date, status, note) VALUES (?, ?, ?, ?)
+          ON CONFLICT(employee_id, date) DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = datetime('now')`
+        ).run(employeeId, date, status, note);
+      } else {
+        db().prepare('DELETE FROM attendance_day_status WHERE employee_id = ? AND date = ?').run(employeeId, date);
+      }
+      const after = db().prepare('SELECT * FROM attendance_day_status WHERE employee_id = ? AND date = ?').get(employeeId, date) || null;
+      changeRepository.appendEvent({
+        entityType: 'day_status', entityKey: `day:${employeeId}:${date}`,
+        employeeId, action: before ? (after ? 'update' : 'clear') : 'set',
+        reason: note?.trim().slice(0, 500) || (status ? `Day status set to ${status}` : 'Day status correction cleared'),
+        before, after, metadata: { source: 'attendance-api' }, actor: auditActor(req),
+      });
+      db().exec('COMMIT');
+    } catch (error) {
+      try { db().exec('ROLLBACK'); } catch (_) {}
+      throw error;
     }
 
     await resyncEmployee(employeeId, date, date);
@@ -212,10 +306,29 @@ async function addAttendance(req, res) {
       return res.status(409).json({ error: 'Duplicate attendance record.' });
     }
 
-    const result = attendanceRepository.create(value);
-    if (result.changes === 0) return res.status(409).json({ error: 'Duplicate attendance record.' });
+    const reason = normalizeOverrideReason(req.body?.override_reason);
+    if (!reason.valid) return res.status(400).json({ error: reason.error });
 
-    const rec = attendanceRepository.findById(result.lastInsertRowid);
+    let rec;
+    db().exec('BEGIN');
+    try {
+      const result = attendanceRepository.create(value);
+      if (result.changes === 0) {
+        db().exec('ROLLBACK');
+        return res.status(409).json({ error: 'Duplicate attendance record.' });
+      }
+      rec = attendanceRepository.findById(result.lastInsertRowid);
+      changeRepository.appendEvent({
+        entityType: 'attendance_record', entityKey: `record:${rec.id}`,
+        employeeId: value.employee_id, recordId: rec.id, action: 'create',
+        reason: reason.value, after: attendanceAuditRepository.snapshot(rec),
+        metadata: { source: 'manual', bulk: false }, actor: auditActor(req),
+      });
+      db().exec('COMMIT');
+    } catch (error) {
+      try { db().exec('ROLLBACK'); } catch (_) {}
+      throw error;
+    }
     emitEvent('attendance:new', buildAttendanceSocketPayload(rec));
     const day = value.check_time.slice(0, 10);
     await resyncEmployee(value.employee_id, day, day);
@@ -265,6 +378,11 @@ async function updateAttendance(req, res) {
         metadata: { source: 'attendance-api' },
         actor: auditActor(req),
       });
+      const oldDay = String(existing.check_time).split(' ')[0].split('T')[0];
+      const newDay = String(nextCheckTime).split(' ')[0].split('T')[0];
+      if (oldDay !== newDay || existing.check_type !== nextCheckType) {
+        releaseAttendanceRecordSelection(id, auditActor(req));
+      }
       db().exec('COMMIT');
     } catch (error) {
       try { db().exec('ROLLBACK'); } catch (_) {}
@@ -306,6 +424,7 @@ async function deleteAttendance(req, res) {
         actor: auditActor(req),
       });
       attendanceRepository.remove(id);
+      releaseAttendanceRecordSelection(id, auditActor(req));
       db().exec('COMMIT');
     } catch (error) {
       try { db().exec('ROLLBACK'); } catch (_) {}
@@ -334,7 +453,17 @@ async function bulkMarkAttendance(req, res) {
       }
     }
 
-    const inserted = attendanceRepository.bulkInsertManual(rows, notes);
+    const reason = normalizeOverrideReason(req.body?.override_reason);
+    if (!reason.valid) return res.status(400).json({ error: reason.error });
+    const inserted = attendanceRepository.bulkInsertManual(rows, notes, (recordId) => {
+      const record = attendanceRepository.findById(recordId);
+      changeRepository.appendEvent({
+        entityType: 'attendance_record', entityKey: `record:${recordId}`,
+        employeeId: record.employee_id, recordId, action: 'create',
+        reason: reason.value, after: attendanceAuditRepository.snapshot(record),
+        metadata: { source: 'manual', bulk: true }, actor: auditActor(req),
+      });
+    });
     await Promise.all(employee_ids.map((employeeId) => resyncEmployee(employeeId, date, date)));
     res.json({
       message: `${inserted} records created`,
@@ -386,6 +515,7 @@ async function bulkDeleteAttendance(req, res) {
           actor: auditActor(req),
         });
         attendanceRepository.remove(record.id);
+        releaseAttendanceRecordSelection(record.id, auditActor(req));
         const day = String(record.check_time).split(' ')[0].split('T')[0];
         affected.add(`${record.employee_id}|${day}`);
       }
@@ -455,8 +585,11 @@ async function syncFromDevice(req, res) {
 }
 
 module.exports = {
+  getFormattedAttendanceTable,
+  putFormattedAttendanceSelection,
   listAttendance, getDailySummary, getPunctualitySummary,
-  listDayStatuses, setDayStatus, addAttendance, updateAttendance,
+  listDayStatuses, setDayStatus, getAttendanceRecordHistory, getAttendanceEmployeeDayHistory,
+  addAttendance, updateAttendance,
   deleteAttendance, bulkMarkAttendance, bulkDeleteAttendance,
   getDailyStats, syncFromDevice,
 };

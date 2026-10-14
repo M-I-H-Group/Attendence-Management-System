@@ -2,6 +2,7 @@ const ZKTecoDevice = require('./zkteco');
 const { isValidIp } = require('../../utils/validate');
 const connectionManager = require('./connectionManager');
 const bridgeHub = require('./bridgeHub');
+const { isAcceptanceMode, assertAcceptanceIsolation } = require('../../config/acceptanceIsolation');
 
 function normalizePort(value) {
   const port = Number.parseInt(value ?? 4370, 10);
@@ -26,6 +27,13 @@ function managedConnectionTestResult(status) {
 async function testConnection({ ip_address, port = 4370, timeoutMs = 5000 }) {
   if (!isValidIp(ip_address)) throw new Error('Invalid IP address format.');
   const normalizedPort = normalizePort(port);
+  if (!isAcceptanceMode() && String(process.env.DEVICE_TRANSPORT || '').toLowerCase() === 'mock') {
+    throw new Error('Mock K40 transport requires verified AMS acceptance isolation.');
+  }
+  if (isAcceptanceMode()) {
+    assertAcceptanceIsolation();
+    return { reachable: true, handshake: true, simulated: true, ip_address, port: normalizedPort, session_id: 1, latency_ms: 0 };
+  }
 
   if (String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase() === 'bridge') {
     return bridgeHub.command(
@@ -61,7 +69,7 @@ async function testConnection({ ip_address, port = 4370, timeoutMs = 5000 }) {
 async function getDeviceInformation(deviceId, config) {
   const connector = await connectionManager.ensureConnected(deviceId, config);
   const info = await connector.getDeviceInfo();
-  const transport = String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase();
+  const transport = isAcceptanceMode() ? 'mock' : String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase();
   return {
     ...info,
     transport,

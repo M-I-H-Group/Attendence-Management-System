@@ -119,14 +119,23 @@ class DatabaseWrapper {
     const isRollback = /^ROLLBACK(?:\s|;|$)/i.test(statement);
 
     this._db.run(sql);
-    this._dirty = true;
 
     if (isBegin) {
       this._transactionDepth += 1;
       return;
     }
 
-    if (isCommit || isRollback) {
+    if (isRollback) {
+      this._transactionDepth = Math.max(0, this._transactionDepth - 1);
+      // Rollback reverts all in-transaction changes; nothing new to persist.
+      // Pre-existing dirty state (from before BEGIN) is still picked up by
+      // the autosave timer, so we don't touch _dirty here.
+      return;
+    }
+
+    this._dirty = true;
+
+    if (isCommit) {
       this._transactionDepth = Math.max(0, this._transactionDepth - 1);
       this._persistIfCommitted();
       return;
@@ -210,4 +219,4 @@ process.on('exit', () => { if (wrapper) wrapper.save(); });
 process.on('SIGINT', () => { if (wrapper) wrapper.save(); process.exit(0); });
 process.on('SIGTERM', () => { if (wrapper) wrapper.save(); process.exit(0); });
 
-module.exports = { initDatabase, getDb, saveDatabase, testConnection };
+module.exports = { initDatabase, getDb, saveDatabase, testConnection, getDatabasePath: () => dbPath };

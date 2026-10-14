@@ -1,4 +1,5 @@
 const { getDb } = require('../config/database');
+const { ExcelJS, safeExcelCell, completePageMargins, requireExcelFormat, sendExcelWorkbook } = require('../services/excelExport');
 function db() { return getDb(); }
 const employeeRepository = require('../repositories/employeeRepository');
 const { getCachedSettings, getShiftStartHour, getShiftStartMinute, isWeekend, getEmployeeShift, getPunchSessionPolicy, getDuplicatePunchGapMs, isBs, getSandwichPolicy, todayInTimezone } = require('../services/settings');
@@ -8,6 +9,11 @@ const { adToBs, bsMonthRange, bsMonthName } = require('../utils/bikramSambat');
 const { classifyDay, STATUS_LABELS } = require('../services/dayStatus');
 const { buildAttendancePeriod, sessionTimes } = require('../services/attendancePeriodService');
 const { effectiveJoinDate } = require('../services/employeeEligibility');
+const {
+  getFormattedAttendance,
+  FORMATTED_EXPORT_HEADERS,
+  projectFormattedAttendanceRow,
+} = require('../services/formattedAttendanceService');
 const { daySpan } = require('../services/pagination');
 
 // Resolve the inclusive AD date range for a requested year/month, honoring the
@@ -222,7 +228,11 @@ async function getMonthlySummary(req, res) {
     }
 
     const rangeCheck = validateReportRange(startDate, endDate);
-    if (!rangeCheck.valid) return res.status(400).json({ error: rangeCheck.error });
+    if (!rangeCheck.valid) return res.status(400).json({
+      error: all === '1'
+        ? `All dates covers ${effectiveStartDate} to ${effectiveEndDate}. ${rangeCheck.error} Select a custom date range to export older history in parts.`
+        : rangeCheck.error,
+    });
     const volumeCheck = validateReportVolume(startDate, endDate, { department_id });
     if (!volumeCheck.valid) return res.status(413).json({ error: volumeCheck.error });
 
@@ -360,7 +370,7 @@ function addDataRow(ws, rowNum, data, colWidths) {
   const row = ws.getRow(rowNum);
   data.forEach((val, i) => {
     const cell = row.getCell(i + 1);
-    cell.value = val != null ? val : '';
+    cell.value = safeExcelCell(val);
     cell.font = { size: 10, name: 'Calibri' };
     cell.alignment = { vertical: 'middle', horizontal: typeof val === 'number' ? 'right' : 'left', wrapText: true };
     cell.border = {
@@ -384,15 +394,38 @@ function setColWidths(ws, widths) {
   });
 }
 
+function findAllPunchExportBounds({ employee_id, department_id } = {}) {
+  let sql = `SELECT MIN(SUBSTR(ar.check_time, 1, 10)) AS min_date,
+    MAX(SUBSTR(ar.check_time, 1, 10)) AS max_date
+    FROM attendance_records ar
+    JOIN employees e ON e.id = ar.employee_id WHERE 1 = 1`;
+  const params = [];
+  if (employee_id) { sql += ' AND ar.employee_id = ?'; params.push(employee_id); }
+  if (department_id) { sql += ' AND e.department_id = ?'; params.push(department_id); }
+  const bounds = db().prepare(sql).get(...params);
+  return bounds?.min_date && bounds?.max_date
+    ? { from: bounds.min_date, to: bounds.max_date } : null;
+}
+
 async function exportAttendance(req, res) {
   try {
-    const { date, from, to, startDate, endDate, employee_id, department_id, format, data } = req.query;
-    const exportFormat = format === 'csv' ? 'csv' : 'xlsx';
+    const { date, from, to, startDate, endDate, employee_id, department_id, format, data, all } = req.query;
+    requireExcelFormat(format);
     const exportData = data === 'raw' ? 'raw' : data === 'organized' ? 'organized' : 'both';
 
-    const range = resolveExportRange({ date, from, to, startDate, endDate });
+    // "All dates" is a real visible Punch Details view, not an invalid
+    // export state. Resolve its actual stored bounds server-side and apply
+    // the same report size limits instead of silently truncating history.
+    const allBounds = all === '1'
+      ? findAllPunchExportBounds({ employee_id, department_id }) : null;
+    if (all === '1' && !allBounds) {
+      return res.status(404).json({ error: 'No attendance punches found to export.' });
+    }
+    const range = resolveExportRange(allBounds
+      ? { startDate: allBounds.from, endDate: allBounds.to }
+      : { date, from, to, startDate, endDate });
     if (!range) {
-      return res.status(400).json({ error: 'Date range is required. Use startDate & endDate or date.' });
+      return res.status(400).json({ error: 'Select a date range for attendance export.' });
     }
     const {
       start: effectiveStart,
@@ -402,7 +435,13 @@ async function exportAttendance(req, res) {
     } = range;
 
     const rangeCheck = validateReportRange(effectiveStartDate, effectiveEndDate);
-    if (!rangeCheck.valid) return res.status(400).json({ error: rangeCheck.error });
+    if (!rangeCheck.valid) {
+      return res.status(400).json({
+        error: all === '1'
+          ? `All dates spans ${effectiveStartDate} to ${effectiveEndDate}. ${rangeCheck.error} Select a custom date range to export older history in parts.`
+          : rangeCheck.error,
+      });
+    }
     const volumeCheck = validateReportVolume(effectiveStartDate, effectiveEndDate, { department_id, employee_id });
     if (!volumeCheck.valid) return res.status(413).json({ error: volumeCheck.error });
 
@@ -604,7 +643,7 @@ async function exportAttendance(req, res) {
       const time = new Date(rec.check_time);
       const fix = repairByKey[`${rec.employee_id}|${time.getTime()}`];
       return {
-        'Date': exportDateTime(rec.check_time, globalSettings),
+        'Date': exportDate(rec.check_time, globalSettings),
         'Employee ID': rec.emp_code,
         'Name': rec.emp_name,
         'Department': rec.department_name || '',
@@ -613,7 +652,9 @@ async function exportAttendance(req, res) {
         'Type': rec.check_type === 'check_in' ? (rec.is_overtime ? 'Overtime In' : 'Check In') : (rec.is_overtime ? 'Overtime Out' : 'Check Out'),
         'Fixed': fix ? (fix.treated === 'excluded'
           ? `Excluded — not counted as overtime (was ${rec.is_overtime ? 'Overtime ' : ''}${rec.check_type === 'check_in' ? 'Check In' : 'Check Out'})`
-          : `Treated as ${fix.treated === 'check_in' ? 'Check In' : 'Check Out'} (was ${rec.is_overtime ? 'Overtime ' : ''}${rec.check_type === 'check_in' ? 'Check In' : 'Check Out'})`) : '',
+          : fix.treated === 'review'
+            ? `Review: ${fix.reason}; original Check In/Out type unchanged`
+            : `Review: ${fix.reason || 'Unexpected punch state'}`) : '',
         'Source': rec.source || 'device',
         'Device ID': rec.device_id || '',
         'Device IP': rec.device_ip || '',
@@ -626,32 +667,7 @@ async function exportAttendance(req, res) {
     const fnDate = effectiveStartDate;
     const fnDateEnd = effectiveEndDate;
 
-    if (exportFormat === 'csv') {
-      // Summary CSV
-      const sHeaders = ['Date', 'Employee ID', 'Name', 'Department', 'Designation', 'Shift Start', 'Shift End', 'Check In', 'Check Out', 'Check In 2', 'Check Out 2', 'OT Check In', 'OT Check Out', 'Regular Hours', 'OT Hours', 'Total Hours', 'Status', 'Late'];
-      const rawHeaders = ['Date', 'Employee ID', 'Name', 'Department', 'Designation', 'Punch Time', 'Type', 'Fixed', 'Source', 'Device ID', 'Device IP', 'Device Model', 'Device Serial', 'Notes'];
-      const exportHeaders = exportData === 'raw' ? rawHeaders : sHeaders;
-      const exportRows = exportData === 'raw' ? punchDetailData : summaryData;
-      const toCsv = (headers, rows) => {
-        const lines = [headers.join(',')];
-        for (const row of rows) {
-          if (row == null) { lines.push(''); continue; }
-          lines.push(headers.map(h => {
-            const val = String(row[h] || '').replace(/"/g, '""');
-            return `"${val}"`;
-          }).join(','));
-        }
-        return lines.join('\r\n');
-      };
-      const csv = '\uFEFF' + toCsv(exportHeaders, exportRows);
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename=attendance_${fnDate}_to_${fnDateEnd}.csv`);
-      res.send(csv);
-      return;
-    }
-
     // ── Excel Export ──
-    const ExcelJS = require('exceljs');
     const wb = new ExcelJS.Workbook();
     wb.creator = 'AMS';
     wb.created = new Date();
@@ -662,7 +678,7 @@ async function exportAttendance(req, res) {
     if (exportData !== 'raw') {
       // ── Sheet 1: Daily Records ──
       const ws1 = wb.addWorksheet('Daily Records', {
-        pageSetup: { orientation: 'landscape', fitToPage: true, margins: { top: 0.5, right: 0.5, bottom: 0.5, left: 0.5 } },
+        pageSetup: { orientation: 'landscape', fitToPage: true, margins: completePageMargins({ top: 0.5, right: 0.5, bottom: 0.5, left: 0.5 }) },
       });
 
       const summaryHeaders = ['Date', 'Employee ID', 'Name', 'Department', 'Designation', 'Shift Start', 'Shift End', 'Check In', 'Check Out', 'Check In 2', 'Check Out 2', 'OT Check In', 'OT Check Out', 'Regular Hours', 'OT Hours', 'Total Hours', 'Status', 'Late'];
@@ -709,13 +725,87 @@ async function exportAttendance(req, res) {
       };
     }
 
-    const buffer = await wb.xlsx.writeBuffer();
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename=attendance_${fnDate}_to_${fnDateEnd}.xlsx`);
-    res.send(Buffer.from(buffer));
+    await sendExcelWorkbook(res, wb, `attendance_${fnDate}_to_${fnDateEnd}`);
   } catch (error) {
     console.error('Export error:', error);
-    res.status(500).json({ error: 'Export failed' });
+    res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Export failed' });
+  }
+}
+
+async function exportFormattedAttendance(req, res) {
+  try {
+    const {
+      startDate,
+      endDate,
+      employee_id,
+      department_id,
+      format,
+      sort_by,
+      sort_dir,
+    } = req.query;
+
+    requireExcelFormat(format);
+    const payload = getFormattedAttendance({
+      from: startDate,
+      to: endDate,
+      employeeId: employee_id ? Number(employee_id) : null,
+      departmentId: department_id ? Number(department_id) : null,
+      sortBy: sort_by,
+      sortDir: sort_dir,
+    });
+
+    const headers = FORMATTED_EXPORT_HEADERS;
+    const rows = payload.records.map(projectFormattedAttendanceRow);
+
+    const filename = `attendance_table_${startDate}_to_${endDate}`;
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'AMS';
+    workbook.created = new Date();
+
+    const sheet = workbook.addWorksheet('Attendance Table', {
+      pageSetup: {
+        orientation: 'landscape',
+        fitToPage: true,
+        margins: completePageMargins({ top: 0.4, right: 0.4, bottom: 0.4, left: 0.4 }),
+      },
+    });
+    const widths = [26, 13, 20, 14, 18, 16, 12, 12, 12, 12, 12, 11, 11, 11, 11, 22, 24, 14];
+    addStyleHeader(sheet, headers, 1);
+    setColWidths(sheet, widths);
+
+    rows.forEach((row, index) => {
+      addDataRow(sheet, index + 2, headers.map((header) => row[header]), widths);
+      const excelRow = sheet.getRow(index + 2);
+      if (row.Status === 'Needs review') {
+        excelRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2CC' } };
+      }
+    });
+
+    if (payload.total_row) {
+      const totalRow = sheet.getRow(rows.length + 2);
+      totalRow.getCell(1).value = 'TOTAL';
+      totalRow.getCell(12).value = payload.total_row.d1;
+      totalRow.getCell(13).value = payload.total_row.d2;
+      totalRow.getCell(14).value = payload.total_row.d3;
+      totalRow.getCell(15).value = payload.total_row.e;
+      totalRow.getCell(16).value = payload.total_row.working_hour_excl;
+      totalRow.getCell(17).value = payload.total_row.working_hour_incl;
+      totalRow.getCell(18).value = payload.total_row.total_diff;
+      totalRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      totalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+    }
+
+    sheet.views = [{ state: 'frozen', ySplit: 1, xSplit: 1 }];
+    sheet.autoFilter = {
+      from: { row: 1, column: 1 },
+      to: { row: 1, column: headers.length },
+    };
+
+    await sendExcelWorkbook(res, workbook, filename);
+  } catch (error) {
+    console.error('Formatted attendance export error:', error);
+    res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Export failed' });
   }
 }
 
@@ -731,7 +821,7 @@ async function exportMonthlySummary(req, res) {
       endDate: queryEndDate,
     } = req.query;
 
-    const exportFormat = format === 'csv' ? 'csv' : 'xlsx';
+    requireExcelFormat(format);
     const exportData = data === 'raw' ? 'raw' : data === 'organized' ? 'organized' : 'both';
     const settings = getCachedSettings();
 
@@ -823,7 +913,8 @@ async function exportMonthlySummary(req, res) {
       'Fixed': record.fixed
         ? (record.fixed === 'excluded'
           ? 'Excluded — not counted as overtime'
-          : 'Treated as ' + (record.fixed === 'check_in' ? 'Check In' : 'Check Out'))
+          : record.fixed === 'review' ? 'Review original punch type (unchanged)'
+            : 'Review: unknown punch exception')
         : '',
       'Source': record.source || 'device',
       'Device ID': record.device_id || '',
@@ -865,17 +956,6 @@ async function exportMonthlySummary(req, res) {
       return output.join('\r\n');
     };
 
-    if (exportFormat === 'csv') {
-      const headers = exportData === 'raw' ? rawHeaders : summaryHeaders;
-      const rows = exportData === 'raw' ? rawLogData : summaryData;
-      const csv = '\uFEFF' + toCsv(headers, rows);
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename=' + filename + '.csv');
-      res.send(csv);
-      return;
-    }
-
-    const ExcelJS = require('exceljs');
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'AMS';
     workbook.created = new Date();
@@ -913,7 +993,7 @@ async function exportMonthlySummary(req, res) {
     }
 
     if (exportData !== 'organized') {
-      const rawSheet = workbook.addWorksheet('Raw Punch Log', {
+      const rawSheet = workbook.addWorksheet('Punch Details', {
         pageSetup: { orientation: 'landscape', fitToPage: true },
       });
       const rawWidths = [15, 13, 26, 20, 20, 13, 42, 10, 10, 14, 16, 18, 20];
@@ -929,13 +1009,10 @@ async function exportMonthlySummary(req, res) {
       };
     }
 
-    const buffer = await workbook.xlsx.writeBuffer();
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', 'attachment; filename=' + filename + '.xlsx');
-    res.send(Buffer.from(buffer));
+    await sendExcelWorkbook(res, workbook, filename);
   } catch (error) {
     console.error('Export monthly error:', error);
-    res.status(500).json({ error: 'Export failed' });
+    res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Export failed' });
   }
 }
 
@@ -943,6 +1020,7 @@ module.exports = {
   getMonthlySummary,
   exportAttendance,
   exportMonthlySummary,
+  exportFormattedAttendance,
   resolveExportRange,
   validateReportRange,
   validateReportVolume,

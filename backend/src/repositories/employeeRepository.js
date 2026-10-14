@@ -142,10 +142,6 @@ function update(id, data) {
   return findById(id);
 }
 
-function remove(id) {
-  db().prepare("UPDATE employees SET is_active = 0, archived_at = COALESCE(archived_at, datetime('now')), updated_at = datetime('now') WHERE id = ?").run(id);
-}
-
 // Find employees by device enroll id (used when pulling raw device logs).
 function findByDeviceEnrollIds(enrollIds) {
   if (!enrollIds || enrollIds.length === 0) return [];
@@ -164,4 +160,4 @@ function findByUserId(userId) {
   return db().prepare('SELECT * FROM employees WHERE user_id = ?').get(userId) || null;
 }
 
-module.exports = { list, listPage, directorySummary, findById, existsByCode, create, update, remove, findByDeviceEnrollIds, findByUserId };
+module.exports = { list, listPage, directorySummary, findById, existsByCode, create, update, findByDeviceEnrollIds, findByUserId };

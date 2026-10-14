@@ -1,5 +1,6 @@
 const DeviceConnector = require('./baseConnector');
 const ZKTecoDevice = require('../zkteco');
+const { performDeviceRosterWrite } = require('../deviceRosterWrite');
 
 class ZKTecoAdapter extends DeviceConnector {
   constructor(config) {
@@ -23,7 +24,11 @@ class ZKTecoAdapter extends DeviceConnector {
 
     const device = this._createCommandDevice();
     try {
-      await device.connect();
+      const timeoutSeconds = Math.min(
+        Math.max(parseInt(process.env.DEVICE_COMMAND_CONNECT_TIMEOUT_SECONDS || '8', 10) || 8, 2),
+        30
+      );
+      await device.connect(timeoutSeconds * 1000, 1);
       return await operation(device);
     } finally {
       try { await device.disconnect(); } catch (_) {}
@@ -127,32 +132,18 @@ class ZKTecoAdapter extends DeviceConnector {
     this._device.stopRealTimeLogs();
   }
 
-  async setDeviceUser(uid, userId, name, password, role = 0, cardNo = 0) {
-    if (!this.connected) throw new Error('Not connected');
-    return this._withCommandDevice((device) =>
-      device.zk.setUser(uid, userId, name, password, role, cardNo)
-    );
-  }
-
-  async deleteDeviceUser(userId) {
-    if (!this.connected) throw new Error('Not connected');
-    return this._withCommandDevice((device) => device.zk.deleteUser(userId));
-  }
-
   async getDeviceUsers() {
     if (!this.connected) throw new Error('Not connected');
     return this._withCommandDevice((device) => device.zk.getUsers());
   }
 
-  async restartDevice() {
-    if (!this.connected) throw new Error('Not connected');
-    return this._withCommandDevice((device) => device.zk.restart());
+  async setDeviceUser(request) {
+    if (!this.connected) throw new Error('Device must already be connected before an explicit roster write.');
+    return this._withCommandDevice(device => performDeviceRosterWrite(device.zk, request));
   }
 
-  async clearAttendanceLog() {
-    if (!this.connected) throw new Error('Not connected');
-    return this._withCommandDevice((device) => device.zk.clearAttendanceLog());
-  }
+
+
 }
 
 module.exports = ZKTecoAdapter;

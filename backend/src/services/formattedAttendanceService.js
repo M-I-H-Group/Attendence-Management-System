@@ -1,0 +1,857 @@
+const { getDb } = require('../config/database');
+const changeRepository = require('../repositories/attendanceChangeRepository');
+const { getCachedSettings, todayInTimezone } = require('./settings');
+const { adToBs } = require('../utils/bikramSambat');
+const { daySpan } = require('./pagination');
+
+const SLOT_DEFS = [
+  ['check_in', 'check_in'],
+  ['out1', 'check_out'],
+  ['in2', 'check_in'],
+  ['out2', 'check_out'],
+];
+
+function db() {
+  return getDb();
+}
+
+function timeMinutes(value) {
+  const match = String(value || '').match(/[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (!Number.isFinite(hour) || !Number.isFinite(minute)) return null;
+  return hour * 60 + minute;
+}
+
+function timeLabel(value) {
+  const match = String(value || '').match(/[ T](\d{2}):(\d{2})/);
+  return match ? `${match[1]}:${match[2]}` : null;
+}
+
+function fmtDuration(minutes) {
+  if (minutes == null) return null;
+  const rounded = Math.round(Number(minutes) || 0);
+  const sign = rounded < 0 ? '-' : '';
+  const absolute = Math.abs(rounded);
+  const hours = Math.floor(absolute / 60);
+  const mins = absolute % 60;
+  return `${sign}${hours}h ${String(mins).padStart(2, '0')}m`;
+}
+
+function parseClock(value) {
+  const match = String(value || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour > 23 || minute > 59) return null;
+  return hour * 60 + minute;
+}
+
+function addDays(dateStr, delta) {
+  const [year, month, day] = String(dateStr).split('-').map(Number);
+  const date = new Date(year, month - 1, day + delta);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function verificationLabel(record) {
+  const source = String(record.source || '').toLowerCase();
+  if (source === 'manual') return 'Manual';
+  if (source === 'override') return 'Corrected';
+  if (source === 'import') return 'Import';
+
+  const verify = String(record.verify_mode || '').toLowerCase();
+  if (verify.includes('card') || verify === '2') return 'Card';
+  if (verify.includes('finger') || verify.includes('fp') || verify === '1') return 'Fingerprint';
+  if (verify.includes('face')) return 'Face';
+  if (verify.includes('password') || verify.includes('pin')) return 'Password';
+  return 'Device';
+}
+
+function punchOption(record) {
+  const time = timeLabel(record.check_time);
+  return {
+    id: Number(record.id),
+    time,
+    check_type: record.check_type,
+    source: record.source || 'device',
+    verification_type: verificationLabel(record),
+    notes: record.notes || '',
+    label: `${time || '—'} · ${verificationLabel(record)}`,
+  };
+}
+
+function minutesBetween(left, right) {
+  const a = timeMinutes(left);
+  const b = timeMinutes(right);
+  if (a == null || b == null) return null;
+  return b - a;
+}
+
+function cleanPunches(records, correctionWindowMinutes = 10) {
+  const sorted = [...records].sort((a, b) => String(a.check_time).localeCompare(String(b.check_time)));
+  const slots = { check_in: null, out1: null, in2: null, out2: null };
+  const exceptions = [];
+  let index = 0;
+
+  for (const [slot, expectedType] of SLOT_DEFS) {
+    if (index >= sorted.length) continue;
+
+    const punch = sorted[index];
+    if (punch.check_type === expectedType) {
+      const chosen = punch;
+      index += 1;
+      while (index < sorted.length && sorted[index].check_type === expectedType) {
+        const gap = minutesBetween(chosen.check_time, sorted[index].check_time);
+        if (gap != null && gap >= 0 && gap <= correctionWindowMinutes) {
+          exceptions.push({
+            timestamp: sorted[index].check_time,
+            type: sorted[index].check_type,
+            device_raw_state: sorted[index].device_raw_state ?? null,
+            source: sorted[index].source || null,
+            reason: `Repeated ${sorted[index].check_type} for ${slot} (within ${correctionWindowMinutes}min)`,
+            slot,
+          });
+          index += 1;
+        } else {
+          break;
+        }
+      }
+      slots[slot] = chosen;
+      continue;
+    }
+
+    const mispress = punch;
+    index += 1;
+    let found = false;
+    for (let searchIndex = index; searchIndex < sorted.length; searchIndex += 1) {
+      const candidate = sorted[searchIndex];
+      const gap = minutesBetween(mispress.check_time, candidate.check_time);
+      if (gap == null || gap < 0 || gap > correctionWindowMinutes) break;
+      if (candidate.check_type === expectedType) {
+        exceptions.push({
+          timestamp: mispress.check_time,
+          type: mispress.check_type,
+          device_raw_state: mispress.device_raw_state ?? null,
+          source: mispress.source || null,
+          reason: `Unexpected ${mispress.check_type} where ${expectedType} was expected at ${slot}; a ${candidate.check_type} punch followed within ${correctionWindowMinutes}min. Review device punch status.`,
+          slot,
+        });
+        slots[slot] = candidate;
+        index = searchIndex + 1;
+        found = true;
+        break;
+      }
+    }
+
+    if (!found) {
+      exceptions.push({
+        timestamp: mispress.check_time,
+        type: mispress.check_type,
+        device_raw_state: mispress.device_raw_state ?? null,
+        source: mispress.source || null,
+        reason: `Stored ${mispress.check_type} where ${expectedType} was expected at ${slot}; no ${expectedType} followed within ${correctionWindowMinutes}min. Check the K40 status before correcting the record.`,
+        slot,
+      });
+    }
+  }
+
+  while (index < sorted.length) {
+    const remaining = sorted[index];
+    exceptions.push({
+      timestamp: remaining.check_time,
+      type: remaining.check_type,
+      device_raw_state: remaining.device_raw_state ?? null,
+      source: remaining.source || null,
+      reason: 'Extra punch after all 4 slots filled',
+      slot: 'overflow',
+    });
+    index += 1;
+  }
+
+  return { slots, exceptions };
+}
+
+function coerceSelection(value) {
+  if (value == null || value === '' || value === '__auto__' || value === 'auto' || String(value) === '-1') return -1;
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < -1) {
+    throw new Error('Attendance slot selection must be Auto, 0, or a valid record id.');
+  }
+  return parsed;
+}
+
+function calculateDiffs({ checkIn, out1, in2, out2, shiftStart, shiftEnd, standardLunchMinutes }) {
+  const values = [checkIn, out1, in2, out2];
+  if (values.some((value) => !value)) return null;
+
+  const standardIn = parseClock(shiftStart);
+  const standardOut = parseClock(shiftEnd);
+  const actualIn = timeMinutes(checkIn);
+  const actualOut1 = timeMinutes(out1);
+  const actualIn2 = timeMinutes(in2);
+  const actualOut2 = timeMinutes(out2);
+  if ([standardIn, standardOut, actualIn, actualOut1, actualIn2, actualOut2].some((value) => value == null)) {
+    return null;
+  }
+
+  const lunchMinutes = Math.max(0, Number(standardLunchMinutes) || 0);
+
+  const d1 = actualIn > standardIn ? -(actualIn - standardIn) : 0;
+  const eCheckIn = actualIn < standardIn ? standardIn - actualIn : 0;
+
+  const actualLunch = actualIn2 - actualOut1;
+  const d2 = actualLunch > lunchMinutes ? -(actualLunch - lunchMinutes) : 0;
+  const eLunch = actualLunch < lunchMinutes ? lunchMinutes - actualLunch : 0;
+
+  const d3 = actualOut2 < standardOut ? -(standardOut - actualOut2) : 0;
+  const eCheckout = actualOut2 > standardOut ? actualOut2 - standardOut : 0;
+
+  const e = eCheckIn + eLunch + eCheckout;
+  const totalDiff = d1 + d2 + d3;
+  const standardTotal = Math.max(0, standardOut - standardIn);
+  const standardWork = Math.max(0, standardTotal - lunchMinutes);
+  const workingExclLunch = Math.max(0, standardWork + totalDiff);
+  const workingInclLunch = workingExclLunch + lunchMinutes;
+
+  return {
+    d1_min: d1,
+    d2_min: d2,
+    d3_min: d3,
+    e_min: e,
+    total_diff_min: totalDiff,
+    working_hour_excl_min: workingExclLunch,
+    working_hour_incl_min: workingInclLunch,
+    d1: fmtDuration(d1),
+    d2: fmtDuration(d2),
+    d3: fmtDuration(d3),
+    e: fmtDuration(e),
+    total_diff: fmtDuration(totalDiff),
+    working_hour_excl: fmtDuration(workingExclLunch),
+    working_hour_incl: fmtDuration(workingInclLunch),
+  };
+}
+
+function halfDayCalc(start, end, shiftStart, shiftEnd, standardLunchMinutes) {
+  const standardIn = parseClock(shiftStart);
+  const standardOut = parseClock(shiftEnd);
+  const actualStart = timeMinutes(start);
+  const actualEnd = timeMinutes(end);
+  if ([standardIn, standardOut, actualStart, actualEnd].some((value) => value == null)) return emptyCalc();
+
+  const lunchMinutes = Math.max(0, Number(standardLunchMinutes) || 0);
+  const standardWork = Math.max(0, standardOut - standardIn - lunchMinutes);
+  const expectedHalf = Math.round(standardWork / 2);
+  const actual = Math.max(0, actualEnd - actualStart);
+  const diff = actual - expectedHalf;
+  const e = Math.max(0, diff);
+
+  return {
+    d1_min: 0,
+    d2_min: 0,
+    d3_min: 0,
+    e_min: e,
+    total_diff_min: diff,
+    working_hour_excl_min: actual,
+    working_hour_incl_min: actual,
+    d1: null,
+    d2: null,
+    d3: null,
+    e: fmtDuration(e),
+    total_diff: fmtDuration(diff),
+    working_hour_excl: fmtDuration(actual),
+    working_hour_incl: fmtDuration(actual),
+  };
+}
+
+function emptyCalc() {
+  return {
+    d1_min: 0,
+    d2_min: 0,
+    d3_min: 0,
+    e_min: 0,
+    total_diff_min: 0,
+    working_hour_excl_min: 0,
+    working_hour_incl_min: 0,
+    d1: null,
+    d2: null,
+    d3: null,
+    e: null,
+    total_diff: null,
+    working_hour_excl: null,
+    working_hour_incl: null,
+  };
+}
+
+function selectionRows(employeeIds, from, to) {
+  if (!employeeIds.length) return new Map();
+  const placeholders = employeeIds.map(() => '?').join(',');
+  const rows = db().prepare(
+    `SELECT *
+       FROM attendance_slot_selections
+      WHERE employee_id IN (${placeholders})
+        AND date >= ?
+        AND date <= ?`
+  ).all(...employeeIds, from, to);
+  return new Map(rows.map((row) => [`${Number(row.employee_id)}|${row.date}`, row]));
+}
+
+function fetchAttendanceRecords({ from, to, employeeId, departmentId }) {
+  let sql = `
+    SELECT ar.*,
+           e.employee_id AS emp_code,
+           e.first_name || ' ' || e.last_name AS emp_name,
+           e.department_id,
+           e.shift_start,
+           e.shift_end,
+           e.grace_period_minutes,
+           e.late_threshold_minutes,
+           e.working_hours_full_day,
+           e.working_hours_half_day,
+           d.name AS department_name,
+           (
+             SELECT rde.verify_mode
+               FROM raw_device_events rde
+              WHERE rde.attendance_record_id = ar.id
+              ORDER BY rde.id DESC
+              LIMIT 1
+           ) AS verify_mode,
+           (
+             SELECT rde.raw_state
+               FROM raw_device_events rde
+              WHERE rde.attendance_record_id = ar.id
+              ORDER BY rde.id DESC
+              LIMIT 1
+           ) AS device_raw_state
+      FROM attendance_records ar
+      JOIN employees e ON e.id = ar.employee_id
+      LEFT JOIN departments d ON d.id = e.department_id
+     WHERE ar.check_time >= ?
+       AND ar.check_time < ?
+       AND ar.is_overtime = 0
+  `;
+  const params = [`${from} 00:00:00`, `${addDays(to, 1)} 00:00:00`];
+  if (employeeId) {
+    sql += ' AND ar.employee_id = ?';
+    params.push(employeeId);
+  }
+  if (departmentId) {
+    sql += ' AND e.department_id = ?';
+    params.push(departmentId);
+  }
+  sql += ' ORDER BY ar.check_time ASC, ar.id ASC';
+  return db().prepare(sql).all(...params);
+}
+
+function buildFormattedRecord(records, selection, settings) {
+  if (!records.length) return null;
+  const first = records[0];
+  const date = String(first.check_time).slice(0, 10);
+  const standardCheckIn = settings.formatted_standard_check_in || '10:00';
+  const standardCheckOut = settings.formatted_standard_check_out || '18:00';
+  const correctionWindow = Math.max(0, Number(settings.formatted_correction_window_minutes || 10));
+  const standardLunch = Math.max(0, Number(settings.standard_lunch_minutes || 30));
+  const autoResult = cleanPunches(records, correctionWindow);
+  const autoSlots = autoResult.slots;
+  const manual = !!selection;
+  const selectionValues = {};
+  const selectedSlots = {};
+  const selectedRecords = {};
+  const selectionExceptions = [];
+
+  for (const [slot, expectedType] of SLOT_DEFS) {
+    const choice = manual ? coerceSelection(selection[slot + '_record_id']) : -1;
+    selectionValues[slot] = choice;
+
+    let selected = null;
+    if (choice === -1) {
+      selected = autoSlots[slot] || null;
+    } else if (choice === 0) {
+      selected = null;
+    } else {
+      selected = records.find((record) => Number(record.id) === choice) || null;
+      if (!selected) {
+        selectionExceptions.push({
+          timestamp: null,
+          type: 'selection',
+          reason: `Selected attendance record #${choice} was not found for this day`,
+          slot,
+        });
+      } else if (selected.check_type !== expectedType) {
+        selectionExceptions.push({
+          timestamp: selected.check_time,
+          type: 'selection',
+          reason: `Selected record #${choice} is ${selected.check_type}, expected ${expectedType}`,
+          slot,
+        });
+        selected = null;
+      }
+    }
+
+    selectedRecords[slot] = selected;
+    selectedSlots[slot] = selected ? Number(selected.id) : 0;
+  }
+
+  const checkIn = selectedRecords.check_in?.check_time || null;
+  const out1 = selectedRecords.out1?.check_time || null;
+  const in2 = selectedRecords.in2?.check_time || null;
+  const out2 = selectedRecords.out2?.check_time || null;
+
+  const allZero = manual && SLOT_DEFS.every(([slot]) => selectionValues[slot] === 0);
+  const halfDayIn2 = manual && selectionValues.check_in === 0 && selectionValues.out1 === 0 && in2 && out2;
+  const halfDayIn1 = manual && selectionValues.in2 === 0 && selectionValues.out2 === 0 && checkIn && out1;
+
+  let attendanceMode = 'incomplete';
+  let attendanceFraction = 0;
+  let calc = emptyCalc();
+  let incomplete = true;
+
+  if (allZero) {
+    attendanceMode = 'absent';
+    incomplete = false;
+    calc = { ...emptyCalc(), working_hour_excl: fmtDuration(0), working_hour_incl: fmtDuration(0) };
+  } else if (halfDayIn2) {
+    attendanceMode = 'half_day_in2';
+    attendanceFraction = 0.5;
+    incomplete = false;
+    calc = halfDayCalc(in2, out2, standardCheckIn, standardCheckOut, standardLunch);
+  } else if (halfDayIn1) {
+    attendanceMode = 'half_day_in1';
+    attendanceFraction = 0.5;
+    incomplete = false;
+    calc = halfDayCalc(checkIn, out1, standardCheckIn, standardCheckOut, standardLunch);
+  } else if (checkIn && out1 && in2 && out2) {
+    attendanceMode = 'full_day';
+    attendanceFraction = 1;
+    incomplete = false;
+    calc = calculateDiffs({
+      checkIn,
+      out1,
+      in2,
+      out2,
+      shiftStart: standardCheckIn,
+      shiftEnd: standardCheckOut,
+      standardLunchMinutes: standardLunch,
+    }) || emptyCalc();
+  }
+
+  const bsDate = adToBs(date).replace(/-/g, '/');
+  const day = new Date(`${date}T00:00:00`).toLocaleDateString('en-US', { weekday: 'long' });
+  const exceptions = (manual ? selectionExceptions : autoResult.exceptions).map((exception) => ({
+    ...exception,
+    employee_id: Number(first.employee_id),
+    emp_code: first.emp_code,
+    employee_name: first.emp_name,
+    date,
+    date_bs: bsDate,
+  }));
+
+  return {
+    employee_id: Number(first.employee_id),
+    emp_code: first.emp_code,
+    employee_name: first.emp_name,
+    department_name: first.department_name || '',
+    date,
+    date_bs: bsDate,
+    day,
+    shift_start: standardCheckIn,
+    shift_end: standardCheckOut,
+    standard_lunch_minutes: standardLunch,
+    check_in: timeLabel(checkIn),
+    out1: timeLabel(out1),
+    in2: timeLabel(in2),
+    out2: timeLabel(out2),
+    incomplete,
+    attendance_fraction: attendanceFraction,
+    attendance_mode: attendanceMode,
+    selection_manual: manual,
+    selection_values: selectionValues,
+    selected_slots: selectedSlots,
+    auto_selected_slots: Object.fromEntries(
+      SLOT_DEFS.map(([slot]) => [slot, autoSlots[slot] ? Number(autoSlots[slot].id) : 0])
+    ),
+    punch_options: {
+      in: records.filter((record) => record.check_type === 'check_in').map(punchOption),
+      out: records.filter((record) => record.check_type === 'check_out').map(punchOption),
+    },
+    punches: records.map((record) => ({
+      id: Number(record.id),
+      check_time: record.check_time,
+      time: timeLabel(record.check_time),
+      check_type: record.check_type,
+      source: record.source || 'device',
+      notes: record.notes || '',
+      verification_type: verificationLabel(record),
+      label: `${timeLabel(record.check_time) || '—'} · ${verificationLabel(record)}`,
+    })),
+    selection_note: {
+      full_day: 'Full day',
+      half_day_in2: 'Half day · starts at In 2',
+      half_day_in1: 'Half day · starts at Check-In',
+      absent: 'Absent override',
+      incomplete: 'Needs review',
+    }[attendanceMode],
+    d1: calc.d1,
+    d2: calc.d2,
+    d3: calc.d3,
+    e: calc.e,
+    working_hour_excl: calc.working_hour_excl,
+    working_hour_incl: calc.working_hour_incl,
+    total_diff: calc.total_diff,
+    _d1_min: calc.d1_min,
+    _d2_min: calc.d2_min,
+    _d3_min: calc.d3_min,
+    _e_min: calc.e_min,
+    _working_hour_excl_min: calc.working_hour_excl_min,
+    _working_hour_incl_min: calc.working_hour_incl_min,
+    _total_diff_min: calc.total_diff_min,
+    exceptions,
+  };
+}
+
+const FORMATTED_EXPORT_HEADERS = [
+  'Employee',
+  'Employee ID',
+  'Department',
+  'Date (AD)',
+  'Status',
+  'Nepali Date (BS)',
+  'Day',
+  'Check In',
+  'Out 1',
+  'In 2',
+  'Out 2',
+  'D1',
+  'D2',
+  'D3',
+  'E',
+  'Working Hour (Excl. Lunch)',
+  'Total Working Hour (Incl. Lunch)',
+  'Total Diff',
+];
+
+function formatAdDisplay(date) {
+  const match = String(date || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : String(date || '');
+}
+
+function projectFormattedAttendanceRow(record) {
+  return {
+    'Employee': record.employee_name || '',
+    'Employee ID': record.emp_code || '',
+    'Department': record.department_name || '',
+    'Date (AD)': formatAdDisplay(record.date),
+    'Status': record.selection_note || '',
+    'Nepali Date (BS)': record.date_bs || '',
+    'Day': record.day || '',
+    'Check In': record.check_in || '—',
+    'Out 1': record.out1 || '—',
+    'In 2': record.in2 || '—',
+    'Out 2': record.out2 || '—',
+    'D1': record.incomplete ? '—' : (record.d1 || '—'),
+    'D2': record.incomplete ? '—' : (record.d2 || '—'),
+    'D3': record.incomplete ? '—' : (record.d3 || '—'),
+    'E': record.incomplete ? '—' : (record.e || '—'),
+    'Working Hour (Excl. Lunch)': record.incomplete ? '—' : (record.working_hour_excl || '—'),
+    'Total Working Hour (Incl. Lunch)': record.incomplete ? '—' : (record.working_hour_incl || '—'),
+    'Total Diff': record.incomplete ? '—' : (record.total_diff || '—'),
+  };
+}
+
+function computeTotals(records) {
+  const complete = records.filter((record) => !record.incomplete);
+  const sum = (key) => complete.reduce((total, record) => total + Number(record[key] || 0), 0);
+  return {
+    complete_records: complete.length,
+    incomplete_records: records.length - complete.length,
+    attendance_fraction: complete.reduce((total, record) => total + Number(record.attendance_fraction || 0), 0),
+    d1: fmtDuration(sum('_d1_min')),
+    d2: fmtDuration(sum('_d2_min')),
+    d3: fmtDuration(sum('_d3_min')),
+    e: fmtDuration(sum('_e_min')),
+    working_hour_excl: fmtDuration(sum('_working_hour_excl_min')),
+    working_hour_incl: fmtDuration(sum('_working_hour_incl_min')),
+    total_diff: fmtDuration(sum('_total_diff_min')),
+    _d1_min: sum('_d1_min'),
+    _d2_min: sum('_d2_min'),
+    _d3_min: sum('_d3_min'),
+    _e_min: sum('_e_min'),
+    _working_hour_excl_min: sum('_working_hour_excl_min'),
+    _working_hour_incl_min: sum('_working_hour_incl_min'),
+    _total_diff_min: sum('_total_diff_min'),
+  };
+}
+
+function sortFormattedRecords(records, { field = 'employee', direction = 'asc' } = {}) {
+  const allowed = new Set([
+    'employee', 'date', 'date_bs', 'day', 'check_in', 'out1', 'in2', 'out2',
+    'd1', 'd2', 'd3', 'e', 'working_hour_excl', 'working_hour_incl', 'total_diff',
+  ]);
+  const sortField = allowed.has(field) ? field : 'employee';
+  const sign = direction === 'desc' ? -1 : 1;
+
+  const valueFor = (record) => {
+    if (sortField === 'employee') return String(record.employee_name || '').toLowerCase();
+    if (sortField === 'date') return record.date || '';
+    if (sortField === 'date_bs') return String(record.date_bs || '').replace(/\//g, '');
+    if (['check_in', 'out1', 'in2', 'out2'].includes(sortField)) {
+      return parseClock(record[sortField]) ?? Number.MAX_SAFE_INTEGER;
+    }
+    if (sortField === 'day') return record.day || '';
+    const minuteKey = `_${sortField}_min`;
+    return Number(record[minuteKey] || 0);
+  };
+
+  return [...records].sort((left, right) => {
+    const a = valueFor(left);
+    const b = valueFor(right);
+    let result;
+    if (typeof a === 'number' && typeof b === 'number') result = a - b;
+    else result = String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+
+    if (result === 0 && sortField !== 'employee') {
+      result = String(left.employee_name || '').localeCompare(String(right.employee_name || ''), undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      });
+    }
+    if (result === 0 && sortField !== 'date') {
+      result = String(left.date || '').localeCompare(String(right.date || ''));
+    }
+    if (result === 0) result = Number(left.employee_id) - Number(right.employee_id);
+    return result * sign;
+  });
+}
+
+function validateFormattedRange(from, to) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(from || '')) || !/^\d{4}-\d{2}-\d{2}$/.test(String(to || ''))) {
+    return { valid: false, error: 'A valid from/to date range is required.' };
+  }
+  if (from > to) return { valid: false, error: 'The start date must be on or before the end date.' };
+  const days = daySpan(from, to);
+  if (!Number.isFinite(days) || days < 1 || days > 93) {
+    return { valid: false, error: 'Formatted attendance supports a maximum range of 93 days at a time.' };
+  }
+  return { valid: true };
+}
+
+// An open business day is not an attendance exception. The actual punch
+// completeness remains unchanged for totals and later reconciliation.
+function classifyFormattedReview(record, businessToday) {
+  if (!record.incomplete) {
+    return { ...record, needs_review: false, in_progress: false, upcoming: false };
+  }
+
+  if (record.date === businessToday) {
+    return { ...record, needs_review: false, in_progress: true, upcoming: false, selection_note: 'In progress' };
+  }
+  if (record.date > businessToday) {
+    return { ...record, needs_review: false, in_progress: false, upcoming: true, selection_note: 'Upcoming' };
+  }
+
+  return { ...record, needs_review: true, in_progress: false, upcoming: false, selection_note: 'Needs review' };
+}
+
+function getFormattedAttendance({ from, to, employeeId, departmentId, sortBy, sortDir } = {}) {
+  const range = validateFormattedRange(from, to);
+  if (!range.valid) throw Object.assign(new Error(range.error), { statusCode: 400 });
+
+  const records = fetchAttendanceRecords({ from, to, employeeId, departmentId });
+  const byDay = new Map();
+  for (const record of records) {
+    const date = String(record.check_time).slice(0, 10);
+    const key = `${Number(record.employee_id)}|${date}`;
+    const list = byDay.get(key) || [];
+    list.push(record);
+    byDay.set(key, list);
+  }
+
+  const employeeIds = [...new Set(records.map((record) => Number(record.employee_id)))];
+  const selections = selectionRows(employeeIds, from, to);
+  const settings = getCachedSettings();
+  const businessToday = todayInTimezone(settings.timezone);
+  const formatted = [];
+  const exceptions = [];
+
+  for (const [key, dayRecords] of byDay.entries()) {
+    const row = buildFormattedRecord(dayRecords, selections.get(key), settings);
+    if (!row) continue;
+    formatted.push(classifyFormattedReview(row, businessToday));
+    exceptions.push(...row.exceptions);
+  }
+
+  const sorted = sortFormattedRecords(formatted, { field: sortBy, direction: sortDir });
+  const totals = computeTotals(sorted);
+  const complete = sorted.filter((record) => !record.incomplete).length;
+  const manual = sorted.filter((record) => record.selection_manual).length;
+  const halfDays = sorted.filter((record) => String(record.attendance_mode).startsWith('half_day')).length;
+  const reviewCount = sorted.filter((record) => record.needs_review).length;
+  const inProgressCount = sorted.filter((record) => record.in_progress).length;
+  const upcomingCount = sorted.filter((record) => record.upcoming).length;
+
+  return {
+    records: sorted,
+    total_row: totals,
+    exceptions,
+    settings: {
+      standard_check_in: settings.formatted_standard_check_in || '10:00',
+      standard_check_out: settings.formatted_standard_check_out || '18:00',
+      standard_lunch_minutes: Number(settings.standard_lunch_minutes || 30),
+      correction_window_minutes: Number(settings.formatted_correction_window_minutes || 10),
+    },
+    summary: {
+      total_records: sorted.length,
+      complete_records: complete,
+      incomplete_records: sorted.length - complete,
+      needs_review_records: reviewCount,
+      in_progress_records: inProgressCount,
+      upcoming_records: upcomingCount,
+      half_days: halfDays,
+      manual_records: manual,
+      total_employees: new Set(sorted.map((record) => record.employee_id)).size,
+      date_range: {
+        from,
+        to,
+      },
+    },
+  };
+}
+
+function releaseAttendanceRecordSelection(recordId, actor = null) {
+  const id = Number(recordId);
+  if (!Number.isSafeInteger(id) || id <= 0) return 0;
+
+  const rows = db().prepare(
+    `SELECT * FROM attendance_slot_selections
+      WHERE check_in_record_id = ?
+         OR out1_record_id = ?
+         OR in2_record_id = ?
+         OR out2_record_id = ?`
+  ).all(id, id, id, id);
+
+  let changed = 0;
+  for (const row of rows) {
+    const next = {
+      check_in: Number(row.check_in_record_id) === id ? -1 : Number(row.check_in_record_id),
+      out1: Number(row.out1_record_id) === id ? -1 : Number(row.out1_record_id),
+      in2: Number(row.in2_record_id) === id ? -1 : Number(row.in2_record_id),
+      out2: Number(row.out2_record_id) === id ? -1 : Number(row.out2_record_id),
+    };
+
+    if (SLOT_DEFS.every(([slot]) => next[slot] === -1)) {
+      db().prepare('DELETE FROM attendance_slot_selections WHERE id = ?').run(row.id);
+    } else {
+      db().prepare(
+        `UPDATE attendance_slot_selections
+            SET check_in_record_id = ?,
+                out1_record_id = ?,
+                in2_record_id = ?,
+                out2_record_id = ?,
+                updated_at = datetime('now')
+          WHERE id = ?`
+      ).run(next.check_in, next.out1, next.in2, next.out2, row.id);
+    }
+    const after = db().prepare('SELECT * FROM attendance_slot_selections WHERE id = ?').get(row.id) || null;
+    changeRepository.appendEvent({
+      entityType: 'slot_selection', entityKey: `slot:${row.employee_id}:${row.date}`,
+      employeeId: row.employee_id, action: 'reset',
+      reason: 'Referenced punch changed; affected slots returned to automatic mapping.',
+      before: row, after, metadata: { source: 'automatic', affected_record_id: id }, actor,
+    });
+    changed += 1;
+  }
+
+  return changed;
+}
+
+function saveFormattedSelection({ employeeId, date, values, actor = null }) {
+  const range = validateFormattedRange(date, date);
+  if (!range.valid) throw Object.assign(new Error(range.error), { statusCode: 400 });
+  const employee = db().prepare('SELECT id FROM employees WHERE id = ?').get(employeeId);
+  if (!employee) throw Object.assign(new Error('Employee not found.'), { statusCode: 404 });
+
+  const dayRecords = fetchAttendanceRecords({ from: date, to: date, employeeId });
+  if (!dayRecords.length) throw Object.assign(new Error('No attendance punches exist for this employee/date yet.'), { statusCode: 400 });
+  const byId = new Map(dayRecords.map((record) => [Number(record.id), record]));
+  const normalized = {};
+
+  for (const [slot, expectedType] of SLOT_DEFS) {
+    const value = coerceSelection(values?.[slot]);
+    if (value > 0) {
+      const record = byId.get(value);
+      if (!record) throw Object.assign(new Error(`Attendance record #${value} is not on ${date}.`), { statusCode: 400 });
+      if (record.check_type !== expectedType) {
+        throw Object.assign(new Error(`Attendance record #${value} cannot be used for ${slot}.`), { statusCode: 400 });
+      }
+    }
+    normalized[slot] = value;
+  }
+
+  const before = db().prepare('SELECT * FROM attendance_slot_selections WHERE employee_id = ? AND date = ?').get(employeeId, date) || null;
+  const beforeValues = before ? {
+    check_in: Number(before.check_in_record_id),
+    out1: Number(before.out1_record_id),
+    in2: Number(before.in2_record_id),
+    out2: Number(before.out2_record_id),
+  } : { check_in: -1, out1: -1, in2: -1, out2: -1 };
+  const changed = SLOT_DEFS.some(([slot]) => beforeValues[slot] !== normalized[slot]);
+  if (changed) {
+    db().exec('BEGIN');
+    try {
+      if (SLOT_DEFS.every(([slot]) => normalized[slot] === -1)) {
+        db().prepare('DELETE FROM attendance_slot_selections WHERE employee_id = ? AND date = ?').run(employeeId, date);
+      } else {
+        db().prepare(`
+          INSERT INTO attendance_slot_selections (
+            employee_id, date, check_in_record_id, out1_record_id, in2_record_id, out2_record_id, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+          ON CONFLICT(employee_id, date) DO UPDATE SET
+            check_in_record_id = excluded.check_in_record_id,
+            out1_record_id = excluded.out1_record_id,
+            in2_record_id = excluded.in2_record_id,
+            out2_record_id = excluded.out2_record_id,
+            updated_at = datetime('now')
+        `).run(
+          employeeId,
+          date,
+          normalized.check_in,
+          normalized.out1,
+          normalized.in2,
+          normalized.out2
+        );
+      }
+
+      const after = db().prepare('SELECT * FROM attendance_slot_selections WHERE employee_id = ? AND date = ?').get(employeeId, date) || null;
+      changeRepository.appendEvent({
+        entityType: 'slot_selection', entityKey: `slot:${employeeId}:${date}`,
+        employeeId, action: !before ? 'set' : (after ? 'update' : 'clear'),
+        reason: 'Operator changed formatted attendance slot mapping.',
+        before, after, metadata: { source: 'formatted-attendance' }, actor,
+      });
+      db().exec('COMMIT');
+    } catch (error) {
+      try { db().exec('ROLLBACK'); } catch (_) {}
+      throw error;
+    }
+  }
+
+  const payload = getFormattedAttendance({ from: date, to: date, employeeId });
+  return payload.records[0] || null;
+}
+
+module.exports = {
+  SLOT_DEFS,
+  fmtDuration,
+  cleanPunches,
+  calculateDiffs,
+  halfDayCalc,
+  computeTotals,
+  FORMATTED_EXPORT_HEADERS,
+  projectFormattedAttendanceRow,
+  sortFormattedRecords,
+  classifyFormattedReview,
+  validateFormattedRange,
+  getFormattedAttendance,
+  saveFormattedSelection,
+  releaseAttendanceRecordSelection,
+};

@@ -1,29 +1,41 @@
 const ZktecoJs = require('zkteco-js');
+const { deviceErrorMessage, normalizeDeviceError } = require('./deviceErrors');
+const { mapZkState } = require('./punchState');
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// ZKTeco punch state -> application record mapping.
-// 0 = Check In, 1 = Check Out, 2 = Break Out, 3 = Break In,
-// 4 = Overtime In, 5 = Overtime Out.
-const ZK_STATE_MAP = {
-  0: { checkType: 'check_in', isOvertime: 0, label: 'Check In' },
-  1: { checkType: 'check_out', isOvertime: 0, label: 'Check Out' },
-  2: { checkType: 'check_out', isOvertime: 0, label: 'Break Out' },
-  3: { checkType: 'check_in', isOvertime: 0, label: 'Break In' },
-  4: { checkType: 'check_in', isOvertime: 1, label: 'Overtime In' },
-  5: { checkType: 'check_out', isOvertime: 1, label: 'Overtime Out' },
-};
+function pullTimeoutMs() {
+  const seconds = parseInt(process.env.DEVICE_PULL_TIMEOUT_SECONDS || '180', 10) || 180;
+  return Math.min(Math.max(seconds, 30), 600) * 1000;
+}
 
-function mapZkState(state) {
-  const st = parseInt(state, 10);
-  return ZK_STATE_MAP[st] || {
-    checkType: null,
-    isOvertime: 0,
-    label: `Unknown state (${String(state)})`,
-    unknownState: true,
-  };
+function withTimeout(promise, timeoutMs, message, onTimeout) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { onTimeout?.(); } catch (_) {}
+      reject(new Error(message));
+    }, timeoutMs);
+
+    Promise.resolve(promise).then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
 }
 
 class ZKTecoDevice {
@@ -49,8 +61,11 @@ class ZKTecoDevice {
         console.info(`ZKTeco: connected to ${this.ip}:${this.port} (attempt ${attempt})`);
         return { sessionId: this.sessionId, ip: this.ip, port: this.port };
       } catch (err) {
-        lastError = err;
-        console.warn(`ZKTeco: connect attempt ${attempt} failed for ${this.ip}:${this.port}: ${err.message}`);
+        lastError = normalizeDeviceError(
+          err,
+          `The biometric device at ${this.ip}:${this.port} did not respond. Confirm it is powered on and reachable from the office PC.`
+        );
+        console.warn(`ZKTeco: connect attempt ${attempt} failed for ${this.ip}:${this.port}: ${lastError.message}`);
         if (attempt < attempts) await delay(1000 * attempt);
       }
     }
@@ -98,9 +113,18 @@ class ZKTecoDevice {
     let lastError = null;
     for (let attempt = 1; attempt <= attempts; attempt++) {
       try {
-        const result = await this.zk.getAttendances((received, total) => {
-          if (onProgress) onProgress({ fetched: received, total });
-        });
+        const timeoutMs = pullTimeoutMs();
+        const result = await withTimeout(
+          this.zk.getAttendances((received, total) => {
+            if (onProgress) onProgress({ fetched: received, total });
+          }),
+          timeoutMs,
+          `Attendance log read timed out after ${Math.round(timeoutMs / 1000)} seconds.`,
+          () => {
+            try { this.zk?.ztcp?.socket?.destroy?.(); } catch (_) {}
+            this.connected = false;
+          }
+        );
         const records = (result.data || []).map((r) => {
           const m = mapZkState(r.state);
           return {
@@ -121,9 +145,22 @@ class ZKTecoDevice {
         });
         return records;
       } catch (err) {
-        lastError = err;
-        console.warn(`ZKTeco: pullAttendanceLogs attempt ${attempt} failed for ${this.ip}: ${err.message}`);
-        if (attempt < attempts) await delay(1000 * attempt);
+        lastError = normalizeDeviceError(
+          err,
+          `The biometric device at ${this.ip}:${this.port} stopped responding while its attendance logs were being read.`
+        );
+        console.warn(`ZKTeco: pullAttendanceLogs attempt ${attempt} failed for ${this.ip}: ${lastError.message}`);
+        if (attempt < attempts) {
+          if (!this.connected) {
+            try {
+              await this.connect(8000, 1);
+            } catch (connectError) {
+              lastError = connectError;
+              break;
+            }
+          }
+          await delay(1000 * attempt);
+        }
       }
     }
     console.error(`ZKTeco: Failed to pull attendance logs after ${attempts} attempts for ${this.ip}`, lastError);
@@ -154,7 +191,7 @@ class ZKTecoDevice {
         }
       });
     } catch (err) {
-      console.error('ZKTeco: startRealTimeLogs failed', err.message);
+      console.error('ZKTeco: startRealTimeLogs failed', deviceErrorMessage(err));
       this.realTimeActive = false;
       throw err;
     }
@@ -167,3 +204,5 @@ class ZKTecoDevice {
 }
 
 module.exports = ZKTecoDevice;
+module.exports.pullTimeoutMs = pullTimeoutMs;
+module.exports.withTimeout = withTimeout;

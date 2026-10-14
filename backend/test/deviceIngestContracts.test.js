@@ -80,15 +80,30 @@ test('device ingestion requires device-scoped mapping, reconciles staged unmatch
           first_name TEXT NOT NULL,
           last_name TEXT NOT NULL,
           device_enroll_id TEXT,
+          device_display_name TEXT,
           is_active INTEGER NOT NULL DEFAULT 1,
           archived_at TEXT,
-          department_id INTEGER
+          department_id INTEGER,
+          created_at TEXT DEFAULT (datetime('now')),
+          updated_at TEXT DEFAULT (datetime('now'))
         );
         CREATE TABLE device_user_mapping (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           device_id INTEGER NOT NULL,
           employee_id INTEGER NOT NULL,
-          device_user_id INTEGER NOT NULL
+          device_user_id INTEGER NOT NULL,
+          device_user_name TEXT,
+          direction INTEGER NOT NULL DEFAULT 0,
+          sync_status TEXT,
+          updated_at TEXT DEFAULT (datetime('now'))
+        );
+        CREATE TABLE device_configs (
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          ip_address TEXT NOT NULL,
+          port INTEGER NOT NULL DEFAULT 4370,
+          model TEXT,
+          is_active INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE raw_device_events (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -131,10 +146,15 @@ test('device ingestion requires device-scoped mapping, reconciles staged unmatch
       \`);
 
       db.prepare(
-        'INSERT INTO employees (employee_id, first_name, last_name, device_enroll_id) VALUES (?, ?, ?, ?)'
-      ).run('EMP-001', 'Mapped', 'Later', '17');
+        'INSERT INTO device_configs (id, name, ip_address, model) VALUES (?, ?, ?, ?)'
+      ).run(9, 'Front Door', '192.168.1.20', 'ZKTeco K40 Pro');
 
-      const { syncSingleRecord } = require('./src/services/device/syncService');
+      const {
+        subscribeEvents,
+        syncSingleRecord,
+      } = require('./src/services/device/syncService');
+      const connectionManager = require('./src/services/device/connectionManager');
+      const { importDeviceUserAsEmployee } = require('./src/services/device/deviceUserService');
       const record = {
         enrollId: '17',
         deviceRecordId: 123,
@@ -150,25 +170,34 @@ test('device ingestion requires device-scoped mapping, reconciles staged unmatch
         ip_address: '192.168.1.20',
         model: 'ZKTeco K40 Pro',
       };
-      const settings = { duplicate_punch_interval_minutes: '0' };
+      const settings = { duplicate_punch_interval_minutes: '0', timezone: 'Asia/Kathmandu' };
 
-      const first = await syncSingleRecord(record, device, 'UTC', settings);
+      const first = await syncSingleRecord(record, device, settings.timezone, settings);
       assert.equal(first.status, 'unmatched');
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 0);
       assert.equal(db.prepare('SELECT ingest_status FROM raw_device_events').get().ingest_status, 'unmatched');
 
-      db.prepare(
-        'INSERT INTO device_user_mapping (device_id, employee_id, device_user_id) VALUES (?, ?, ?)'
-      ).run(9, 1, 17);
+      const events = [];
+      const unsubscribe = subscribeEvents((event, data) => events.push({ event, data }));
+      connectionManager.ensureConnected = async () => ({
+        getDeviceUsers: async () => ({ data: [{ uid: 17, userId: '17', name: 'Mapped Later' }] }),
+      });
+      const employee = await importDeviceUserAsEmployee(9, 17, {
+        employee_id: 'EMP-001',
+        first_name: 'Mapped',
+        last_name: 'Later',
+      });
+      unsubscribe();
 
-      const second = await syncSingleRecord(record, device, 'UTC', settings);
-      assert.equal(second.status, 'imported');
-      assert.equal(second.record.id, 1);
-      assert.equal(second.record.emp_code, 'EMP-001');
+      assert.equal(employee.employee_id, 'EMP-001');
+      assert.equal(employee.attendance_reconciliation.imported, 1);
+      assert.equal(employee.attendance_reconciliation.unmatched, 0);
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 1);
       assert.equal(db.prepare('SELECT ingest_status FROM raw_device_events').get().ingest_status, 'imported');
+      assert.equal(events.filter((event) => event.event === 'attendance:new').length, 1);
+      assert.equal(events[0].data.record.emp_code, 'EMP-001');
 
-      const replay = await syncSingleRecord(record, device, 'UTC', settings);
+      const replay = await syncSingleRecord(record, device, settings.timezone, settings);
       assert.equal(replay.status, 'duplicate');
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM attendance_records').get().n, 1);
       assert.equal(db.prepare('SELECT seen_count FROM raw_device_events').get().seen_count, 3);

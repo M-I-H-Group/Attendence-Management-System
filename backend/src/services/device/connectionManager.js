@@ -2,6 +2,7 @@ const { getDb } = require('../../config/database');
 function db() { return getDb(); }
 const { getOrCreateConnector, removeConnector } = require('./connectors/registry');
 const { getCachedSettings } = require('../settings');
+const { deviceErrorMessage } = require('./deviceErrors');
 
 const HEARTBEAT_INTERVAL_MS = 30000;
 const RECONNECT_BASE_DELAY_MS = 2000;
@@ -15,6 +16,7 @@ class ConnectionManager {
     this.connections = new Map();
     this.connectPromises = new Map();
     this.reconnectHandlers = new Map();
+    this.eventListeners = new Set();
     this.shuttingDown = false;
   }
 
@@ -23,8 +25,18 @@ class ConnectionManager {
   }
 
   _emit(event, data) {
-    if (!this.io) return;
-    this.io.to('company').emit(event, data);
+    if (this.io) this.io.to('company').emit(event, data);
+    for (const listener of this.eventListeners) {
+      try { listener(event, data); } catch (error) {
+        console.error('[ConnectionManager] Event listener failed:', error.message);
+      }
+    }
+  }
+
+  subscribeEvents(listener) {
+    if (typeof listener !== 'function') throw new Error('Device event listener must be a function.');
+    this.eventListeners.add(listener);
+    return () => this.eventListeners.delete(listener);
   }
 
   get(deviceId) {
@@ -58,7 +70,23 @@ class ConnectionManager {
     return result;
   }
 
+  _assertActiveDevice(deviceId) {
+    const config = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
+    if (!config) {
+      const error = new Error('Device not found.');
+      error.code = 'DEVICE_NOT_FOUND';
+      throw error;
+    }
+    if (Number(config.is_active) !== 1) {
+      const error = new Error('Device is deactivated in AMS. No K40 connection was opened.');
+      error.code = 'DEVICE_INACTIVE';
+      throw error;
+    }
+    return config;
+  }
+
   async connect(deviceId) {
+    this._assertActiveDevice(deviceId);
     if (this.shuttingDown) throw new Error('Server is shutting down');
     if (this.connectPromises.has(deviceId)) {
       return this.connectPromises.get(deviceId);
@@ -71,6 +99,7 @@ class ConnectionManager {
   }
 
   async _doConnect(deviceId) {
+    const config = this._assertActiveDevice(deviceId);
     const existing = this.connections.get(deviceId);
     if (existing && existing.status === 'connected' && existing.connector) {
       return this.getStatus(deviceId);
@@ -78,9 +107,6 @@ class ConnectionManager {
     if (existing) {
       this._clearTimers(deviceId);
     }
-
-    const config = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
-    if (!config) throw new Error('Device not found');
 
     const entry = {
       connector: null,
@@ -103,6 +129,13 @@ class ConnectionManager {
       const runtimeSettings = getCachedSettings();
       const timeout = Math.max(1000, (parseInt(runtimeSettings.connection_timeout_seconds || '8', 10) || 8) * 1000);
       await connector.connect(timeout, 1);
+      // Deactivation may have occurred while the handshake was in progress.
+      try {
+        this._assertActiveDevice(deviceId);
+      } catch (error) {
+        await connector.disconnect().catch(() => {});
+        throw error;
+      }
       entry.connector = connector;
       entry.status = 'connected';
       entry.reconnectAttempts = 0;
@@ -115,16 +148,29 @@ class ConnectionManager {
       this._emit(STATUS_EVENT, { deviceId, deviceName: config.name, status: 'connected' });
       return this.getStatus(deviceId);
     } catch (err) {
+      if (err.code === 'DEVICE_INACTIVE' || err.code === 'DEVICE_NOT_FOUND') {
+        // A deactivation during an async handshake must not schedule a retry.
+        this._clearTimers(deviceId);
+        this.connections.delete(deviceId);
+        removeConnector(deviceId, { disconnect: false });
+        this._emit(STATUS_EVENT, { deviceId, deviceName: config.name, status: 'disconnected' });
+        throw err;
+      }
+      const message = deviceErrorMessage(
+        err,
+        `The biometric device at ${config.ip_address}:${config.port || 4370} did not respond. Confirm it is powered on and reachable from the office PC.`
+      );
       entry.status = 'offline';
-      entry.lastError = err.message;
-      console.warn(`[ConnectionManager] Connect failed device=${deviceId}: ${err.message}`);
-      this._emit(STATUS_EVENT, { deviceId, deviceName: config.name, status: 'offline', error: err.message });
+      entry.lastError = message;
+      console.warn(`[ConnectionManager] Connect failed device=${deviceId}: ${message}`);
+      this._emit(STATUS_EVENT, { deviceId, deviceName: config.name, status: 'offline', error: message });
       this._scheduleReconnect(deviceId);
-      throw new Error(`Connection failed: ${err.message}`);
+      throw new Error(`Connection failed: ${message}`);
     }
   }
 
   async ensureConnected(deviceId, config) {
+    this._assertActiveDevice(deviceId);
     const entry = this.connections.get(deviceId);
     if (entry && entry.connector && entry.status === 'connected') {
       return entry.connector;
@@ -145,7 +191,7 @@ class ConnectionManager {
     if (entry?.connector) {
       try { await entry.connector.disconnect(); } catch (_) {}
     }
-    removeConnector(deviceId);
+    removeConnector(deviceId, { disconnect: false });
     this._emit(STATUS_EVENT, { deviceId, deviceName: name, status: 'disconnected' });
     console.info(`[ConnectionManager] Disconnected device=${deviceId}`);
   }
@@ -245,7 +291,7 @@ class ConnectionManager {
     if (connector) {
       try { await connector.disconnect(); } catch (_) {}
     }
-    removeConnector(deviceId);
+    removeConnector(deviceId, { disconnect: false });
     this._emit(STATUS_EVENT, { deviceId, deviceName: entry.config?.name || null, status: 'offline', error: entry.lastError });
     this._scheduleReconnect(deviceId);
   }
@@ -276,10 +322,18 @@ class ConnectionManager {
       const e = this.connections.get(deviceId);
       if (!e || this.shuttingDown) return;
       try {
+        // Cancel scheduled reconnects when AMS has since deactivated the device.
+        this._assertActiveDevice(deviceId);
         const connector = getOrCreateConnector(e.config);
         const runtimeSettings = getCachedSettings();
         const timeout = Math.max(1000, (parseInt(runtimeSettings.connection_timeout_seconds || '8', 10) || 8) * 1000);
         await connector.connect(timeout, 1);
+        try {
+          this._assertActiveDevice(deviceId);
+        } catch (error) {
+          await connector.disconnect().catch(() => {});
+          throw error;
+        }
         e.connector = connector;
         e.status = 'connected';
         e.reconnectAttempts = 0;
@@ -292,10 +346,18 @@ class ConnectionManager {
         this._emit(STATUS_EVENT, { deviceId, deviceName: e.config?.name || null, status: 'connected' });
         this._notifyReconnected(deviceId);
       } catch (err) {
+        const message = deviceErrorMessage(
+          err,
+          `The biometric device at ${e.config?.ip_address}:${e.config?.port || 4370} did not respond.`
+        );
         e.status = 'offline';
-        e.lastError = err.message;
-        console.warn(`[ConnectionManager] Reconnect attempt failed device=${deviceId}: ${err.message}`);
-        this._emit(STATUS_EVENT, { deviceId, deviceName: e.config?.name || null, status: 'offline', error: err.message });
+        e.lastError = message;
+        if (err.code === 'DEVICE_INACTIVE' || err.code === 'DEVICE_NOT_FOUND') {
+          await this.disconnect(deviceId);
+          return;
+        }
+        console.warn(`[ConnectionManager] Reconnect attempt failed device=${deviceId}: ${message}`);
+        this._emit(STATUS_EVENT, { deviceId, deviceName: e.config?.name || null, status: 'offline', error: message });
         this._scheduleReconnect(deviceId);
       }
     }, delay);

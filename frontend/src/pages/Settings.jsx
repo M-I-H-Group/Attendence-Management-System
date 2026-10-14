@@ -9,6 +9,7 @@ import PageHeader from '../components/ui/PageHeader';
 import { LoadingScreen } from '../components/ui/Spinner';
 import { useDateSystem } from '../context/DateSystemContext';
 import { useToast } from '../context/ToastContext';
+import RemoteAccessSettings from '../features/devices/RemoteAccessSettings';
 
 const WEEKDAYS = [
   { label: 'Sun', value: 0 },
@@ -36,6 +37,11 @@ const GROUP_FALLBACKS = {
     label: 'Attendance Rules',
     icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7',
   },
+  formatted_attendance: {
+    id: 'formatted_attendance',
+    label: 'Attendance Table',
+    icon: 'M3 3h18v18H3zM3 9h18M9 3v18M15 3v18',
+  },
   leave: {
     id: 'leave',
     label: 'Leave & Sandwich',
@@ -62,6 +68,7 @@ const GROUP_ORDER = [
   'company',
   'work_schedule',
   'attendance_rules',
+  'formatted_attendance',
   'leave',
   'device',
   'regional',
@@ -72,6 +79,7 @@ const GROUP_DESCRIPTIONS = {
   company: 'Organization identity used throughout the AMS interface and reports.',
   work_schedule: 'Default shift timing, grace rules, working hours, weekends, and punch-session behavior.',
   attendance_rules: 'How attendance corrections, duplicate punches, rounding, and cutoff rules are interpreted.',
+  formatted_attendance: 'Four-slot Attendance Table calculations only. These values change displayed D1/D2/D3 and working-hour results, not original punch records, K40 punch modes, or normal employee shifts.',
   leave: 'Sandwich-leave behavior that affects attendance classification and deductions.',
   device: 'Connection, polling, retry, and synchronization defaults for biometric terminals.',
   regional: 'Timezone and calendar/date presentation used throughout the application.',
@@ -415,6 +423,23 @@ export default function Settings() {
             </Card>
           )}
 
+          {activeGroup === 'formatted_attendance' && (
+            <Card
+              title="How these settings are used"
+              subtitle="Changing these values recalculates the formatted four-slot view when you reload Records."
+            >
+              <p className="text-sm leading-6 text-slate-600">
+                Standard Check-in and Standard Check-out affect attendance time differences;
+                Standard Lunch affects the lunch and working-hour calculations; and the
+                Correction Window checks for nearby scans when identifying anomalies.
+                These settings do not modify original K40 punches or the terminal's Check In/Out mode.
+              </p>
+              <Link to="/attendance?view=formatted" className="btn-secondary btn-sm mt-4 inline-flex">
+                Open Attendance Table
+              </Link>
+            </Card>
+          )}
+
           {activeGroup === 'attendance_rules' && (
             <Card
               title="Attendance analysis"
@@ -438,12 +463,15 @@ export default function Settings() {
           )}
 
           {activeGroup === 'device' && (
-            <Card
-              title="Physical device management"
-              subtitle="Connection defaults live here. Device users, mappings, live state, and log pulls are managed in Devices."
-            >
-              <Link to="/devices" className="btn-secondary btn-sm">Open Devices</Link>
-            </Card>
+            <>
+              <Card
+                title="Physical device management"
+                subtitle="Connection defaults live here. Device users, mappings, live state, and log pulls are managed in Devices."
+              >
+                <Link to="/devices" className="btn-secondary btn-sm">Open Devices</Link>
+              </Card>
+              <RemoteAccessSettings />
+            </>
           )}
         </div>
       </div>

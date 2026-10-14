@@ -6,9 +6,16 @@ const deviceRepository = require('../repositories/deviceRepository');
 const connectionManager = require('../services/device/connectionManager');
 const bridgeHub = require('../services/device/bridgeHub');
 const { getCachedSettings } = require('../services/settings');
-const { startAutoSync, stopAutoSync, getAutoSyncStatus } = require('../services/device/syncService');
+const {
+  startAutoSync,
+  stopAutoSync,
+  getAutoSyncStatus,
+  getDeviceOperationStatus,
+} = require('../services/device/syncService');
 const { parseId, isValidIp } = require('../utils/validate');
 const { testConnection, normalizePort, getDeviceInformation, managedConnectionTestResult } = require('../services/device/deviceDiagnostics');
+const deviceDataTransferService = require('../services/device/deviceDataTransferService');
+const { isAcceptanceMode } = require('../config/acceptanceIsolation');
 
 
 
@@ -52,7 +59,7 @@ async function testDeviceConnection(req, res) {
       return res.status(400).json({ error: 'A valid IP address is required.' });
     }
     const result = await testConnection({ ip_address, port });
-    res.json({ message: 'Device is reachable and responded to the ZKTeco handshake.', result });
+    res.json({ message: isAcceptanceMode() ? 'SIMULATED ONLY: no physical K40 handshake was attempted.' : 'Device is reachable and responded to the ZKTeco handshake.', result });
   } catch (error) {
     console.warn('Test device connection failed:', error.message);
     res.status(400).json({
@@ -68,6 +75,9 @@ async function testSavedDeviceConnection(req, res) {
     if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
     const device = deviceRepository.findById(id);
     if (!device) return res.status(404).json({ error: 'Device not found.' });
+    if (Number(device.is_active) !== 1) {
+      return res.status(409).json({ error: 'Device is deactivated. Reactivate before testing its connection.' });
+    }
 
     // Do not open a second ZKTeco socket when this device is already held by
     // the realtime ConnectionManager. Some terminals allow only one active
@@ -99,6 +109,7 @@ async function listDevices(req, res) {
       ...d,
       is_online: connectionManager.getStatus(d.id).online,
       sync_status: getAutoSyncStatus(d.id),
+      operation_status: getDeviceOperationStatus(d.id),
       connection_status: connectionManager.getStatus(d.id).status,
     }));
     res.json({ devices: status });
@@ -128,6 +139,9 @@ async function updateDevice(req, res) {
     const existing = deviceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
     const { name, ip_address, port, model, location, is_active } = req.body;
+    if (is_active !== undefined && typeof is_active !== 'boolean') {
+      return res.status(400).json({ error: 'is_active must be a boolean.' });
+    }
     if (ip_address && !isValidIp(ip_address)) return res.status(400).json({ error: 'Invalid IP address format.' });
 
     const endpointChanged =
@@ -169,22 +183,6 @@ async function updateDevice(req, res) {
   }
 }
 
-async function deleteDevice(req, res) {
-  try {
-    const id = parseId(req.params.id);
-    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
-    const existing = deviceRepository.findById(id);
-    if (!existing) return res.status(404).json({ error: 'Device not found.' });
-    await connectionManager.disconnect(id).catch(() => {});
-    stopAutoSync(id);
-    db().prepare('DELETE FROM device_user_mapping WHERE device_id = ?').run(id);
-    db().prepare('DELETE FROM device_configs WHERE id = ?').run(id);
-    res.json({ message: 'Device deleted' });
-  } catch (error) {
-    console.error('Delete device error:', error);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-}
 
 async function connectDevice(req, res) {
   try {
@@ -192,14 +190,27 @@ async function connectDevice(req, res) {
     if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
     const existing = deviceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
+    if (Number(existing.is_active) !== 1) {
+      return res.status(409).json({ error: 'Device is deactivated in AMS. Reactivate it before connecting.' });
+    }
     deviceRepository.setAutoSyncEnabled(id, true);
     const result = await connectionManager.connect(id);
-    await startAutoSync(id);
+
+    // A user-initiated Connect should confirm the device session promptly.
+    // Start realtime without blocking the response on a full historical pull.
+    let lifecycle_warning = null;
+    try {
+      await startAutoSync(id, { skipInitialRecovery: true });
+    } catch (error) {
+      lifecycle_warning = `Device connected, but realtime startup failed: ${error.message}`;
+      console.warn(`[DeviceController] Realtime startup failed device=${id}: ${error.message}`);
+    }
+
     const status = connectionManager.getStatus(id);
-    res.json({ message: 'Device connected', status, result });
+    res.json({ message: 'Device connected', status, result, lifecycle_warning });
   } catch (error) {
     console.error('Connect device error:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    res.status(503).json({ error: error.message || 'Unable to connect to the device.' });
   }
 }
 
@@ -226,6 +237,9 @@ async function deviceInfo(req, res) {
     if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
     const device = deviceRepository.findById(id);
     if (!device) return res.status(404).json({ error: 'Device not found.' });
+    if (Number(device.is_active) !== 1) {
+      return res.status(409).json({ error: 'Device is deactivated. Reactivate before reading device information.' });
+    }
     const info = await getDeviceInformation(id, device);
     res.json({ info });
   } catch (error) {
@@ -239,7 +253,11 @@ async function deviceStatus(req, res) {
     const id = parseId(req.params.id);
     if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
     const status = connectionManager.getStatus(id);
-    res.json({ status });
+    res.json({
+      status,
+      sync_status: getAutoSyncStatus(id),
+      operation_status: getDeviceOperationStatus(id),
+    });
   } catch (error) {
     console.error('Device status error:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -252,6 +270,9 @@ async function pullLogsFromDevice(req, res) {
     if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
     const existing = deviceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
+    if (Number(existing.is_active) !== 1) {
+      return res.status(409).json({ error: 'Device is deactivated. Reactivate before pulling logs.' });
+    }
     const { pullLogsFromDevice } = require('../services/device/syncService');
     const result = await pullLogsFromDevice(id);
     res.json({ message: 'Logs pulled from device', ...result, result });
@@ -267,6 +288,9 @@ async function syncLogsToDatabase(req, res) {
     if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
     const existing = deviceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
+    if (Number(existing.is_active) !== 1) {
+      return res.status(409).json({ error: 'Device is deactivated. Reactivate before syncing logs.' });
+    }
     const { syncLogsToDatabase } = require('../services/device/syncService');
     const result = await syncLogsToDatabase(id);
     res.json({ message: 'Logs synced to database', ...result, result });
@@ -294,11 +318,23 @@ async function toggleAutoSync(req, res) {
     if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
     const existing = deviceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Device not found.' });
-    const { enable } = req.body;
-    deviceRepository.setAutoSyncEnabled(id, !!enable);
+    const { enable } = req.body || {};
+    if (typeof enable !== 'boolean') {
+      return res.status(400).json({ error: 'Auto-sync enable must be true or false.' });
+    }
+    if (enable && Number(existing.is_active) !== 1) {
+      return res.status(409).json({ error: 'Device is deactivated. Reactivate it before enabling auto-sync.' });
+    }
+    deviceRepository.setAutoSyncEnabled(id, enable);
     if (enable) {
-      await startAutoSync(id);
-      res.json({ message: 'Auto-sync enabled', auto_sync_enabled: true });
+      startAutoSync(id).catch((error) => {
+        console.warn(`[DeviceController] Background auto-sync enable failed device=${id}: ${error.message}`);
+      });
+      res.json({
+        message: 'Auto-sync enabled. Recovery and real-time sync are starting in the background.',
+        auto_sync_enabled: true,
+        sync_starting: true,
+      });
     } else {
       stopAutoSync(id);
       res.json({ message: 'Auto-sync disabled', auto_sync_enabled: false });
@@ -309,11 +345,101 @@ async function toggleAutoSync(req, res) {
   }
 }
 
+function transferRequestFromRequest(req) {
+  let payload;
+  if (Buffer.isBuffer(req.body)) {
+    try {
+      payload = JSON.parse(req.body.toString('utf8'));
+    } catch (_) {
+      const error = new Error('The selected device-data file is not valid JSON.');
+      error.statusCode = 400;
+      throw error;
+    }
+  } else {
+    payload = req.body;
+  }
+  return {
+    packageData: payload?.package || payload,
+    options: payload?.package && payload?.options && typeof payload.options === 'object'
+      ? payload.options
+      : {},
+  };
+}
+
+async function exportDeviceData(req, res) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Invalid device ID.' });
+    const packageData = await deviceDataTransferService.exportDeviceDataPackage(id);
+    const safeName = String(packageData.data.source.name || 'device')
+      .replace(/[^a-z0-9_-]+/gi, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 50) || 'device';
+    const date = packageData.exported_at.slice(0, 10);
+    // Bound the actual wire/download bytes before sending any response headers.
+    const bytes = deviceDataTransferService.serializeDeviceDataPackage(packageData);
+    res.setHeader('Content-Type', 'application/vnd.mih.ams-device-data+json');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}-${date}.ams-device-data.json"`);
+    res.setHeader('Content-Length', String(bytes.length));
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(bytes);
+  } catch (error) {
+    console.error('Export device data error:', error.message);
+    return res.status(error.statusCode || 502).json({ error: error.message || 'Unable to export device data.' });
+  }
+}
+
+async function previewDeviceData(req, res) {
+  try {
+    const { packageData } = transferRequestFromRequest(req);
+    const preview = deviceDataTransferService.previewDeviceDataPackage(packageData);
+    return res.json({ preview });
+  } catch (error) {
+    return res.status(error.statusCode || 400).json({ error: error.message || 'Unable to read this device-data file.' });
+  }
+}
+
+async function importDeviceData(req, res) {
+  try {
+    const { packageData, options } = transferRequestFromRequest(req);
+    const result = await deviceDataTransferService.importDeviceDataPackage(
+      packageData,
+      {
+        createUnmappedEmployees: options.create_unmapped_employees === true,
+        selectedDeviceUserIds: options.selected_device_user_ids,
+        previewToken: options.preview_token,
+        confirmationText: options.confirmation_text,
+        acknowledgeUnverifiedSource: options.acknowledge_unverified_source === true,
+        approvedExistingLinks: options.approved_existing_links,
+      }
+    );
+    return res.json({ message: 'Device data imported.', result });
+  } catch (error) {
+    console.error('Import device data error:', error.message);
+    return res.status(error.statusCode || 400).json({
+      error: error.message || 'Unable to import device data.',
+      code: error.code || undefined,
+      partial_import: error.partialImport === true,
+      committed_batches: error.partialImport === true ? error.committedBatches : undefined,
+      backup_verified: error.partialImport === true ? error.backupVerified === true : undefined,
+    });
+  }
+}
+
+function listDeviceDataImports(req, res) {
+  try {
+    return res.json({ imports: deviceDataTransferService.listDeviceTransferImports(req.query?.limit) });
+  } catch (error) {
+    return res.status(500).json({ error: 'Unable to load device-data import history.' });
+  }
+}
+
 module.exports = {
   bridgeStatus,
-  listDevices, createDevice, updateDevice, deleteDevice,
-  testDeviceConnection, testSavedDeviceConnection,
+  listDevices, createDevice, updateDevice, testDeviceConnection, testSavedDeviceConnection,
   connectDevice, disconnectDevice, deviceStatus, deviceInfo,
   pullLogsFromDevice, syncLogsToDatabase,
   getAutoSyncStatus: getAutoSyncStatusCtrl, toggleAutoSync,
+  exportDeviceData, previewDeviceData, importDeviceData, listDeviceDataImports,
 };

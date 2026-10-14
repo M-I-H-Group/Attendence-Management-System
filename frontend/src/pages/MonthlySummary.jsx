@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../services/api';
+import { downloadExcelResponse, excelExportError } from '../utils/downloadExcel';
 import { useDateSystem } from '../context/DateSystemContext';
 import { daysInBsMonth, bsToAd, adToBs } from '../utils/bikramSambat';
 import DateRangeSelector from '../components/ui/DateRangeSelector';
@@ -128,31 +129,23 @@ export default function MonthlySummary() {
   useEffect(() => { loadDepts(); }, []);
   useEffect(() => { load(); }, [exportDateFrom, exportDateTo, filterDept, isBs]);
 
-  async function handleExport(format) {
+  async function handleExport() {
     setExporting(true);
     try {
-      const params = { year, month, format, data: exportData };
+      const params = { year, month, format: 'xlsx', data: exportData };
       if (exportDateFrom) params.startDate = exportDateFrom;
       if (exportDateTo) params.endDate = exportDateTo;
       if (filterDept) params.department_id = filterDept;
-      const res = await api.get('/reports/export-monthly', { params, responseType: 'blob' });
-      const blob = new Blob([res.data], { type: format === 'csv' ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = exportDateFrom && exportDateTo
-        ? `attendance_${exportDateFrom}_to_${exportDateTo}.${format === 'csv' ? 'csv' : 'xlsx'}`
-        : `monthly_summary_${year}_${month}.${format === 'csv' ? 'csv' : 'xlsx'}`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      toast.success(`${format.toUpperCase()} monthly summary downloaded.`);
-    } catch (err) {
-      console.error('Export failed', err);
-      toast.error('Monthly summary export failed. Please try again.');
-    }
-    finally { setExporting(false); }
+      const response = await api.get('/reports/export-monthly', { params, responseType: 'blob' });
+      const filename = exportDateFrom && exportDateTo
+        ? `attendance_${exportDateFrom}_to_${exportDateTo}.xlsx`
+        : `monthly_summary_${year}_${month}.xlsx`;
+      await downloadExcelResponse(response, filename);
+      toast.success('Excel monthly summary downloaded.');
+    } catch (error) {
+      console.error('Monthly Excel export failed', error);
+      toast.error(await excelExportError(error, 'Monthly summary Excel export failed.'));
+    } finally { setExporting(false); }
   }
 
   const monthList = isBs ? bsMonthNames : monthNames;
@@ -188,14 +181,11 @@ export default function MonthlySummary() {
                 <option value="raw">Raw</option>
               </select>
             </label>
-            <Button variant="success" onClick={() => handleExport('xlsx')} loading={exporting}>
+            <Button variant="success" onClick={handleExport} loading={exporting}>
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
               Export Excel
             </Button>
-            <Button variant="secondary" onClick={() => handleExport('csv')} loading={exporting}>
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-              CSV
-            </Button>
+
           </>
         }
       />
@@ -256,7 +246,7 @@ export default function MonthlySummary() {
           <div className="card !p-3 flex items-center gap-3 border-amber-200 bg-amber-50">
             <svg className="w-5 h-5 text-amber-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
             <p className="text-amber-700 text-sm flex-1">
-              {n} mis-typed device punch{n === 1 ? '' : 'es'} auto-fixed in this period. Open the <button onClick={() => setShowRawLog(true)} className="underline font-semibold">Raw Punch Log</button> tab to see each original entry and why it was fixed.
+              {n} punch event{n === 1 ? '' : 's'} flagged for review or overtime exclusion. No Check In/Out types were automatically changed. Open the <button onClick={() => setShowRawLog(true)} className="underline font-semibold">Raw Punch Log</button> tab to see each original entry and why it was flagged.
             </p>
           </div>
         );
@@ -269,8 +259,8 @@ export default function MonthlySummary() {
         </div>
         <p className="text-[11px] text-gray-400 leading-snug max-w-md">
           {showRawLog
-            ? 'Raw view — every punch exactly as recorded by the device, with auto-fixed and excluded entries flagged.'
-            : 'Organized view — device mistakes like a second check-in where a check-out was intended are auto-fixed and counted once; overtime counts only after office hours.'}
+            ? 'Raw view — original recorded punch types; uncertain sequences are marked Review and overtime exclusions are shown.'
+            : 'Organized view — reports use original Check In/Out types. Unmatched or repeated punches require operator review; no checkout is invented.'}
         </p>
       </div>
 
@@ -286,7 +276,7 @@ export default function MonthlySummary() {
                   <th className="th">Department</th>
                   <th className="th">Punch Time</th>
                   <th className="th">Type</th>
-                  <th className="th">Fixed</th>
+                  <th className="th">Review / Exclusion</th>
                   <th className="th">Source</th>
                   <th className="th">Device IP</th>
                   <th className="th">Notes</th>
@@ -327,7 +317,7 @@ export default function MonthlySummary() {
                         <span title={p.fixed_reason || ''} className="badge-red !text-[10px] cursor-help">Excluded (not OT)</span>
                       ) : p.fixed ? (
                         <span title={p.fixed_reason || ''} className="badge-yellow !text-[10px] cursor-help">
-                          {p.fixed === 'check_in' ? 'Treated as Check In' : 'Treated as Check Out'}
+                          {p.fixed === 'review' ? 'Review punch type' : 'Check event'}
                         </span>
                       ) : (
                         <span className="text-gray-300 text-xs">—</span>

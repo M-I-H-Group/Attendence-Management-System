@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import api from '../services/api';
 import { useDateSystem } from '../context/DateSystemContext';
 import { todayLocal, toDateStrLocal } from '../utils/date';
-import { adToBs, bsToAd, daysInBsMonth } from '../utils/bikramSambat';
+import { adToBs, bsToAd } from '../utils/bikramSambat';
 import BsDatePicker from '../components/ui/BsDatePicker';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
 import Modal from '../components/ui/Modal';
@@ -13,6 +14,11 @@ import EmptyState from '../components/ui/EmptyState';
 import Alert from '../components/ui/Alert';
 import { LoadingScreen } from '../components/ui/Spinner';
 import { useToast } from '../context/ToastContext';
+import FormattedAttendanceTable from '../features/attendance/FormattedAttendanceTable';
+import AttendanceHistoryPanel from '../features/attendance/AttendanceHistoryPanel';
+import { getSocket } from '../services/socket';
+import { attendanceSourceLabel, attendanceRangeError } from '../utils/recordsPresentation';
+import { downloadExcelResponse, excelExportError } from '../utils/downloadExcel';
 
 const ICONS = {
   add: <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>,
@@ -21,16 +27,26 @@ const ICONS = {
   refresh: <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>,
 };
 
+function validDateParam(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(value) : '';
+}
+
 export default function Attendance() {
+  const [searchParams] = useSearchParams();
+  const requestedFrom = validDateParam(searchParams.get('from'));
+  const requestedTo = validDateParam(searchParams.get('to'));
+  const requestedRange = requestedFrom && requestedTo && requestedFrom <= requestedTo;
+  const requestedView = searchParams.get('view');
   const [records, setRecords] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [date, setDate] = useState(todayLocal());
-  const [period, setPeriod] = useState('day');
-  const [customFrom, setCustomFrom] = useState(todayLocal());
-  const [customTo, setCustomTo] = useState(todayLocal());
+  const [date, setDate] = useState(requestedRange ? requestedTo : todayLocal());
+  // A single explicit From/To range drives Punch Details and Attendance Table.
+  // There are no hidden preset-period filters or separate Apply buttons.
+  const [customFrom, setCustomFrom] = useState(requestedRange ? requestedFrom : todayLocal());
+  const [customTo, setCustomTo] = useState(requestedRange ? requestedTo : todayLocal());
   const [filterDept, setFilterDept] = useState('');
   const [filterEmp, setFilterEmp] = useState('');
   const [recordSort, setRecordSort] = useState({ field: 'check_time', direction: 'desc' });
@@ -41,15 +57,30 @@ export default function Attendance() {
   const [editForm, setEditForm] = useState({ check_time: '', check_type: '', notes: '', override_reason: '' });
   const [showAdd, setShowAdd] = useState(false);
   const [showBulkMark, setShowBulkMark] = useState(false);
+  const [historyTarget, setHistoryTarget] = useState(null);
   const [error, setError] = useState('');
   const [deleteDialog, setDeleteDialog] = useState({ open: false, id: null });
   const [bulkDeleteDialog, setBulkDeleteDialog] = useState({ open: false });
   const [deleteReason, setDeleteReason] = useState('');
   const [exporting, setExporting] = useState(false);
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const [recordView, setRecordView] = useState('records');
+  const [recordView, setRecordView] = useState(
+    ['formatted', 'records', 'day'].includes(requestedView) ? requestedView : 'records'
+  );
+  const [formattedRefreshToken, setFormattedRefreshToken] = useState(0);
+  const [recordsRefreshToken, setRecordsRefreshToken] = useState(0);
+  const [metaRefreshToken, setMetaRefreshToken] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const [liveConnected, setLiveConnected] = useState(false);
   const [dailySummary, setDailySummary] = useState([]);
   const [loadingSummary, setLoadingSummary] = useState(false);
+  const [recordsLoadError, setRecordsLoadError] = useState('');
+  const [summaryLoadError, setSummaryLoadError] = useState('');
+  const [recordsLoadedScope, setRecordsLoadedScope] = useState('');
+  const [summaryLoadedScope, setSummaryLoadedScope] = useState('');
+  const [lastRecordsLoadedAt, setLastRecordsLoadedAt] = useState(null);
+  const [lastSummaryLoadedAt, setLastSummaryLoadedAt] = useState(null);
+  const recordsRequestRef = useRef(0);
+  const summaryRequestRef = useRef(0);
   const [expandedEmp, setExpandedEmp] = useState(null);
   const [exportData, setExportData] = useState('both');
   const [recordPage, setRecordPage] = useState(1);
@@ -69,11 +100,11 @@ export default function Attendance() {
   });
 
   const [addForm, setAddForm] = useState({
-    employee_id: '', check_time: '', check_type: 'check_in', notes: '', is_overtime: false,
+    employee_id: '', check_time: '', check_type: 'check_in', notes: '', override_reason: '', is_overtime: false,
   });
   const [bulkForm, setBulkForm] = useState({
     employee_ids: [], date: todayLocal(),
-    check_in_time: '09:00', check_out_time: '17:00', notes: '', is_overtime: false,
+    check_in_time: '09:00', check_out_time: '17:00', notes: '', override_reason: '', is_overtime: false,
   });
   const [bulkSearch, setBulkSearch] = useState('');
   const [correctionTarget, setCorrectionTarget] = useState(null);
@@ -141,58 +172,49 @@ export default function Attendance() {
   }
 
   function getSelectedRange() {
-    if (period === 'all') return { from: null, to: null };
-    if (period === 'custom') return { from: customFrom, to: customTo };
-    if (!date) return { from: null, to: null };
-    if (period === 'day') return { from: date, to: date };
-
-    const selectedDate = new Date(`${date}T00:00:00`);
-    if (period === 'week') {
-      const monday = new Date(selectedDate);
-      monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-      const sunday = new Date(monday);
-      sunday.setDate(sunday.getDate() + 6);
-      return { from: toDateStrLocal(monday), to: toDateStrLocal(sunday) };
-    }
-
-    if (isBs) {
-      const [year, month] = adToBs(date).split('-').map(Number);
-      return {
-        from: bsToAd(`${year}-${String(month).padStart(2, '0')}-01`),
-        to: bsToAd(`${year}-${String(month).padStart(2, '0')}-${String(daysInBsMonth(year, month)).padStart(2, '0')}`),
-      };
-    }
-
-    const year = selectedDate.getFullYear();
-    const month = selectedDate.getMonth();
-    return {
-      from: `${year}-${String(month + 1).padStart(2, '0')}-01`,
-      to: toDateStrLocal(new Date(year, month + 1, 0)),
-    };
+    return { from: customFrom, to: customTo };
   }
 
+  // Changing either date immediately updates the visible range. If the new
+  // boundary crosses the other, move the other boundary to the same day.
+  function changeRangeBoundary(field, next) {
+    if (field === 'from') {
+      setCustomFrom(next);
+      if (next && customTo && next > customTo) setCustomTo(next);
+    } else {
+      setCustomTo(next);
+      if (next && customFrom && next < customFrom) setCustomFrom(next);
+    }
+  }
+
+
   async function loadRecords() {
+    const requestId = ++recordsRequestRef.current;
+    if (recordView !== 'records') {
+      setLoading(false);
+      return true;
+    }
     const range = getSelectedRange();
-    if (period !== 'all' && (!range.from || !range.to || range.from > range.to)) {
+    const invalidRange = attendanceRangeError(range.from, range.to);
+    if (invalidRange) {
+      setRecordsLoadError(invalidRange);
       setRecords([]);
       setLoading(false);
-      return;
+      return false;
     }
+    const requestScope = JSON.stringify([recordView, range.from, range.to, filterDept, filterEmp, recordPage]);
     try {
       setLoading(true);
-      const isRawRecordView = recordView === 'records';
       const params = {
-        page: isRawRecordView ? recordPage : 1,
-        page_size: isRawRecordView ? 250 : 5000,
+        page: recordPage,
+        page_size: 250,
+        from: range.from,
+        to: range.to,
       };
-      if (period === 'day' && range.from) params.date = range.from;
-      else {
-        if (range.from) params.from = range.from;
-        if (range.to) params.to = range.to;
-      }
       if (filterEmp) params.employee_id = filterEmp;
       if (filterDept) params.department_id = filterDept;
       const res = await api.get('/attendance', { params });
+      if (requestId !== recordsRequestRef.current) return false;
       setRecords(res.data.records || []);
       setRecordPagination(res.data.pagination || {
         page: params.page,
@@ -208,25 +230,41 @@ export default function Attendance() {
         check_ins: (res.data.records || []).filter((record) => record.check_type === 'check_in').length,
         check_outs: (res.data.records || []).filter((record) => record.check_type === 'check_out').length,
       });
+      setRecordsLoadedScope(requestScope);
+      setLastRecordsLoadedAt(Date.now());
+      setRecordsLoadError('');
+      return true;
     } catch (err) {
+      if (requestId !== recordsRequestRef.current) return false;
       console.error(err);
+      setRecordsLoadError(err.response?.data?.error || 'Could not load Punch Details.');
+      return false;
     } finally {
-      setLoading(false);
+      if (requestId === recordsRequestRef.current) setLoading(false);
     }
   }
 
   async function loadDailySummary() {
+    const requestId = ++summaryRequestRef.current;
+    const requestScope = JSON.stringify([date, filterDept]);
     try {
       setLoadingSummary(true);
       const params = { date };
       if (filterDept) params.department_id = filterDept;
       const res = await api.get('/attendance/summary', { params });
+      if (requestId !== summaryRequestRef.current) return false;
       setDailySummary(res.data.summary || []);
+      setSummaryLoadedScope(requestScope);
+      setLastSummaryLoadedAt(Date.now());
+      setSummaryLoadError('');
+      return true;
     } catch (err) {
+      if (requestId !== summaryRequestRef.current) return false;
       console.error(err);
-      setDailySummary([]);
+      setSummaryLoadError(err.response?.data?.error || 'Could not load Daily Summary.');
+      return false;
     } finally {
-      setLoadingSummary(false);
+      if (requestId === summaryRequestRef.current) setLoadingSummary(false);
     }
   }
 
@@ -240,16 +278,60 @@ export default function Attendance() {
       setEmployees(empRes.data.employees);
       setDepartments(deptRes.data.departments);
       setSettings(settingsRes.data.settings);
+      return true;
     } catch (err) {
       console.error(err);
+      return false;
     }
   }
 
-  useEffect(() => { loadMeta(); }, []);
-  useEffect(() => { setRecordPage(1); }, [date, period, customFrom, customTo, filterDept, filterEmp, isBs, recordView]);
-  useEffect(() => { loadRecords(); }, [date, period, customFrom, customTo, filterDept, filterEmp, isBs, recordView, recordPage]);
-  useEffect(() => { loadDailySummary(); }, [date, filterDept]);
-  useEffect(() => { setSelected(new Set()); }, [date, period, customFrom, customTo, filterDept, filterEmp, recordPage]);
+  useEffect(() => { loadMeta(); }, [metaRefreshToken]);
+  useEffect(() => { setRecordPage(1); }, [customFrom, customTo, filterDept, filterEmp, recordView]);
+  useEffect(() => { loadRecords(); }, [customFrom, customTo, filterDept, filterEmp, recordView, recordPage, recordsRefreshToken]);
+  useEffect(() => {
+    if (recordView === 'day') loadDailySummary();
+  }, [date, filterDept, recordView, recordsRefreshToken]);
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket) return undefined;
+    const updateLiveStatus = () => setLiveConnected(Boolean(socket.connected));
+    updateLiveStatus();
+    socket.on('connect', updateLiveStatus);
+    socket.on('disconnect', updateLiveStatus);
+
+    let timer = null;
+    let refreshMeta = false;
+    const scheduleRefresh = (includeMeta = false) => {
+      refreshMeta = refreshMeta || includeMeta;
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (refreshMeta) setMetaRefreshToken((token) => token + 1);
+        refreshMeta = false;
+        setRecordsRefreshToken((token) => token + 1);
+        setFormattedRefreshToken((token) => token + 1);
+      }, 180);
+    };
+    const handleAttendance = () => scheduleRefresh(false);
+    const handleEmployeeMapping = () => scheduleRefresh(true);
+
+    socket.on('attendance:new', handleAttendance);
+    socket.on('device:user-imported', handleEmployeeMapping);
+    socket.on('device:users-bulk-imported', handleEmployeeMapping);
+    socket.on('device:user-mapped', handleEmployeeMapping);
+    socket.on('device:user-unmapped', handleEmployeeMapping);
+
+    return () => {
+      if (timer) window.clearTimeout(timer);
+      socket.off('connect', updateLiveStatus);
+      socket.off('disconnect', updateLiveStatus);
+      socket.off('attendance:new', handleAttendance);
+      socket.off('device:user-imported', handleEmployeeMapping);
+      socket.off('device:users-bulk-imported', handleEmployeeMapping);
+      socket.off('device:user-mapped', handleEmployeeMapping);
+      socket.off('device:user-unmapped', handleEmployeeMapping);
+    };
+  }, []);
+  useEffect(() => { setSelected(new Set()); }, [customFrom, customTo, filterDept, filterEmp, recordPage]);
   useEffect(() => {
     if (settings) {
       setBulkForm(prev => ({
@@ -266,17 +348,6 @@ export default function Attendance() {
     const offset = d.getTimezoneOffset();
     const local = new Date(d.getTime() - offset * 60000);
     return local.toISOString().slice(0, 16);
-  }
-
-  function getRecordStatus(rec) {
-    if (rec.check_type !== 'check_in') return null;
-    const shiftStart = settings?.shift_start || '09:00';
-    const lateThreshold = parseInt(settings?.late_threshold_minutes || '15', 10);
-    const checkTime = new Date(rec.check_time);
-    const [h, m] = shiftStart.split(':').map(Number);
-    const threshold = new Date(checkTime);
-    threshold.setHours(h, m + lateThreshold, 0, 0);
-    return checkTime > threshold ? 'late' : 'on_time';
   }
 
   function toggleSelectAll() {
@@ -325,6 +396,7 @@ export default function Attendance() {
   }
 
   async function saveEdit(id) {
+    if (recordsUnsafeToEdit) { setError('Refresh Punch Details before changing records.'); return; }
     if (!editForm.override_reason.trim()) { setError('Override reason is required for audit trail'); return; }
     setError('');
     try {
@@ -341,6 +413,7 @@ export default function Attendance() {
   }
 
   async function confirmDelete() {
+    if (recordsUnsafeToEdit) { setError('Refresh Punch Details before deleting records.'); return; }
     if (!deleteReason.trim()) { setError('Reason is required'); return; }
     try {
       await api.delete(`/attendance/${deleteDialog.id}`, { data: { override_reason: deleteReason } });
@@ -352,12 +425,13 @@ export default function Attendance() {
   }
 
   function handleBulkDelete() {
-    if (selected.size === 0) return;
+    if (recordsUnsafeToEdit || selected.size === 0) return;
     setBulkDeleteDialog({ open: true });
     setDeleteReason('');
   }
 
   async function confirmBulkDelete() {
+    if (recordsUnsafeToEdit) { setError('Refresh Punch Details before deleting records.'); return; }
     if (!deleteReason.trim()) { setError('Reason is required'); return; }
     try {
       await api.post('/attendance/bulk-delete', { ids: [...selected], override_reason: deleteReason });
@@ -370,16 +444,32 @@ export default function Attendance() {
   }
 
   async function reloadData() {
-    loadRecords();
-    if (recordView === 'day') loadDailySummary();
+    setFormattedRefreshToken((token) => token + 1);
+    await loadRecords();
+    if (recordView === 'day') await loadDailySummary();
+  }
+
+  async function handleManualRefresh() {
+    setRefreshing(true);
+    try {
+      const results = await Promise.all([
+        loadMeta(),
+        loadRecords(),
+        recordView === 'day' ? loadDailySummary() : Promise.resolve(true),
+      ]);
+      if (results.every(Boolean)) toast.success('Attendance refreshed.');
+      else toast.error('Some attendance data could not be refreshed.');
+    } finally {
+      setRefreshing(false);
+    }
   }
 
   async function handleAdd(e) {
     e.preventDefault(); setError('');
     try {
-      await api.post('/attendance', { employee_id: parseInt(addForm.employee_id, 10), check_time: addForm.check_time, check_type: addForm.check_type, notes: addForm.notes || undefined, is_overtime: addForm.is_overtime });
+      await api.post('/attendance', { employee_id: parseInt(addForm.employee_id, 10), check_time: addForm.check_time, check_type: addForm.check_type, notes: addForm.notes || undefined, override_reason: addForm.override_reason, is_overtime: addForm.is_overtime });
       setShowAdd(false);
-      setAddForm({ employee_id: '', check_time: '', check_type: 'check_in', notes: '', is_overtime: false });
+      setAddForm({ employee_id: '', check_time: '', check_type: 'check_in', notes: '', override_reason: '', is_overtime: false });
       toast.success('Attendance record added.');
       reloadData();
     } catch (err) { setError(err.response?.data?.error || 'Add failed'); }
@@ -389,21 +479,23 @@ export default function Attendance() {
     e.preventDefault(); setError('');
     if (bulkForm.employee_ids.length === 0) { setError('Select at least one employee'); return; }
     try {
-      await api.post('/attendance/bulk-mark', { employee_ids: bulkForm.employee_ids, date: bulkForm.date, check_in_time: bulkForm.check_in_time || undefined, check_out_time: bulkForm.check_out_time || undefined, notes: bulkForm.notes || undefined, is_overtime: bulkForm.is_overtime });
+      await api.post('/attendance/bulk-mark', { employee_ids: bulkForm.employee_ids, date: bulkForm.date, check_in_time: bulkForm.check_in_time || undefined, check_out_time: bulkForm.check_out_time || undefined, notes: bulkForm.notes || undefined, override_reason: bulkForm.override_reason, is_overtime: bulkForm.is_overtime });
       setShowBulkMark(false);
-      setBulkForm({ employee_ids: [], date: todayLocal(), check_in_time: '09:00', check_out_time: '17:00', notes: '', is_overtime: false });
+      setBulkForm({ employee_ids: [], date: todayLocal(), check_in_time: '09:00', check_out_time: '17:00', notes: '', override_reason: '', is_overtime: false });
       toast.success('Bulk attendance records created.');
       reloadData();
     } catch (err) { setError(err.response?.data?.error || 'Bulk mark failed'); }
   }
 
   function openCorrection(emp) {
+    if (summaryUnsafeToEdit) return;
     setCorrectionTarget(emp);
     setCorrectionForm({ status: emp.day_status_correction || '', note: emp.day_status_note || '' });
   }
 
   async function saveCorrection(e) {
     e.preventDefault();
+    if (summaryUnsafeToEdit) { setError('Refresh Daily Summary before saving a correction.'); return; }
     setError('');
     setSavingCorrection(true);
     try {
@@ -420,43 +512,41 @@ export default function Attendance() {
     finally { setSavingCorrection(false); }
   }
 
-  async function handleExportAttendance(format) {
-    if (!selectedRange.from || !selectedRange.to || rangeValidationError) return;
+  async function handleExportAttendance() {
+    if (rangeValidationError) {
+      setError(rangeValidationError);
+      return;
+    }
     setExporting(true);
+    setError('');
     try {
-      const params = { format, data: exportData };
+      const params = { format: 'xlsx', data: exportData };
       params.startDate = selectedRange.from;
       params.endDate = selectedRange.to;
       if (filterDept) params.department_id = filterDept;
       if (filterEmp) params.employee_id = filterEmp;
-      const res = await api.get('/reports/export-attendance', { params, responseType: 'blob' });
-      const blob = new Blob([res.data], { type: format === 'csv' ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `attendance_${selectedRange.from}_to_${selectedRange.to}.${format === 'csv' ? 'csv' : 'xlsx'}`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      toast.success(`${format.toUpperCase()} attendance export downloaded.`);
-    } catch (err) { console.error('Export failed', err); setError('Export failed'); }
-    finally { setExporting(false); }
+      const response = await api.get('/reports/export-attendance', { params, responseType: 'blob' });
+      const filename = `attendance_${selectedRange.from}_to_${selectedRange.to}.xlsx`;
+      await downloadExcelResponse(response, filename);
+      toast.success('Excel attendance export downloaded.');
+    } catch (error) {
+      const message = await excelExportError(error, 'Attendance Excel export failed.');
+      setError(message);
+      toast.error(message);
+    } finally { setExporting(false); }
   }
 
   const selectedRange = getSelectedRange();
-  const rangeLabel = period === 'all'
-    ? 'All dates'
-    : !selectedRange.from || !selectedRange.to
-      ? 'Select date range'
-      : selectedRange.from === selectedRange.to
+  const recordsScopeStale = Boolean(recordsLoadedScope && recordsLoadedScope !== JSON.stringify([recordView, selectedRange.from, selectedRange.to, filterDept, filterEmp, recordPage]));
+  const summaryScopeStale = Boolean(summaryLoadedScope && summaryLoadedScope !== JSON.stringify([date, filterDept]));
+  const recordsUnsafeToEdit = Boolean(recordsLoadError || recordsScopeStale || loading);
+  const summaryUnsafeToEdit = Boolean(summaryLoadError || summaryScopeStale || loadingSummary);
+  const rangeLabel = !selectedRange.from || !selectedRange.to
+    ? 'Select date range'
+    : selectedRange.from === selectedRange.to
       ? fmtDate(selectedRange.from)
       : `${fmtDate(selectedRange.from)} – ${fmtDate(selectedRange.to)}`;
-  const rangeValidationError = period !== 'all' && (!selectedRange.from || !selectedRange.to)
-    ? 'Select both dates to view attendance records.'
-    : period === 'custom' && selectedRange.from > selectedRange.to
-      ? 'The start date must be on or before the end date.'
-      : '';
+  const rangeValidationError = attendanceRangeError(selectedRange.from, selectedRange.to);
   const filteredDailySummary = dailySummary.filter(emp => !filterEmp || String(emp.employee_id) === filterEmp);
   const employeeSummary = Array.from(records.reduce((groups, record) => {
     const current = groups.get(record.employee_id) || {
@@ -481,7 +571,7 @@ export default function Attendance() {
     return groups;
   }, new Map()).values()).map(employee => ({ ...employee, days: employee.dates.size }));
   const matrixDates = [];
-  if (selectedRange.from && selectedRange.to && selectedRange.from <= selectedRange.to && period !== 'all') {
+  if (selectedRange.from && selectedRange.to && selectedRange.from <= selectedRange.to) {
     const first = new Date(`${selectedRange.from}T00:00:00`);
     const last = new Date(`${selectedRange.to}T00:00:00`);
     const span = Math.round((last - first) / 86400000) + 1;
@@ -586,38 +676,9 @@ export default function Attendance() {
     }
   }
 
-  const tabBtn = (active) => `${active ? 'tab tab-active' : 'tab'}`;
+  const tabBtn = (active) => `${active ? 'tab tab-active' : 'tab'} whitespace-nowrap`;
 
-  function selectPreset(preset) {
-    const today = todayLocal();
-    setDate(today);
-
-    if (preset === 'today') {
-      setPeriod('day');
-      if (recordView === 'employees') setRecordView('records');
-      return;
-    }
-    if (preset === 'week') {
-      setPeriod('week');
-      setRecordView('records');
-      return;
-    }
-    if (preset === 'month') {
-      setPeriod('month');
-      setRecordView('records');
-      return;
-    }
-    if (preset === 'last3') {
-      const start = new Date(`${today}T00:00:00`);
-      start.setMonth(start.getMonth() - 3);
-      setCustomFrom(toDateStrLocal(start));
-      setCustomTo(today);
-      setPeriod('custom');
-      setRecordView('records');
-    }
-  }
-
-  const pageDateLabel = period === 'day' && date
+  const pageDateLabel = recordView === 'day' && date
     ? new Date(`${date}T00:00:00`).toLocaleDateString('en-US', {
         weekday: 'long',
         month: 'long',
@@ -670,247 +731,49 @@ export default function Attendance() {
           {rangeValidationError}
         </Alert>
       )}
-
-      <div className="card !rounded-xl !shadow-none">
-        <div className="flex flex-wrap items-center gap-2 p-2">
-          {[
-            ['today', 'Today'],
-            ['week', 'This Week'],
-            ['month', 'This Month'],
-            ['last3', 'Last 3 Months'],
-          ].map(([key, label]) => {
-            const active =
-              (key === 'today' && period === 'day' && date === todayLocal()) ||
-              (key === 'week' && period === 'week') ||
-              (key === 'month' && period === 'month');
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => selectPreset(key)}
-                className={`rounded-lg border px-3.5 py-2 text-sm font-medium transition-colors ${
-                  active
-                    ? 'border-blue-200 bg-blue-50 text-blue-700'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
-
-          <div className="mx-1 hidden h-7 w-px bg-slate-200 lg:block" />
-
-          <div className="flex min-w-[330px] flex-1 flex-wrap items-center gap-2">
-            {isBs ? (
-              <>
-                <BsDatePicker
-                  value={selectedRangeFrom ? adToBs(selectedRangeFrom) : ''}
-                  onChange={(bs) => {
-                    setCustomFrom(bsToAd(bs));
-                    setCustomTo(selectedRangeTo || bsToAd(bs));
-                    setPeriod('custom');
-                    setRecordView('records');
-                  }}
-                  className="min-w-36 flex-1"
-                />
-                <span className="text-xs text-slate-400">to</span>
-                <BsDatePicker
-                  value={selectedRangeTo ? adToBs(selectedRangeTo) : ''}
-                  onChange={(bs) => {
-                    setCustomFrom(selectedRangeFrom || bsToAd(bs));
-                    setCustomTo(bsToAd(bs));
-                    setPeriod('custom');
-                    setRecordView('records');
-                  }}
-                  className="min-w-36 flex-1"
-                />
-              </>
-            ) : (
-              <>
-                <input
-                  type="date"
-                  value={selectedRangeFrom}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    setCustomFrom(next);
-                    setCustomTo(selectedRangeTo || next);
-                    setPeriod('custom');
-                    setRecordView('records');
-                  }}
-                  className="min-w-36 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
-                />
-                <span className="text-xs text-slate-400">to</span>
-                <input
-                  type="date"
-                  value={selectedRangeTo}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    setCustomFrom(selectedRangeFrom || next);
-                    setCustomTo(next);
-                    setPeriod('custom');
-                    setRecordView('records');
-                  }}
-                  className="min-w-36 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
-                />
-              </>
-            )}
+      {recordView === 'records' && (recordsLoadError || recordsScopeStale) && (
+        <Alert variant="warning" title={recordsLoadError ? 'Punch Details could not refresh' : 'Punch Details updating'}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>{recordsLoadError || 'Loading the selected filters.'} {lastRecordsLoadedAt && 'Last successful load: ' + new Date(lastRecordsLoadedAt).toLocaleTimeString() + '.'} {recordsScopeStale && 'Showing data from previous filters.'}</span>
+            <Button variant="secondary" size="sm" loading={refreshing} onClick={handleManualRefresh}>Retry</Button>
           </div>
-
-          <div className="mx-1 hidden h-7 w-px bg-slate-200 xl:block" />
-
-          <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">Data</span>
-          <select
-            value={exportData}
-            onChange={(event) => setExportData(event.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none"
-          >
-            <option value="both">Organized + Raw</option>
-            <option value="organized">Organized Only</option>
-            <option value="raw">Raw Only</option>
-          </select>
-
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setExportMenuOpen((open) => !open)}
-              disabled={exporting || period === 'all' || !!rangeValidationError}
-              aria-haspopup="menu"
-              aria-expanded={exportMenuOpen}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:opacity-40"
-            >
-              <svg className="h-4 w-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14a2 2 0 002-2v-4M3 15v4a2 2 0 002 2" />
-              </svg>
-              {exporting ? 'Exporting…' : 'Export'}
-              <svg className={`h-3.5 w-3.5 text-slate-400 transition-transform ${exportMenuOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-              </svg>
-            </button>
-
-            {exportMenuOpen && !exporting && (
-              <div
-                role="menu"
-                className="absolute right-0 z-30 mt-2 w-72 overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setExportMenuOpen(false);
-                    handleExportAttendance('xlsx');
-                  }}
-                  className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-slate-50"
-                >
-                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
-                    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 3h7l5 5v13H7a2 2 0 01-2-2V5a2 2 0 012-2zm7 0v6h6M9 13h6m-6 4h6" />
-                    </svg>
-                  </span>
-                  <span className="min-w-0">
-                    <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                      Excel (.xlsx)
-                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700">Recommended</span>
-                    </span>
-                    <span className="mt-0.5 block text-xs leading-4 text-slate-500">
-                      Best for reviewing, filtering, sharing, and multiple organized/raw sheets.
-                    </span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setExportMenuOpen(false);
-                    handleExportAttendance('csv');
-                  }}
-                  className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-slate-50"
-                >
-                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-                    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 3h7l5 5v13H7a2 2 0 01-2-2V5a2 2 0 012-2zm7 0v6h6" />
-                    </svg>
-                  </span>
-                  <span className="min-w-0">
-                    <span className="text-sm font-semibold text-slate-900">CSV (.csv)</span>
-                    <span className="mt-0.5 block text-xs leading-4 text-slate-500">
-                      Plain data for imports, integrations, scripts, or other systems.
-                    </span>
-                  </span>
-                </button>
-              </div>
-            )}
+        </Alert>
+      )}
+      {recordView === 'day' && (summaryLoadError || summaryScopeStale) && (
+        <Alert variant="warning" title={summaryLoadError ? 'Daily Summary could not refresh' : 'Daily Summary updating'}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>{summaryLoadError || 'Loading the selected date.'} {lastSummaryLoadedAt && 'Last successful load: ' + new Date(lastSummaryLoadedAt).toLocaleTimeString() + '.'} {summaryScopeStale && 'Showing data from the previous date or department.'}</span>
+            <Button variant="secondary" size="sm" loading={refreshing} onClick={handleManualRefresh}>Retry</Button>
           </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        {[
-          {
-            label: 'Total Records',
-            value: recordCounts.total,
-            tone: 'blue',
-            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5h6m-6 4h6m-6 4h4M7 3h10a2 2 0 012 2v14a2 2 0 01-2 2H7a2 2 0 01-2-2V5a2 2 0 012-2z" /></svg>,
-          },
-          {
-            label: 'Employees',
-            value: recordCounts.employees,
-            tone: 'indigo',
-            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2m7-10a4 4 0 100-8 4 4 0 000 8zm13 10v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" /></svg>,
-          },
-          {
-            label: 'Check Ins',
-            value: recordCounts.check_ins,
-            tone: 'emerald',
-            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>,
-          },
-          {
-            label: 'Check Outs',
-            value: recordCounts.check_outs,
-            tone: 'blue',
-            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12H9m0 0 3-3m-3 3 3 3m9-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>,
-          },
-        ].map((stat) => {
-          const toneClasses = {
-            blue: 'bg-blue-50 text-blue-600',
-            indigo: 'bg-indigo-50 text-indigo-600',
-            emerald: 'bg-emerald-50 text-emerald-600',
-          };
-          return (
-            <div key={stat.label} className="card flex min-h-28 items-center gap-4 px-5 py-4">
-              <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${toneClasses[stat.tone]}`}>
-                {stat.icon}
-              </div>
-              <div>
-                <p className="text-xs font-bold uppercase tracking-[0.04em] text-slate-500">{stat.label}</p>
-                <p className="mt-1 text-3xl font-semibold tracking-tight text-slate-950">{stat.value}</p>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+        </Alert>
+      )}
 
       <div className="card !p-4">
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
-          <div className="flex min-w-0 flex-1 flex-col gap-3 lg:flex-row lg:items-center">
-            <div className="flex shrink-0 rounded-xl bg-slate-100 p-1" role="group" aria-label="Attendance record view">
+        <div className="flex flex-col gap-4">
+          <div className="flex min-w-0 flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex max-w-full flex-wrap rounded-xl bg-slate-100 p-1" role="group" aria-label="Attendance record view">
+              <button
+                type="button"
+                aria-pressed={recordView === 'formatted'}
+                onClick={() => setRecordView('formatted')}
+                className={tabBtn(recordView === 'formatted')}
+              >
+                Attendance Table
+              </button>
               <button
                 type="button"
                 aria-pressed={recordView === 'records'}
                 onClick={() => setRecordView('records')}
                 className={tabBtn(recordView === 'records')}
               >
-                Raw Records
+                Punch Details
               </button>
               <button
                 type="button"
                 aria-pressed={recordView === 'day'}
                 onClick={() => {
-                  if (period !== 'day') {
-                    setDate(selectedRangeTo || todayLocal());
-                    setPeriod('day');
-                  }
+                  setDate(selectedRangeTo || todayLocal());
                   setRecordView('day');
                 }}
                 className={tabBtn(recordView === 'day')}
@@ -918,14 +781,20 @@ export default function Attendance() {
                 Daily Summary
               </button>
             </div>
-
-            <p className="max-w-xl text-xs leading-5 text-slate-400">
-              {recordView === 'day'
-                ? 'Organized view — device mistakes like a second check-in where a check-out was intended are auto-fixed, and overtime counts only after office hours.'
-                : 'Raw view — every punch exactly as recorded by the device, with auto-fixed and excluded entries flagged.'}
+            <span role="status" aria-live="polite" className="shrink-0 text-xs font-medium text-slate-500">
+              {liveConnected ? '● Live updates connected' : '○ Live updates unavailable · use Refresh'}
+            </span>
+            </div>
+            <p className="w-full max-w-3xl text-xs leading-5 text-slate-500">
+              {recordView === 'formatted'
+                ? 'Editable four-slot attendance table. Auto chooses punch mappings, the crossed-circle excludes a slot, and restore returns to automatic mapping.'
+                : recordView === 'day'
+                  ? 'Organized view — device mistakes like a second check-in where a check-out was intended are auto-fixed, and overtime counts only after office hours.'
+                  : 'Punch Details include device, manual, imported and corrected entries. They are not immutable original device evidence.'}
             </p>
           </div>
 
+          {recordView === 'day' && (
           <div className="flex flex-wrap items-end gap-2">
             {recordView === 'day' && (
               <div>
@@ -937,6 +806,7 @@ export default function Attendance() {
                   ) : (
                     <input
                       type="date"
+                      aria-label="Daily summary date"
                       value={date}
                       onChange={(event) => setDate(event.target.value)}
                       className="min-w-36 border-x border-slate-200 px-3 py-2 text-sm outline-none"
@@ -974,19 +844,163 @@ export default function Attendance() {
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => {
-                loadRecords();
-                if (recordView === 'day') loadDailySummary();
-              }}
+              onClick={handleManualRefresh}
+              loading={refreshing}
             >
-              {ICONS.refresh}
-              Refresh
+              {!refreshing && ICONS.refresh}
+              {refreshing ? 'Refreshing...' : 'Refresh'}
             </Button>
+          </div>
+          )}
+      {recordView !== 'formatted' && (
+      <div className="space-y-4 border-t border-slate-100 pt-4">
+        {recordView === 'records' && (
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:max-w-2xl">
+            <div className="min-w-0">
+              <label className="mb-1 block text-xs font-semibold text-slate-600">From ({isBs ? 'BS' : 'AD'})</label>
+              {isBs ? (
+                <BsDatePicker
+                  value={selectedRangeFrom ? adToBs(selectedRangeFrom) : ''}
+                  onChange={(bs) => changeRangeBoundary('from', bsToAd(bs))}
+                  className="w-full"
+                />
+              ) : (
+                <input
+                  type="date"
+                  aria-label="From date"
+                  value={selectedRangeFrom}
+                  onChange={(event) => changeRangeBoundary('from', event.target.value)}
+                  className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
+                />
+              )}
+            </div>
+            <div className="min-w-0">
+              <label className="mb-1 block text-xs font-semibold text-slate-600">To ({isBs ? 'BS' : 'AD'})</label>
+              {isBs ? (
+                <BsDatePicker
+                  value={selectedRangeTo ? adToBs(selectedRangeTo) : ''}
+                  onChange={(bs) => changeRangeBoundary('to', bsToAd(bs))}
+                  className="w-full"
+                />
+              ) : (
+                <input
+                  type="date"
+                  aria-label="To date"
+                  value={selectedRangeTo}
+                  onChange={(event) => changeRangeBoundary('to', event.target.value)}
+                  className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-400"
+                />
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className={recordView === 'records'
+          ? 'grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.35fr)_auto] xl:items-end'
+          : 'flex min-w-0 flex-wrap items-end gap-3'}>
+          {recordView === 'records' && (
+            <>
+              <div className="min-w-0">
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Department</label>
+                <select value={filterDept} onChange={(event) => setFilterDept(event.target.value)} className="select w-full !py-2">
+                  <option value="">All departments</option>
+                  {departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}
+                </select>
+              </div>
+              <div className="min-w-0">
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Employee</label>
+                <select value={filterEmp} onChange={(event) => setFilterEmp(event.target.value)} className="select w-full !py-2">
+                  <option value="">All employees</option>
+                  {employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.employee_id} · {employee.first_name} {employee.last_name}</option>)}
+                </select>
+              </div>
+            </>
+          )}
+          <div className="min-w-0">
+            <label className="mb-1 block text-xs font-semibold text-slate-600">Export contents</label>
+          <select
+            aria-label="Export contents"
+            value={exportData}
+            onChange={(event) => setExportData(event.target.value)}
+            className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none"
+          >
+            <option value="both">Daily Summary + Punch Details</option>
+            <option value="organized">Daily Summary Only</option>
+            <option value="raw">Punch Details Only</option>
+          </select>
+          </div>
+
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {recordView === 'records' && (
+            <Button variant="secondary" size="sm" onClick={handleManualRefresh} loading={refreshing}>
+              {!refreshing && ICONS.refresh}
+              {refreshing ? 'Refreshing...' : 'Refresh'}
+            </Button>
+          )}
+          <Button size="sm" variant="secondary"
+            onClick={handleExportAttendance}
+            loading={exporting}
+            disabled={!!rangeValidationError}>
+            {exporting ? 'Exporting Excel…' : 'Export Excel (.xlsx)'}
+          </Button>
           </div>
         </div>
       </div>
+      )}
 
-      {recordView === 'records' && selected.size > 0 && (
+
+        </div>
+      </div>
+
+      {recordView === 'records' && (
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        {[
+          {
+            label: 'Total Records',
+            value: !recordsScopeStale && recordsLoadedScope ? recordCounts.total : '—',
+            tone: 'blue',
+            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5h6m-6 4h6m-6 4h4M7 3h10a2 2 0 012 2v14a2 2 0 01-2 2H7a2 2 0 01-2-2V5a2 2 0 012-2z" /></svg>,
+          },
+          {
+            label: 'Employees',
+            value: !recordsScopeStale && recordsLoadedScope ? recordCounts.employees : '—',
+            tone: 'indigo',
+            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2m7-10a4 4 0 100-8 4 4 0 000 8zm13 10v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" /></svg>,
+          },
+          {
+            label: 'Check Ins',
+            value: !recordsScopeStale && recordsLoadedScope ? recordCounts.check_ins : '—',
+            tone: 'emerald',
+            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>,
+          },
+          {
+            label: 'Check Outs',
+            value: !recordsScopeStale && recordsLoadedScope ? recordCounts.check_outs : '—',
+            tone: 'blue',
+            icon: <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12H9m0 0 3-3m-3 3 3 3m9-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>,
+          },
+        ].map((stat) => {
+          const toneClasses = {
+            blue: 'bg-blue-50 text-blue-600',
+            indigo: 'bg-indigo-50 text-indigo-600',
+            emerald: 'bg-emerald-50 text-emerald-600',
+          };
+          return (
+            <div key={stat.label} className="card flex min-h-28 items-center gap-4 px-5 py-4">
+              <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${toneClasses[stat.tone]}`}>
+                {stat.icon}
+              </div>
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.04em] text-slate-500">{stat.label}</p>
+                <p className="mt-1 text-3xl font-semibold tracking-tight text-slate-950">{stat.value}</p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      )}
+
+      {recordView === 'records' && selected.size > 0 && !recordsUnsafeToEdit && (
         <div className="sticky top-20 z-10 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 shadow-sm">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -1042,6 +1056,7 @@ export default function Attendance() {
             </Select>
           </div>
           <Input label="Notes" value={addForm.notes} onChange={(e) => setAddForm({ ...addForm, notes: e.target.value })} placeholder="Optional" />
+          <Input label="Audit reason *" required value={addForm.override_reason} onChange={(e) => setAddForm({ ...addForm, override_reason: e.target.value })} placeholder="Why is this punch being added?" />
         </form>
       </Modal>
 
@@ -1101,6 +1116,7 @@ export default function Attendance() {
               )}
             </div>
             <p className="text-xs text-gray-400 mt-1.5">{bulkForm.employee_ids.length} of {employees.length} employees selected</p>
+            <Input label="Audit reason *" required value={bulkForm.override_reason} onChange={(e) => setBulkForm({ ...bulkForm, override_reason: e.target.value })} placeholder="Why are these punches being added?" />
           </div>
         </form>
       </Modal>
@@ -1111,7 +1127,7 @@ export default function Attendance() {
         footer={
           <>
             <Button variant="secondary" onClick={() => setCorrectionTarget(null)}>Cancel</Button>
-            <Button type="submit" form="correctionForm" loading={savingCorrection}>Save Correction</Button>
+            <Button type="submit" form="correctionForm" loading={savingCorrection} disabled={summaryUnsafeToEdit}>Save Correction</Button>
           </>
         }>
         <form id="correctionForm" onSubmit={saveCorrection} className="space-y-4">
@@ -1132,15 +1148,32 @@ export default function Attendance() {
         <div className="card !p-3 flex items-center gap-3 border-amber-200 bg-amber-50">
           <svg className="w-5 h-5 text-amber-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
           <p className="text-amber-700 text-sm flex-1">
-            {totalRepairs} mis-typed device punch{totalRepairs === 1 ? '' : 'es'} auto-fixed in this summary. View <button onClick={() => setRecordView('records')} className="underline font-semibold">Punch Records</button> to see each original entry and why it was fixed.
+            {totalRepairs} mis-typed device punch{totalRepairs === 1 ? '' : 'es'} auto-fixed in this summary. View <button onClick={() => setRecordView('records')} className="underline font-semibold">Punch Details</button> to see each original entry and why it was fixed.
           </p>
         </div>
       )}
 
-      {recordView === 'day' ? (
+      {recordView === 'formatted' ? (
+        <FormattedAttendanceTable
+          initialFrom={selectedRange.from || toDateStrLocal(new Date(new Date(`${todayLocal()}T00:00:00`).getTime() - 29 * 86400000))}
+          initialTo={selectedRange.to || todayLocal()}
+          onDateRangeChange={(from, to) => { setCustomFrom(from); setCustomTo(to); }}
+          initialEmployeeId={filterEmp}
+          initialDepartmentId={filterDept}
+          employees={employees}
+          departments={departments}
+          onAttendanceChanged={async () => {
+            if (recordView !== 'formatted') await loadRecords();
+          }}
+          onRefresh={loadMeta}
+          refreshToken={formattedRefreshToken}
+        />
+      ) : recordView === 'day' ? (
         <div className="card overflow-hidden">
-          {loadingSummary ? (
+          {loadingSummary && !summaryLoadedScope ? (
             <LoadingScreen message="Loading summary..." />
+          ) : summaryLoadError && !summaryLoadedScope ? (
+            <p className="p-6 text-center text-sm text-slate-600">Daily Summary unavailable. Use Retry above.</p>
           ) : filteredDailySummary.length === 0 ? (
             <EmptyState
               icon={<svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>}
@@ -1183,7 +1216,20 @@ export default function Attendance() {
 
                 return (
                   <div key={emp.employee_id} className={`mb-3 rounded-xl border ${statusColor.bg} overflow-hidden transition-shadow hover:shadow-sm`}>
-                    <div className="flex flex-wrap items-center gap-3 px-4 py-3 cursor-pointer select-none" onClick={() => setExpandedEmp(isExpanded ? null : emp.employee_id)}>
+                    <div
+                      className="flex flex-wrap items-center gap-3 px-4 py-3 cursor-pointer select-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={isExpanded}
+                      aria-label={'Toggle attendance details for ' + emp.emp_name}
+                      onClick={() => setExpandedEmp(isExpanded ? null : emp.employee_id)}
+                      onKeyDown={(event) => {
+                        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                          event.preventDefault();
+                          setExpandedEmp(isExpanded ? null : emp.employee_id);
+                        }
+                      }}
+                    >
                       <div className="w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center text-gray-600 text-sm font-bold shrink-0 shadow-sm">
                         {(emp.emp_name || '?')[0]}
                       </div>
@@ -1227,11 +1273,17 @@ export default function Attendance() {
                             {meta.label}
                           </span>
                         </div>
+                        <button
+                          type="button"
+                          onClick={(ev) => { ev.stopPropagation(); setHistoryTarget({ mode: 'employee', employeeId: emp.employee_id, employeeName: emp.emp_name, date }); }}
+                          className="shrink-0 rounded-md border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                        >History</button>
                         {canCorrect && emp.status !== 'not_joined' && (
                           <button
                             type="button"
                             onClick={(ev) => { ev.stopPropagation(); openCorrection(emp); }}
-                            className="shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors"
+                            disabled={summaryUnsafeToEdit}
+                            className="shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             {emp.day_status_correction ? 'Edit' : 'Correct'}
                           </button>
@@ -1364,7 +1416,7 @@ export default function Attendance() {
                         return (
                           <td key={day} className={`td min-w-28 px-2 text-center ${dayRecords.length ? 'bg-emerald-50/50' : ''}`}>
                             <button type="button" disabled={!dayRecords.length}
-                              onClick={() => { setDate(day); setPeriod('day'); setRecordView('day'); }}
+                              onClick={() => { setDate(day); setRecordView('day'); }}
                               aria-label={dayRecords.length ? `${formatEnglishDate(day)} ${formatBsDate(day)}, ${checkIns.length} check-ins, ${checkOuts.length} check-outs. Open day summary.` : `${formatEnglishDate(day)} ${formatBsDate(day)}, no punches recorded`}
                               className={`flex w-full flex-col items-center gap-0.5 rounded px-1 py-1 text-[10px] ${dayRecords.length ? 'hover:bg-emerald-100' : 'cursor-default text-gray-300'}`}>
                               {firstIn && <span className="text-emerald-700">IN {formatClock(firstIn)}</span>}
@@ -1454,7 +1506,7 @@ export default function Attendance() {
             <table className="attendance-records-table">
               <thead>
                 <tr>
-                  <th className="th w-10"><input type="checkbox" aria-label="Select all attendance records" checked={selected.size === records.length && records.length > 0} onChange={toggleSelectAll} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" /></th>
+                  <th className="th w-10"><input type="checkbox" aria-label="Select all attendance records" checked={selected.size === records.length && records.length > 0} onChange={toggleSelectAll} disabled={recordsUnsafeToEdit} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" /></th>
                   <th className="th">
                     <button type="button" onClick={() => toggleSort(recordSort, setRecordSort, 'employee')} aria-label={`Sort records by employee ${sortIndicator(recordSort, 'employee')}`} className="font-semibold hover:text-blue-700">
                       Employee {sortIndicator(recordSort, 'employee')}
@@ -1463,10 +1515,9 @@ export default function Attendance() {
                   <th className="th">Department</th>
                   <th className="th">Mode</th>
                   <th className="th">Type</th>
-                  <th className="th">Status</th>
                   <th className="th">
                     <button type="button" onClick={() => toggleSort(recordSort, setRecordSort, 'check_time')} aria-label={`Sort records by date and time ${sortIndicator(recordSort, 'check_time')}`} className="font-semibold hover:text-blue-700">
-                      {period === 'day' ? 'Time' : 'Date & Time'} {sortIndicator(recordSort, 'check_time')}
+                      {selectedRange.from === selectedRange.to ? 'Time' : 'Date & Time'} {sortIndicator(recordSort, 'check_time')}
                     </button>
                   </th>
                   <th className="th">Source</th>
@@ -1475,18 +1526,27 @@ export default function Attendance() {
                 </tr>
               </thead>
               <tbody>
-                {loading ? (
-                  <tr><td colSpan="10"><LoadingScreen message="Loading records..." /></td></tr>
+                {loading && !recordsLoadedScope ? (
+                  <tr><td colSpan="9"><LoadingScreen message="Loading punch details..." /></td></tr>
+                ) : recordsLoadError && !recordsLoadedScope ? (
+                  <tr><td colSpan="9" className="px-6 py-8 text-center text-sm text-slate-600">Punch Details unavailable. Use Retry above.</td></tr>
                 ) : records.length === 0 ? (
-                  <tr><td colSpan="10">
+                  <tr><td colSpan="9">
                     <EmptyState
                       icon={<svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>}
-                      title="No attendance records"
-                      message={`No attendance records for ${rangeLabel.toLowerCase()}`} />
+                      title="No punches match these dates and filters"
+                      message={`No punches found for ${rangeLabel.toLowerCase()}. Check the dates and device mapping; importing employees alone does not create attendance punches.`} />
+                    <div className="flex flex-wrap justify-center gap-2 pb-5">
+                      {(filterEmp || filterDept) && (
+                        <Button size="sm" variant="secondary" onClick={() => { setFilterEmp(''); setFilterDept(''); setRecordPage(1); }}>Clear employee and department filters</Button>
+                      )}
+                      <Link to="/device-data-transfer" className="inline-flex items-center rounded-lg border border-blue-200 px-3 py-2 text-xs font-medium text-blue-700 hover:bg-blue-50">
+                        Check imported punches and mappings
+                      </Link>
+                    </div>
                   </td></tr>
                 ) : (
                   sortedRecords.map(rec => {
-                    const status = getRecordStatus(rec);
                     return (
                       <tr key={rec.id} className={`tr-hover ${selected.has(rec.id) ? '!bg-blue-50' : ''}`}>
                         {editingId === rec.id ? (
@@ -1511,7 +1571,6 @@ export default function Attendance() {
                                 <option value="ot_out">Overtime Out</option>
                               </select>
                             </td>
-                            <td className="td"><span className="text-xs text-gray-400">—</span></td>
                             <td className="td">
                               {isBs ? (
                                 <div className="flex items-center gap-1">
@@ -1522,7 +1581,7 @@ export default function Attendance() {
                                 <input type="datetime-local" value={editForm.check_time} onChange={(e) => setEditForm({ ...editForm, check_time: e.target.value })} className="input !w-44 !py-1.5 !text-xs" />
                               )}
                             </td>
-                            <td className="td text-xs text-gray-500">{rec.source || 'manual'}</td>
+                            <td className="td text-xs text-gray-500">{attendanceSourceLabel(rec.source)}</td>
                             <td className="td">
                               <div className="flex min-w-44 flex-col gap-1">
                                 <input value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} className="input !py-1.5 !text-xs" placeholder="Notes" />
@@ -1537,7 +1596,7 @@ export default function Attendance() {
                         ) : (
                           <>
                             <td className="td">
-                              <input type="checkbox" aria-label={`Select attendance record for ${rec.emp_name} at ${rec.check_time}`} checked={selected.has(rec.id)} onChange={() => toggleSelect(rec.id)} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
+                              <input type="checkbox" aria-label={`Select attendance record for ${rec.emp_name} at ${rec.check_time}`} checked={selected.has(rec.id)} onChange={() => toggleSelect(rec.id)} disabled={recordsUnsafeToEdit} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
                             </td>
                             <td className="td">
                               <div className="flex items-center gap-2">
@@ -1567,11 +1626,8 @@ export default function Attendance() {
                                 )}
                               </div>
                             </td>
-                            <td className="td">
-                              {status === 'late' ? <span className="badge-yellow !text-[10px]">Late</span> : status === 'on_time' ? <span className="badge-green !text-[10px]">On Time</span> : <span className="text-gray-400 text-xs">—</span>}
-                            </td>
                             <td className="td text-xs">
-                              {period === 'day' ? (
+                              {selectedRange.from === selectedRange.to ? (
                                 <>
                                   <span className="block font-mono font-medium text-gray-700">{formatClock(rec.check_time)}</span>
                                   {isBs && <span className="block text-[10px] text-indigo-500">{formatBsDate(rec.check_time)}</span>}
@@ -1584,12 +1640,13 @@ export default function Attendance() {
                               )}
                             </td>
                             <td className="td">
-                              <span className={`text-xs font-medium ${rec.source === 'device' ? 'text-purple-600' : rec.source === 'override' ? 'text-orange-600' : 'text-gray-500'}`}>{rec.source}</span>
+                              <span className={`text-xs font-medium ${rec.source === 'device' ? 'text-purple-600' : rec.source === 'override' ? 'text-orange-600' : 'text-gray-500'}`}>{attendanceSourceLabel(rec.source)}</span>
                             </td>
                             <td className="td text-gray-400 text-xs">{rec.notes || '—'}</td>
                             <td className="td text-right whitespace-nowrap">
-                              <button onClick={() => startEdit(rec)} className="text-blue-600 hover:underline text-sm font-medium mr-3">Edit</button>
-                              <button onClick={() => handleDelete(rec.id)} className="text-red-500 hover:underline text-sm font-medium">Delete</button>
+                              <button type="button" onClick={() => setHistoryTarget({ mode: 'record', recordId: rec.id })} className="text-indigo-600 hover:underline text-sm font-medium mr-3">History</button>
+                              <button onClick={() => startEdit(rec)} disabled={recordsUnsafeToEdit} className="text-blue-600 hover:underline text-sm font-medium mr-3">Edit</button>
+                              <button onClick={() => handleDelete(rec.id)} disabled={recordsUnsafeToEdit} className="text-red-500 hover:underline text-sm font-medium">Delete</button>
                             </td>
                           </>
                         )}
@@ -1632,6 +1689,14 @@ export default function Attendance() {
         <Alert variant="warning" title="Interactive summary capped">
           This browser summary is limited to the first 5,000 punches in the selected range. Use Monthly Summary or an export for the complete dataset.
         </Alert>
+      )}
+
+      {historyTarget && (
+        <AttendanceHistoryPanel
+          key={historyTarget.mode === 'record' ? `r-${historyTarget.recordId}` : `d-${historyTarget.employeeId}-${historyTarget.date}`}
+          target={historyTarget}
+          onClose={() => setHistoryTarget(null)}
+        />
       )}
 
       <ConfirmDialog open={deleteDialog.open} title="Delete Attendance Record" message="This action will be logged in the audit trail." confirmLabel="Delete" confirmColor="red"

@@ -7,16 +7,17 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
+    "test:records": "node --test test/recordsPresentation.test.mjs test/recordsTransferReadiness.test.mjs test/formattedTableView.test.mjs test/attendanceNavbarStacking.test.mjs test/modalScrollLock.test.mjs test/downloadExcel.test.mjs test/deviceDataDownload.test.mjs test/deviceImportReview.test.mjs test/cloudflareSharing.test.mjs test/devicePullConnection.test.mjs test/deviceBulkImportFlow.test.mjs test/attendanceLiveFilters.test.mjs test/attendanceSettingsLocation.test.mjs test/safetyActions.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
-    "axios": "^1.18.1",
+    "axios": "1.20.0",
+    "motion": "12.38.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "react-router-dom": "^7.18.1",
     "recharts": "^3.10.1",
-    "socket.io-client": "^4.8.3",
-    "motion": "12.38.0"
+    "socket.io-client": "^4.8.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",

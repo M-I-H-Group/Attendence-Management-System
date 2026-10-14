@@ -31,6 +31,11 @@ const navItems = [
     icon: 'M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z',
   },
   {
+    to: '/device-data-transfer',
+    label: 'Data Transfer',
+    icon: 'M7 7h11m0 0l-3-3m3 3l-3 3M17 17H6m0 0l3 3m-3-3l3-3',
+  },
+  {
     to: '/settings',
     label: 'Settings',
     icon: 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 11-6 0 3 3 0 016 0z',
@@ -60,7 +65,7 @@ export default function Sidebar({ isOpen, onClose }) {
         {isOpen && (
           <motion.button
             type="button"
-            className="fixed inset-0 z-30 cursor-default bg-slate-950/35 lg:hidden"
+            className="fixed inset-0 z-40 cursor-default bg-slate-950/35 lg:hidden"
             onClick={onClose}
             aria-label="Close navigation"
             initial={reduceMotion ? false : { opacity: 0 }}
@@ -71,15 +76,18 @@ export default function Sidebar({ isOpen, onClose }) {
       </AnimatePresence>
 
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex h-screen w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 ${isOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}
+        className={`fixed inset-y-0 left-0 z-50 flex h-screen w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 ${isOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}
         aria-hidden={mobileDrawerHidden || undefined}
         inert={mobileDrawerHidden ? true : undefined}
       >
         <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 px-4">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-sm font-bold text-white">
-              M
-            </div>
+            <img
+              src="/attendance-logo.svg"
+              alt=""
+              aria-hidden="true"
+              className="h-10 w-10 shrink-0 object-contain"
+            />
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-slate-950">MIH Group</p>
               <p className="truncate text-xs text-slate-500">Attendance Management</p>
@@ -129,8 +137,18 @@ export default function Sidebar({ isOpen, onClose }) {
         </nav>
 
         <div className="shrink-0 border-t border-slate-200 px-4 py-3">
-          <p className="text-xs font-medium text-slate-500">MIH Group Pvt Ltd</p>
-          <p className="mt-0.5 text-[11px] text-slate-400">Internal attendance workspace</p>
+          <p className="text-xs text-slate-400">
+            Made with <span aria-label="love" role="img">❤️</span> by{' '}
+            <a
+              href="https://www.mihgroup.com.np/"
+              target="_blank"
+              rel="noreferrer"
+              className="font-semibold text-slate-500 transition-colors hover:text-blue-600"
+            >
+              MIH Group
+            </a>
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-400">Attendance Management System</p>
         </div>
       </aside>
     </>

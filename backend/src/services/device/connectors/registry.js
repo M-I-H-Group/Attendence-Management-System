@@ -1,5 +1,7 @@
 const ZKTecoAdapter = require('./zktecoAdapter');
 const BridgeZKTecoAdapter = require('./bridgeZktecoAdapter');
+const MockZktecoAdapter = require('./mockZktecoAdapter');
+const { assertAcceptanceIsolation, isAcceptanceMode } = require('../../../config/acceptanceIsolation');
 
 const ADAPTER_MAP = {
   'ZKTeco K40 Pro': ZKTecoAdapter,
@@ -19,7 +21,12 @@ function getAdapterClass(modelName) {
 }
 
 function createConnector(deviceConfig) {
+  if (isAcceptanceMode()) {
+    assertAcceptanceIsolation();
+    return new MockZktecoAdapter(deviceConfig);
+  }
   const transport = String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase();
+  if (transport === 'mock') throw new Error('Mock K40 transport requires verified AMS acceptance isolation.');
   if (transport === 'bridge') return new BridgeZKTecoAdapter(deviceConfig);
   const AdapterClass = getAdapterClass(deviceConfig.model);
   return new AdapterClass(deviceConfig);
@@ -33,12 +40,11 @@ function getOrCreateConnector(deviceConfig) {
   return connector;
 }
 
-function removeConnector(key) {
+function removeConnector(key, { disconnect = true } = {}) {
   const conn = _instanceMap.get(key);
-  if (conn) {
-    conn.disconnect().catch(() => {});
-    _instanceMap.delete(key);
-  }
+  if (!conn) return;
+  _instanceMap.delete(key);
+  if (disconnect) conn.disconnect().catch(() => {});
 }
 
 function getAllConnectors() {

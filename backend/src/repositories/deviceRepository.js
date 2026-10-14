@@ -2,7 +2,7 @@ const { getDb } = require('../config/database');
 function db() { return getDb(); }
 
 function list() {
-  return db().prepare('SELECT * FROM device_configs ORDER BY created_at DESC').all();
+  return db().prepare("SELECT * FROM device_configs WHERE COALESCE(connection_mode, 'local') = 'local' ORDER BY created_at DESC").all();
 }
 
 function findById(id) {
@@ -37,14 +37,10 @@ function update(id, { name, ip_address, port, model, location, is_active, auto_s
   return findById(id);
 }
 
-function remove(id) {
-  db().prepare('DELETE FROM device_configs WHERE id = ?').run(id);
-}
-
 function setAutoSyncEnabled(id, enabled) {
   db().prepare("UPDATE device_configs SET auto_sync_enabled = ?, updated_at = datetime('now') WHERE id = ?")
     .run(enabled ? 1 : 0, id);
   return findById(id);
 }
 
-module.exports = { list, findById, findActiveDevices, create, update, remove, setAutoSyncEnabled };
+module.exports = { list, findById, findActiveDevices, create, update, setAutoSyncEnabled };

@@ -1,4 +1,5 @@
 const { getDb } = require('../config/database');
+const changeRepository = require('./attendanceChangeRepository');
 
 function db() {
   return getDb();
@@ -41,7 +42,7 @@ function recordMutation({
     throw new Error(`Unsupported attendance audit action: ${action}`);
   }
 
-  return db().prepare(
+  const saved = db().prepare(
     `INSERT INTO attendance_audit_log
       (
         attendance_record_id, employee_id, action, reason,
@@ -61,6 +62,13 @@ function recordMutation({
     actor?.username ?? null,
     actor?.sessionId ?? null
   );
+  changeRepository.appendEvent({
+    eventUid: `legacy-audit:${saved.lastInsertRowid}`,
+    entityType: 'attendance_record', entityKey: `record:${attendance_record_id}`,
+    employeeId: employee_id, recordId: attendance_record_id, action, reason,
+    before: snapshot(before), after: snapshot(after), metadata, actor,
+  });
+  return saved;
 }
 
 module.exports = {

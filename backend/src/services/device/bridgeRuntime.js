@@ -1,13 +1,58 @@
+const { performDeviceRosterWrite } = require('./deviceRosterWrite');
 const { EventEmitter } = require('node:events');
 const WebSocket = require('ws');
 const ZKTecoDevice = require('./zkteco');
 
 const RECONNECT_MIN_MS = 2000;
 const RECONNECT_MAX_MS = 30000;
+const BRIDGE_MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
+
+function assertSecureBridgeUrl(value) {
+  let url;
+  try { url = new URL(String(value || '')); }
+  catch (_) { throw new Error('AMS bridge address must be a valid ws:// or wss:// URL.'); }
+  if (!['ws:', 'wss:'].includes(url.protocol) || url.username || url.password) {
+    throw new Error('AMS bridge URL must be ws:// or wss:// without embedded credentials.');
+  }
+  const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname.toLowerCase());
+  if (url.protocol === 'ws:' && !isLocal) {
+    throw new Error('Remote AMS Bridge connections require encrypted wss:// (HTTPS).');
+  }
+  return url;
+}
 
 function redactError(error) {
   const message = error?.message || String(error || 'Unknown bridge error');
   return message.replace(/Bearer\s+[^\s]+/gi, 'Bearer [REDACTED]');
+}
+
+function assertOfficeDeviceTarget(config, allowedDeviceIps = '', allowedDevicePorts = '4370') {
+  const { isIP } = require('node:net');
+  const ip = String(config?.ip_address || '');
+  if (isIP(ip) !== 4) {
+    throw new Error('Office Bridge accepts only IPv4 device addresses.');
+  }
+  const parts = ip.split('.').map(Number);
+  const privateLan = parts[0] === 10 ||
+    (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) ||
+    (parts[0] === 192 && parts[1] === 168);
+  if (!privateLan) {
+    throw new Error('Office Bridge refuses public, loopback or link-local device targets.');
+  }
+  const port = Number(config?.port ?? 4370);
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
+    throw new Error('Office Bridge device port is invalid.');
+  }
+  const permittedPorts = String(allowedDevicePorts || '4370').split(',')
+    .map((item) => item.trim()).filter(Boolean);
+  if (!permittedPorts.includes(String(port))) {
+    throw new Error('Device port is not on the office Bridge allowlist.');
+  }
+  const allowlist = String(allowedDeviceIps || '').split(',').map((item) => item.trim()).filter(Boolean);
+  if (allowlist.length && !allowlist.includes(ip)) {
+    throw new Error('Device IP is not on the office Bridge allowlist.');
+  }
+  return { ip, port };
 }
 
 function deviceKey(config) {
@@ -31,12 +76,16 @@ class BridgeRuntime extends EventEmitter {
     DeviceClass = ZKTecoDevice,
     logger = null,
     metadata = {},
+    allowedDeviceIps = process.env.AMS_BRIDGE_ALLOWED_DEVICE_IPS || '',
+    allowedDevicePorts = process.env.AMS_BRIDGE_ALLOWED_DEVICE_PORTS || '4370',
   } = {}) {
     super();
     this.url = String(url || '').trim();
     this.token = String(token || '');
     this.WebSocketImpl = WebSocketImpl;
     this.DeviceClass = DeviceClass;
+    this.allowedDeviceIps = String(allowedDeviceIps || '');
+    this.allowedDevicePorts = String(allowedDevicePorts || '4370');
     this.logger = logger;
     this.metadata = {
       appVersion: metadata?.appVersion ? String(metadata.appVersion).slice(0, 64) : null,
@@ -63,9 +112,7 @@ class BridgeRuntime extends EventEmitter {
   }
 
   validateConfiguration() {
-    if (!/^wss?:\/\//i.test(this.url)) {
-      throw new Error('AMS bridge URL must start with ws:// or wss://.');
-    }
+    assertSecureBridgeUrl(this.url);
     if (this.token.length < 24) {
       throw new Error('Bridge key must be at least 24 characters.');
     }
@@ -81,6 +128,8 @@ class BridgeRuntime extends EventEmitter {
       lastActivityAt: this.lastActivityAt,
       lastError: this.lastError,
       localDeviceSessions: this.devices.size,
+      deviceWritesAllowed: false,
+      deviceIpAllowlistConfigured: !!this.allowedDeviceIps.trim(),
     };
   }
 
@@ -138,7 +187,7 @@ class BridgeRuntime extends EventEmitter {
   }
 
   async testDevice({ ip_address, port = 4370, timeout = 5000 } = {}) {
-    if (!ip_address) throw new Error('Device IP is required.');
+    assertOfficeDeviceTarget({ ip_address, port }, this.allowedDeviceIps, this.allowedDevicePorts);
     const device = new this.DeviceClass(String(ip_address), Number(port || 4370));
     const startedAt = Date.now();
     try {
@@ -246,7 +295,7 @@ class BridgeRuntime extends EventEmitter {
     const config = message.device || {};
     const payload = message.payload || {};
 
-    if (!config.ip_address) throw new Error('Device IP is required');
+    assertOfficeDeviceTarget(config, this.allowedDeviceIps, this.allowedDevicePorts);
 
     this.lastActivityAt = new Date().toISOString();
     this.emit('command', {
@@ -307,19 +356,8 @@ class BridgeRuntime extends EventEmitter {
         case 'getDeviceUsers':
           return this._withIsolatedDeviceCommand(config, (device) => device.zk.getUsers());
         case 'setDeviceUser':
-          return this._withIsolatedDeviceCommand(config, (device) => device.zk.setUser(
-            Number(payload.uid),
-            String(payload.userId),
-            String(payload.name || ''),
-            String(payload.password || ''),
-            Number(payload.role || 0),
-            Number(payload.cardNo || 0)
-          ));
-        case 'deleteDeviceUser':
-          return this._withIsolatedDeviceCommand(
-            config,
-            (device) => device.zk.deleteUser(Number(payload.uid))
-          );
+          // Office-side independent opt-in and input validation also run here.
+          return this._withIsolatedDeviceCommand(config, (device) => performDeviceRosterWrite(device.zk, payload));
         case 'startRealTimeLogs': {
           const device = await this._ensureConnected(config);
           device.stopRealTimeLogs();
@@ -355,14 +393,6 @@ class BridgeRuntime extends EventEmitter {
             };
           });
         }
-        case 'restartDevice':
-          return this._withIsolatedDeviceCommand(
-            config,
-            (device) => device.zk.restart(),
-            { restore: false }
-          );
-        case 'clearAttendanceLog':
-          return this._withIsolatedDeviceCommand(config, (device) => device.zk.clearAttendanceLog());
         default:
           throw new Error(`Unsupported bridge action: ${message.action}`);
       }
@@ -441,6 +471,7 @@ class BridgeRuntime extends EventEmitter {
 
     const socket = new this.WebSocketImpl(this.url, {
       headers: { Authorization: `Bearer ${this.token}` },
+      maxPayload: BRIDGE_MAX_MESSAGE_BYTES,
     });
     this.ws = socket;
 
@@ -513,4 +544,7 @@ module.exports = {
   BridgeRuntime,
   deviceKey,
   redactError,
+  assertSecureBridgeUrl,
+  assertOfficeDeviceTarget,
+  BRIDGE_MAX_MESSAGE_BYTES,
 };

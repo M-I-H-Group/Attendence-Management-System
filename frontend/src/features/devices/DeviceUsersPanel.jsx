@@ -8,6 +8,8 @@ import Modal from '../../components/ui/Modal';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import { Input, Select } from '../../components/ui/Input';
 import { LoadingScreen } from '../../components/ui/Spinner';
+import DeviceUserDetailsModal from './DeviceUserDetailsModal';
+import DeviceBulkImportModal from './DeviceBulkImportModal';
 
 const STATUS_META = {
   mapped: { label: 'Mapped', variant: 'green' },
@@ -27,17 +29,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [selectedId, setSelectedId] = useState(null);
-  const [showCreate, setShowCreate] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [formError, setFormError] = useState('');
-  const [createForm, setCreateForm] = useState({ device_user_id: '', name: '', privilege: '0', card_no: '' });
-  const [showEdit, setShowEdit] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [editError, setEditError] = useState('');
-  const [editOriginalId, setEditOriginalId] = useState('');
-  const [editForm, setEditForm] = useState({ device_user_id: '', name: '', privilege: '0', card_no: '' });
-  const [deleteUserDialog, setDeleteUserDialog] = useState({ open: false, user: null });
-  const [deletingUser, setDeletingUser] = useState(false);
+  const [showBulkImport, setShowBulkImport] = useState(false);
   const [showLink, setShowLink] = useState(false);
   const [linking, setLinking] = useState(false);
   const [linkEmployeeId, setLinkEmployeeId] = useState('');
@@ -48,6 +40,11 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
   const [reconcileError, setReconcileError] = useState('');
   const [unlinkDialog, setUnlinkDialog] = useState({ open: false, user: null });
   const [reconciling, setReconciling] = useState(false);
+  const [rosterEditor, setRosterEditor] = useState({ open: false, mode: 'create', user: null, syncSource: null });
+  const [rosterForm, setRosterForm] = useState({ device_user_id: '', name: '' });
+  const [rosterConfirmOpen, setRosterConfirmOpen] = useState(false);
+  const [rosterSaving, setRosterSaving] = useState(false);
+  const [rosterError, setRosterError] = useState('');
   const loadSequence = useRef(0);
 
   async function loadUsers() {
@@ -74,6 +71,83 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
 
 
 
+
+  function openCreateDeviceUser() {
+    setRosterEditor({ open: true, mode: 'create', user: null, syncSource: null });
+    setRosterForm({ device_user_id: '', name: '' });
+    setRosterConfirmOpen(false);
+    setRosterError('');
+  }
+
+  function openEditDeviceUser(user) {
+    if (!user || user.mapping_status === 'ams_only') return;
+    setRosterEditor({ open: true, mode: 'edit', user, syncSource: null });
+    setRosterForm({ device_user_id: String(user.device_user_id), name: user.name || '' });
+    setRosterConfirmOpen(false);
+    setRosterError('');
+  }
+
+  // Sync One (name update): push the AMS employee name to the already-mapped K40 user.
+  // Only available for mapped/name_mismatch users that exist on K40.
+  function openSyncEmployeeName(user) {
+    const employeeName = user?.mapping?.employee_name;
+    if (!employeeName || user.mapping_status === 'ams_only' || user.mapping_status === 'device_only') return;
+    setRosterEditor({ open: true, mode: 'edit', user, syncSource: employeeName });
+    setRosterForm({ device_user_id: String(user.device_user_id), name: employeeName });
+    setRosterConfirmOpen(false);
+    setRosterError('');
+  }
+
+  // Sync One (create): recreate the K40 user for an AMS employee whose physical
+  // slot is absent on the device (ams_only status). Uses the mapping's device_user_id
+  // and the employee's AMS name. Fingerprint templates are NOT restored — the operator
+  // must re-enroll biometrics separately after the K40 user slot is recreated.
+  function openSyncEmployeeCreate(user) {
+    const employeeName = user?.mapping?.employee_name;
+    if (!employeeName || user.mapping_status !== 'ams_only') return;
+    setRosterEditor({ open: true, mode: 'create', user, syncSource: employeeName });
+    setRosterForm({ device_user_id: String(user.device_user_id), name: employeeName });
+    setRosterConfirmOpen(false);
+    setRosterError('');
+  }
+
+  function requestPhysicalDeviceUserSave(event) {
+    event.preventDefault();
+    if (!device?.is_online || rosterSaving || !rosterForm.device_user_id || !rosterForm.name.trim()) return;
+    setRosterError('');
+    // A separate warning is mandatory even though the buttons are available by default.
+    setRosterConfirmOpen(true);
+  }
+
+  async function savePhysicalDeviceUser() {
+    if (!device?.is_online || !rosterConfirmOpen || rosterSaving) return;
+    setRosterConfirmOpen(false);
+    setRosterSaving(true);
+    setRosterError('');
+    try {
+      const payload = {
+        ...rosterForm,
+        confirm_device_write: true,
+      };
+      if (rosterEditor.mode === 'edit') {
+        payload.expected_uid = rosterEditor.user?.uid;
+        payload.expected_name = rosterEditor.user?.name;
+        await api.put(
+          `/devices/${device.id}/users/${encodeURIComponent(rosterEditor.user.device_user_id)}`,
+          payload
+        );
+      } else {
+        await api.post(`/devices/${device.id}/users`, payload);
+      }
+      setRosterEditor({ open: false, mode: 'create', user: null });
+      setSelectedId(null);
+      await loadUsers();
+    } catch (error) {
+      setRosterError(error.response?.data?.error || 'K40 write failed or could not be verified. Refresh the physical roster before retrying.');
+    } finally {
+      setRosterSaving(false);
+    }
+  }
 
   async function openLinkUser(user) {
     setSelectedId(user.device_user_id);
@@ -150,111 +224,6 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
     }
   }
 
-  async function pushMappedUser(user) {
-    const employeeId = user?.mapping?.employee_id;
-    if (!employeeId) return;
-    setReconciling(true);
-    try {
-      const res = await api.post(`/devices/${device.id}/sync-employee/${employeeId}`);
-      if (res.data?.success === false) throw new Error(res.data.error || 'Device sync failed');
-      await loadUsers();
-    } catch (err) {
-      onError?.(err.response?.data?.error || err.message || 'Failed to push AMS employee to device');
-    } finally {
-      setReconciling(false);
-    }
-  }
-
-  function askDeleteUser(user) {
-    if (!user || user.mapping_status === 'ams_only') return;
-    setDeleteUserDialog({ open: true, user });
-  }
-
-  async function confirmDeleteUser() {
-    const user = deleteUserDialog.user;
-    if (!user) return;
-    setDeletingUser(true);
-    try {
-      await api.delete(`/devices/${device.id}/users/${encodeURIComponent(user.device_user_id)}`);
-      setDeleteUserDialog({ open: false, user: null });
-      setSelectedId(null);
-      await loadUsers();
-    } catch (err) {
-      onError?.(err.response?.data?.error || 'Failed to delete device user');
-    } finally {
-      setDeletingUser(false);
-    }
-  }
-
-  function openEditUser(user) {
-    if (!user || user.mapping_status === 'ams_only') return;
-    setEditOriginalId(user.device_user_id);
-    setEditForm({
-      device_user_id: String(user.device_user_id || ''),
-      name: user.name || '',
-      privilege: String(user.privilege ?? 0),
-      card_no: user.card_no == null ? '' : String(user.card_no),
-    });
-    setEditError('');
-    setShowEdit(true);
-  }
-
-  async function updateUser(e) {
-    e.preventDefault();
-    setEditing(true);
-    setEditError('');
-    try {
-      const payload = {
-        device_user_id: editForm.device_user_id,
-        name: editForm.name,
-        privilege: Number(editForm.privilege),
-        card_no: editForm.card_no === '' ? 0 : Number(editForm.card_no),
-      };
-      const res = await api.put(
-        `/devices/${device.id}/users/${encodeURIComponent(editOriginalId)}`,
-        payload
-      );
-      setShowEdit(false);
-      setSelectedId(res.data?.user?.device_user_id || editForm.device_user_id);
-      await loadUsers();
-    } catch (err) {
-      const details = err.response?.data?.details;
-      const firstDetail = details && Object.values(details)[0];
-      setEditError(firstDetail || err.response?.data?.error || 'Failed to update device user');
-    } finally {
-      setEditing(false);
-    }
-  }
-
-  function openCreateUser() {
-    setCreateForm({ device_user_id: '', name: '', privilege: '0', card_no: '' });
-    setFormError('');
-    setShowCreate(true);
-  }
-
-  async function createUser(e) {
-    e.preventDefault();
-    setCreating(true);
-    setFormError('');
-    try {
-      const payload = {
-        device_user_id: createForm.device_user_id,
-        name: createForm.name,
-        privilege: Number(createForm.privilege),
-        card_no: createForm.card_no === '' ? 0 : Number(createForm.card_no),
-      };
-      await api.post(`/devices/${device.id}/users`, payload);
-      setShowCreate(false);
-      await loadUsers();
-    } catch (err) {
-      const details = err.response?.data?.details;
-      const firstDetail = details && Object.values(details)[0];
-      setFormError(firstDetail || err.response?.data?.error || 'Failed to create device user');
-    } finally {
-      setCreating(false);
-    }
-  }
-
 
   useEffect(() => {
     const socket = getSocket();
@@ -267,6 +236,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
       'device:user-mapped',
       'device:user-unmapped',
       'device:user-imported',
+      'device:users-bulk-imported',
     ];
 
     const handleDeviceUserChange = (data) => {
@@ -313,6 +283,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
   }, [result.users, search, status]);
 
   const selected = (result.users || []).find((user) => String(user.device_user_id) === String(selectedId)) || null;
+  const detailsBlockedByAction = showLink || showImport || unlinkDialog.open || rosterEditor.open;
 
   if (!device) return null;
 
@@ -332,8 +303,12 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
           <Button variant="secondary" size="sm" onClick={loadUsers} loading={loading} disabled={!device.is_online}>
             Refresh from device
           </Button>
-          <Button size="sm" onClick={openCreateUser} disabled={!device.is_online}>
-            Add device user
+          <Button variant="secondary" size="sm" onClick={openCreateDeviceUser} disabled={!device.is_online}>
+            Add K40 User
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => setShowBulkImport(true)}
+            disabled={!device.is_online}>
+            Bulk import to AMS
           </Button>
         </div>
       </div>
@@ -422,6 +397,16 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
                         ) : <span className="text-gray-400">—</span>}
                       </td>
                       <td className="td text-right">
+                        {user.mapping_status === 'ams_only' && user.mapping?.employee_name && (
+                          <Button variant="warning" size="xs" className="mr-1" onClick={() => openSyncEmployeeCreate(user)}>
+                            Sync to K40
+                          </Button>
+                        )}
+                        {user.mapping_status === 'name_mismatch' && (
+                          <Button variant="warning" size="xs" className="mr-1" onClick={() => openSyncEmployeeName(user)}>
+                            Sync Name
+                          </Button>
+                        )}
                         <Button variant="ghost" size="xs" onClick={() => setSelectedId(user.device_user_id)}>View</Button>
                       </td>
                     </tr>
@@ -431,56 +416,117 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
             </table>
           </div>
 
-          {selected && (
-            <div className="border-t border-gray-100 bg-slate-50 p-5">
-              <div className="flex items-start justify-between gap-4 mb-4">
-                <div>
-                  <p className="text-xs uppercase tracking-wide font-semibold text-gray-400">Selected device user</p>
-                  <h4 className="text-lg font-semibold text-gray-900">{selected.name || `User ${selected.device_user_id}`}</h4>
-                </div>
-                <div className="flex items-center gap-2">
-                  {selected.mapping_status === 'device_only' && (
-                    <>
-                      <Button variant="success" size="xs" onClick={() => openLinkUser(selected)}>Link AMS employee</Button>
-                      <Button variant="secondary" size="xs" onClick={() => openImportUser(selected)}>Import to AMS</Button>
-                    </>
-                  )}
-                  {selected.mapping && selected.mapping_status !== 'ams_only' && (
-                    <Button variant="ghost" size="xs" onClick={() => setUnlinkDialog({ open: true, user: selected })}>Unlink mapping</Button>
-                  )}
-                  {selected.mapping_status === 'ams_only' && (
-                    <Button variant="success" size="xs" loading={reconciling} onClick={() => pushMappedUser(selected)}>Push to device</Button>
-                  )}
-                  {selected.mapping_status !== 'ams_only' && (
-                    <>
-                      <Button variant="secondary" size="xs" onClick={() => openEditUser(selected)}>Edit device user</Button>
-                      <Button variant="danger" size="xs" onClick={() => askDeleteUser(selected)}>Delete from device</Button>
-                    </>
-                  )}
-                  <Button variant="ghost" size="xs" onClick={() => setSelectedId(null)}>Close</Button>
-                </div>
-              </div>
-              <dl className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-                <div><dt className="text-xs text-gray-400">Device User ID</dt><dd className="font-mono font-semibold mt-1">{selected.device_user_id}</dd></div>
-                <div><dt className="text-xs text-gray-400">Internal UID</dt><dd className="font-mono font-semibold mt-1">{selected.uid ?? '—'}</dd></div>
-                <div><dt className="text-xs text-gray-400">Privilege</dt><dd className="font-medium mt-1">{selected.privilege_label || '—'}</dd></div>
-                <div><dt className="text-xs text-gray-400">Card number</dt><dd className="font-mono font-medium mt-1">{selected.card_no || '—'}</dd></div>
-                <div className="col-span-2"><dt className="text-xs text-gray-400">AMS employee</dt><dd className="font-medium mt-1">{selected.mapping ? `${selected.mapping.employee_name} (${selected.mapping.employee_code})` : 'Not linked to AMS'}</dd></div>
-                <div><dt className="text-xs text-gray-400">Mapping state</dt><dd className="mt-1"><Badge variant={statusMeta(selected.mapping_status).variant}>{statusMeta(selected.mapping_status).label}</Badge></dd></div>
-                <div><dt className="text-xs text-gray-400">Sync state</dt><dd className="font-medium mt-1">{selected.mapping?.sync_status || '—'}</dd></div>
-              </dl>
-            </div>
-          )}
         </>
       )}
 
 
+      <Modal
+        open={rosterEditor.open}
+        title={
+          rosterEditor.syncSource
+            ? 'Sync AMS employee name to K40'
+            : rosterEditor.mode === 'edit'
+            ? 'Edit user on physical K40'
+            : 'Add user to physical K40'
+        }
+        subtitle={
+          rosterEditor.syncSource
+            ? `Sync "${rosterEditor.syncSource}" to ${device.name} (${device.ip_address}). Not an AMS employee edit.`
+            : `Hardware action on ${device.name} (${device.ip_address}). Not an AMS employee edit.`
+        }
+        onClose={() => !rosterSaving && !rosterConfirmOpen && setRosterEditor({ open: false, mode: 'create', user: null })}
+        width="max-w-lg"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setRosterEditor({ open: false, mode: 'create', user: null })} disabled={rosterSaving || rosterConfirmOpen}>Cancel</Button>
+            <Button type="submit" form="physicalK40UserForm"
+              loading={rosterSaving}
+              disabled={!device.is_online || rosterSaving || rosterConfirmOpen || !rosterForm.device_user_id || !rosterForm.name.trim()}>
+              {rosterEditor.mode === 'edit' ? 'Save K40 User' : 'Add K40 User'}
+            </Button>
+          </>
+        }
+      >
+        <form id="physicalK40UserForm" onSubmit={requestPhysicalDeviceUserSave} className="space-y-4">
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" role="alert">
+            <strong>Warning: this writes to the physical K40 terminal.</strong>
+            <p className="mt-1">This does not edit or create an AMS employee or mapping. K40 user profiles can include a PIN, card and biometric enrollment. Device-side effects depend on the terminal firmware, so a verified backup and authorized operator are required. No physical delete is available.</p>
+            <p className="mt-1">When you save, a separate confirmation will appear before any K40 write is attempted.</p>
+          </div>
+          {rosterError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{rosterError}</p>}
+          <Input label="K40 enrollment / User ID *" required
+            value={rosterForm.device_user_id}
+            disabled={rosterSaving || rosterConfirmOpen || rosterEditor.mode === 'edit' || Boolean(rosterEditor.syncSource)}
+            onChange={(event) => setRosterForm({ ...rosterForm, device_user_id: event.target.value })}
+            hint={
+              rosterEditor.mode === 'edit' || rosterEditor.syncSource
+                ? 'The physical user ID cannot be changed here.'
+                : 'New physical user ID (1–3000), not an AMS employee code.'
+            }
+          />
+          <Input label="Name on K40 *" required
+            value={rosterForm.name} disabled={rosterSaving || rosterConfirmOpen}
+            onChange={(event) => setRosterForm({ ...rosterForm, name: event.target.value })}
+            hint={
+              rosterEditor.syncSource
+                ? `Pre-filled from AMS employee "${rosterEditor.syncSource}". You may adjust before confirming. Max 24 characters.`
+                : 'Maximum 24 characters. Only this name is editable for existing users.'
+            }
+          />
+        </form>
+      </Modal>
 
+      <ConfirmDialog
+        open={rosterConfirmOpen}
+        title={
+          rosterEditor.syncSource && rosterEditor.mode === 'create'
+            ? 'Confirm recreate K40 user slot for AMS employee'
+            : rosterEditor.syncSource
+            ? 'Confirm Sync AMS name to K40'
+            : rosterEditor.mode === 'edit'
+            ? 'Confirm physical K40 user edit'
+            : 'Confirm physical K40 user creation'
+        }
+        message={
+          rosterEditor.syncSource && rosterEditor.mode === 'create'
+            ? `WARNING: This writes directly to K40 ${device.name} (${device.ip_address}). Recreate K40 user slot ID ${rosterForm.device_user_id} for AMS employee "${rosterEditor.syncSource}" with name "${rosterForm.name.trim()}". IMPORTANT: this recreates the roster entry only — biometric fingerprint templates are NOT restored and must be re-enrolled separately. This does NOT create an AMS employee or mapping. Continue?`
+            : rosterEditor.syncSource
+            ? `WARNING: This writes directly to K40 ${device.name} (${device.ip_address}). Sync AMS employee name "${rosterEditor.syncSource}" to K40 user ID ${rosterForm.device_user_id}. The device name will become "${rosterForm.name.trim()}". This does NOT edit AMS employees or mappings. A K40 firmware write might affect fingerprint enrollment, PIN or card data. Continue?`
+            : `WARNING: This writes directly to K40 ${device.name} (${device.ip_address}). ${rosterEditor.mode === 'edit' ? 'Change the existing device user name' : 'Create a new user on the device'} for ID ${rosterForm.device_user_id} (${rosterForm.name.trim()}). This does NOT edit AMS employees or mappings. A K40 firmware write might affect fingerprint enrollment, PIN or card data, so back up the device and verify the exact user first. Continue?`
+        }
+        confirmLabel={
+          rosterEditor.syncSource
+            ? 'Confirm Sync to K40'
+            : rosterEditor.mode === 'edit'
+            ? 'Confirm K40 Edit'
+            : 'Confirm K40 Add'
+        }
+        confirmColor="red"
+        onConfirm={savePhysicalDeviceUser}
+        onCancel={() => !rosterSaving && setRosterConfirmOpen(false)}
+      />
+
+      <DeviceBulkImportModal open={showBulkImport} device={device}
+        onClose={() => setShowBulkImport(false)}
+        onImported={() => loadUsers()} />
+
+      <DeviceUserDetailsModal
+        open={Boolean(selected) && !detailsBlockedByAction}
+        user={selected}
+        status={statusMeta(selected?.mapping_status)}
+        onClose={() => setSelectedId(null)}
+        onLink={() => openLinkUser(selected)}
+        onImport={() => openImportUser(selected)}
+        onUnlink={() => setUnlinkDialog({ open: true, user: selected })}
+        onEditDeviceUser={() => openEditDeviceUser(selected)}
+        onSyncEmployeeName={() => openSyncEmployeeName(selected)}
+        onSyncEmployeeCreate={() => openSyncEmployeeCreate(selected)}
+      />
 
       <ConfirmDialog
         open={unlinkDialog.open}
         title="Unlink device user from AMS employee?"
-        message="This removes only the relationship between the two records. It does not delete the physical device user, AMS employee, or attendance history."
+        message="This unlinks the K40 user from the AMS employee. The physical fingerprint enrollment, employee and past attendance remain intact. IMPORTANT: future punches for this device user may become unmatched until you link them again."
         confirmLabel={reconciling ? 'Unlinking...' : 'Unlink Mapping'}
         confirmColor="red"
         onConfirm={confirmUnlinkUser}
@@ -537,83 +583,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
       </Modal>
 
 
-      <ConfirmDialog
-        open={deleteUserDialog.open}
-        title={`Delete "${deleteUserDialog.user?.name || deleteUserDialog.user?.device_user_id || 'user'}" from biometric device?`}
-        message="This removes only the physical device user. The AMS employee, attendance history, and mapping are preserved so the user can be reviewed or pushed back later."
-        confirmLabel={deletingUser ? 'Deleting...' : 'Delete from Device'}
-        confirmColor="red"
-        onConfirm={confirmDeleteUser}
-        onCancel={() => !deletingUser && setDeleteUserDialog({ open: false, user: null })}
-      />
 
-
-      <Modal
-        open={showEdit}
-        title="Edit Biometric Device User"
-        subtitle={`Update the physical record on ${device.name}. The terminal is read again before success is reported.`}
-        onClose={() => !editing && setShowEdit(false)}
-        width="max-w-xl"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setShowEdit(false)} disabled={editing}>Cancel</Button>
-            <Button type="submit" form="editDeviceUserForm" loading={editing}>Update & Verify</Button>
-          </>
-        }
-      >
-        <form id="editDeviceUserForm" onSubmit={updateUser} className="space-y-4">
-          {editError && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{editError}</div>}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Input label="Device User ID *" required className="font-mono" value={editForm.device_user_id} onChange={(e) => setEditForm({ ...editForm, device_user_id: e.target.value })} />
-            <Input label="Name on Device *" required maxLength={24} value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
-            <Select label="Privilege" value={editForm.privilege} onChange={(e) => setEditForm({ ...editForm, privilege: e.target.value })}>
-              <option value="0">User</option>
-              <option value="2">Registrar</option>
-              <option value="6">Administrator</option>
-              <option value="14">Super Admin</option>
-            </Select>
-            <Input label="Card Number" type="number" min="0" max="65535" value={editForm.card_no} onChange={(e) => setEditForm({ ...editForm, card_no: e.target.value })} />
-          </div>
-          {editOriginalId !== editForm.device_user_id && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-700">
-              Changing the Device User ID also updates this device's AMS mapping after the device confirms the new ID.
-            </div>
-          )}
-        </form>
-      </Modal>
-
-
-      <Modal
-        open={showCreate}
-        title="Add User to Biometric Device"
-        subtitle={`Create a physical user on ${device.name}. This does not create attendance records.`}
-        onClose={() => !creating && setShowCreate(false)}
-        width="max-w-xl"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setShowCreate(false)} disabled={creating}>Cancel</Button>
-            <Button type="submit" form="createDeviceUserForm" loading={creating}>Create & Verify</Button>
-          </>
-        }
-      >
-        <form id="createDeviceUserForm" onSubmit={createUser} className="space-y-4">
-          {formError && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{formError}</div>}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Input label="Device User ID *" required className="font-mono" value={createForm.device_user_id} onChange={(e) => setCreateForm({ ...createForm, device_user_id: e.target.value })} hint="Numeric ID between 1 and 3000." />
-            <Input label="Name on Device *" required maxLength={24} value={createForm.name} onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })} hint="Maximum 24 characters." />
-            <Select label="Privilege" value={createForm.privilege} onChange={(e) => setCreateForm({ ...createForm, privilege: e.target.value })}>
-              <option value="0">User</option>
-              <option value="2">Registrar</option>
-              <option value="6">Administrator</option>
-              <option value="14">Super Admin</option>
-            </Select>
-            <Input label="Card Number" type="number" min="0" max="65535" value={createForm.card_no} onChange={(e) => setCreateForm({ ...createForm, card_no: e.target.value })} hint="Optional. Leave blank for none." />
-          </div>
-          <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-xs text-blue-700">
-            The backend writes this user to the physical device, reads the device again, and only reports success after the new user is confirmed.
-          </div>
-        </form>
-      </Modal>
 
     </section>
   );

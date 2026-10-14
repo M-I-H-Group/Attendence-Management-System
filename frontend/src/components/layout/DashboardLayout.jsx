@@ -41,6 +41,7 @@ export default function DashboardLayout() {
             </Suspense>
           </motion.div>
         </main>
+
       </div>
     </div>
   );

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import api from '../services/api';
+import { getSocket } from '../services/socket';
 import { useDateSystem } from '../context/DateSystemContext';
 import { adToBs, bsToAd } from '../utils/bikramSambat';
 import BsDatePicker from '../components/ui/BsDatePicker';
-import ConfirmDialog from '../components/ui/ConfirmDialog';
 import Modal from '../components/ui/Modal';
 import Button from '../components/ui/Button';
+import ConfirmDialog from '../components/ui/ConfirmDialog';
 import PageHeader from '../components/ui/PageHeader';
 import StatCard from '../components/ui/StatCard';
 import Alert from '../components/ui/Alert';
@@ -35,9 +36,8 @@ export default function Employees() {
     grace_period_minutes: '', late_threshold_minutes: '',
     working_hours_full_day: '', working_hours_half_day: '',
   });
-  const [deleteDialog, setDeleteDialog] = useState({ open: false, id: null, name: '' });
-  const [devicePush, setDevicePush] = useState({});
   const [notice, setNotice] = useState(null);
+  const [statusConfirm, setStatusConfirm] = useState(null);
   const [employeePage, setEmployeePage] = useState(1);
   const [pagination, setPagination] = useState({
     page: 1,
@@ -92,6 +92,26 @@ export default function Employees() {
   useEffect(() => { loadDepartments(); }, []);
   useEffect(() => { setEmployeePage(1); }, [filterDept, search]);
   useEffect(() => { loadEmployees(); }, [filterDept, search, employeePage]);
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket) return undefined;
+    let timer = null;
+    const refresh = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => loadEmployees(), 200);
+    };
+    for (const event of ['device:users-bulk-imported', 'device:user-imported', 'device:user-unmapped']) {
+      socket.on(event, refresh);
+    }
+    return () => {
+      if (timer) clearTimeout(timer);
+      for (const event of ['device:users-bulk-imported', 'device:user-imported', 'device:user-unmapped']) {
+        socket.off(event, refresh);
+      }
+    };
+    // Refresh the active employee-directory filters when a device import ends.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterDept, search, employeePage]);
 
   function openCreate() {
     setEditingId(null);
@@ -171,6 +191,8 @@ export default function Employees() {
   }
 
   async function toggleActive(emp) {
+    if (!emp) return;
+    setStatusConfirm(null);
     try {
       await api.put(`/employees/${emp.id}`, { is_active: !emp.is_active });
       toast.success(`${emp.first_name} ${emp.last_name} ${emp.is_active ? 'deactivated' : 'activated'}.`);
@@ -180,46 +202,7 @@ export default function Employees() {
     }
   }
 
-  function handleDelete(id, name) {
-    setDeleteDialog({ open: true, id, name });
-  }
 
-  async function confirmDelete() {
-    try {
-      await api.delete(`/employees/${deleteDialog.id}`);
-      setDeleteDialog({ open: false, id: null, name: '' });
-      toast.success('Employee archived. Attendance history was preserved.');
-      loadEmployees();
-    } catch (err) {
-      setDeleteDialog({ open: false, id: null, name: '' });
-      setNotice({ type: 'error', text: err.response?.data?.error || 'Delete failed' });
-    }
-  }
-
-  async function pushToDevices(emp) {
-    setDevicePush(prev => ({ ...prev, [emp.id]: { syncing: true } }));
-    try {
-      const res = await api.post(`/employees/${emp.id}/push-to-devices`);
-      const results = res.data?.results || [];
-      setDevicePush(prev => ({ ...prev, [emp.id]: { syncing: false } }));
-      if (results.length === 0) {
-        setNotice(null);
-        toast.info(`${emp.first_name} ${emp.last_name} is not mapped to any device. Set a Device Enroll ID first.`);
-      } else {
-        const ok = results.filter(r => r.success).length;
-        const failed = results.filter(r => !r.success);
-        if (failed.length === 0) {
-          setNotice(null);
-          toast.success(`Synced ${emp.first_name} ${emp.last_name} to ${ok} device(s).`);
-        } else {
-          setNotice({ type: 'warning', text: `Synced ${ok}/${results.length} device(s). Failed: ${failed.map(f => `${f.device_name || 'device'} (${f.error})`).join('; ')}.` });
-        }
-      }
-    } catch (err) {
-      setDevicePush(prev => ({ ...prev, [emp.id]: { syncing: false } }));
-      setNotice({ type: 'error', text: err.response?.data?.error || err.message || 'Push to device failed' });
-    }
-  }
 
   const activeCount = directorySummary.active;
   const inactiveCount = directorySummary.inactive;
@@ -393,7 +376,7 @@ export default function Employees() {
                     <td className="td">
                       <button
                         type="button"
-                        onClick={() => toggleActive(emp)}
+                        onClick={() => setStatusConfirm(emp)}
                         className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
                         aria-label={`${emp.is_active ? 'Deactivate' : 'Activate'} ${emp.first_name} ${emp.last_name}`}
                         title={emp.is_active ? 'Click to deactivate' : 'Click to activate'}
@@ -403,23 +386,8 @@ export default function Employees() {
                     </td>
                     <td className="td">
                       <div className="flex items-center justify-end gap-1 whitespace-nowrap">
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          onClick={() => pushToDevices(emp)}
-                          loading={devicePush[emp.id]?.syncing}
-                        >
-                          Sync device
-                        </Button>
                         <Button variant="ghost" size="xs" onClick={() => openEdit(emp)}>Edit</Button>
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          className="text-red-600 hover:bg-red-50 hover:text-red-700"
-                          onClick={() => handleDelete(emp.id, `${emp.first_name} ${emp.last_name}`)}
-                        >
-                          Delete
-                        </Button>
+
                       </div>
                     </td>
                   </tr>
@@ -567,13 +535,15 @@ export default function Employees() {
       </Modal>
 
       <ConfirmDialog
-        open={deleteDialog.open}
-        title={`Archive employee "${deleteDialog.name}"`}
-        message="The employee will be removed from the active directory and biometric mappings after device cleanup succeeds. Historical attendance, corrections, and leave records will be preserved."
-        confirmLabel="Archive employee"
-        confirmColor="red"
-        onConfirm={confirmDelete}
-        onCancel={() => setDeleteDialog({ open: false, id: null, name: '' })}
+        open={!!statusConfirm}
+        title={statusConfirm?.is_active ? 'Deactivate AMS employee?' : 'Reactivate AMS employee?'}
+        message={statusConfirm?.is_active
+          ? 'This is an AMS-only change. K40 enrollment remains untouched, but new biometric punches for an inactive employee may be unmatched until they are reactivated.'
+          : 'This restores the AMS employee to active status. It does not recreate or modify any physical K40 enrollment.'}
+        confirmLabel={statusConfirm?.is_active ? 'Deactivate in AMS' : 'Activate in AMS'}
+        confirmColor={statusConfirm?.is_active ? 'red' : undefined}
+        onConfirm={() => toggleActive(statusConfirm)}
+        onCancel={() => setStatusConfirm(null)}
       />
     </div>
   );
