@@ -99,6 +99,11 @@ class BridgeZKTecoAdapter extends DeviceConnector {
     return bridgeHub.command('getDeviceUsers', this.config, {}, 30000);
   }
 
+  async setDeviceUser(request) {
+    if (!this.connected) throw new Error('Device must already be connected before an explicit roster write.');
+    return bridgeHub.command('setDeviceUser', this.config, request, 45000);
+  }
+
   async getDeviceInfo() {
     return bridgeHub.command('getDeviceInfo', this.config, {}, 20000);
   }
