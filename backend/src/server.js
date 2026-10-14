@@ -1,7 +1,13 @@
+if (process.env.AMS_ACCEPTANCE_ISOLATED === 'true') {
+  console.log('[AMS acceptance startup] entering actual backend server module');
+}
 require('dotenv').config();
 process.env.NODE_ENV = process.env.NODE_ENV || 'development';
 const { isAcceptanceMode, assertAcceptanceIsolation } = require('./config/acceptanceIsolation');
 assertAcceptanceIsolation();
+if (isAcceptanceMode()) {
+  console.log('[AMS acceptance startup] verified disposable DB and mock-only environment');
+}
 
 const http = require('http');
 const fs = require('fs');
@@ -31,6 +37,7 @@ const { frontendFallback } = require('./utils/frontendFallback');
 const { authenticate, authenticateSocket, enforceTrustedOrigin } = require('./middlewares/auth');
 const { bootstrapInitialUser } = require('./services/authService');
 const { runMigrations } = require('./services/migrations');
+if (isAcceptanceMode()) console.log('[AMS acceptance startup] backend dependencies loaded');
 
 const app = express();
 const server = http.createServer(app);
