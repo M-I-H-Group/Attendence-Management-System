@@ -1,6 +1,6 @@
 # AMS — isolated runtime acceptance (2026-10-14)
 
-**Status: harness committed; actual HTTP/Web/Desktop acceptance NOT YET executed.** Branch `fix/ams-safe-single-user-import-20261013` / draft PR #12. This phase **must not open original Desktop/Demo databases or a socket to the real K40**. Source safety gate 325/325 PASS at the earlier `2dc4a6a` revision; current isolated-runtime additions require a fresh run.
+**Status: First isolated HTTP startup attempt FAILED before all assertions; Windows readiness diagnostics have been patched; rerun PENDING. Browser/Desktop action acceptance UNTESTED.** Branch `fix/ams-safe-single-user-import-20261013` / draft PR #12. This phase **must not open original Desktop/Demo databases or a socket to the real K40**. Source safety gate 325/325 PASS at the earlier `2dc4a6a` revision; current isolated-runtime additions require a fresh run.
 
 ## Strict safety separation
 
@@ -60,3 +60,12 @@ Open the printed `http://127.0.0.1:15991` and log in using the generated one-tim
 ## Release blockers (independent)
 
 Passing all tests above **does not verify physical K40 fingerprint-template retention after `setUser`**, actual Desktop Electron click behavior, cloud/Bridge remote production configuration, Excel on real Office, or the conflicting Desktop-vs-Demo employee enrollment mappings. Do not merge/deploy production based on simulated checks alone.
+
+
+## 2026-10-14 — Actual first HTTP run and diagnostic follow-up
+
+The operator ran `git pull --ff-only` (already up to date) and `node scripts/run-isolated-ams-api-tests.mjs`; result: `FAILED isolated AMS HTTP acceptance: Isolated backend failed to start.`, with no child log or HTTP test PASS lines. This is an **unresolved isolated-backend readiness failure**, not evidence of a malfunction in the real K40 or installed AMS. No production database or hardware contacted.
+
+**Committed repair:** OS-temp path comparisons accept Windows realpath casing differences while still enforcing containment; runner now echoes the isolated child server's startup stdout/stderr, spawn/exit status, last HTTP health error, and progress with a longer Windows cold-start grace period. Source JS parse passed, but **the actual Windows runtime script has not yet been rerun with these changes**.
+
+Next: clean pull the draft safety branch, run `& "E:\AMS-phase16\.local\node-toolchain\node-v22.23.3-win-x64\node.exe" .\scripts\run-isolated-ams-api-tests.mjs` from `E:\AMS-cloud-relay-test`, and retain all console lines. If an HTTP assertion later fails, do not mark the matrix PASS; fix it on disposable DB/mock only. Never change, connect or push live physical K40 as a debugging step.
