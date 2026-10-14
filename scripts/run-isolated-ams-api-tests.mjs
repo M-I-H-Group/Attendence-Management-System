@@ -51,8 +51,9 @@ async function call(method, route, body, auth = true) {
 
 try {
   port = await getFreePort();
+  // Change only these acceptance settings; do not rewrite the host's full
+  // Windows process environment or any installed AMS configuration.
   const env = {
-    ...process.env,
     NODE_ENV: 'test',
     AMS_ACCEPTANCE_ISOLATED: 'true',
     AMS_ACCEPTANCE_ROOT: root,
