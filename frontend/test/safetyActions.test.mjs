@@ -23,11 +23,16 @@ test('K40 Add/Edit is an explicit warned hardware workflow, separate from AMS em
   assert.match(users, /Unlink Mapping/);
   assert.match(users, /Add K40 User/);
   assert.match(details, /Edit K40 user name/);
-  assert.match(users, /WRITE TO K40/);
+  assert.match(users, /setRosterConfirmOpen\(true\)/);
+  assert.match(users, /Confirm K40 Edit/);
+  assert.match(users, /Confirm K40 Add/);
+  assert.match(users, /confirm_device_write: true/);
+  assert.match(users, /onCancel=\{\(\) => !rosterSaving && setRosterConfirmOpen\(false\)\}/);
+  assert.doesNotMatch(users, /AMS_ENABLE_K40_USER_WRITES|rosterConfirmation/);
   assert.match(users, /physical K40 terminal/);
   assert.match(users, /expected_uid/);
   assert.match(users, /expected_name/);
-  assert.doesNotMatch(employees, /WRITE TO K40|setDeviceUser|pushToDevices/);
+  assert.doesNotMatch(employees, /setDeviceUser|pushToDevices|confirm_device_write/);
 });
 
 test('formatted punch deletion demands explicit confirmation and typed audit reason', () => {
