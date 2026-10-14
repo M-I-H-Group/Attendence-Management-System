@@ -1,3 +1,4 @@
+const { performDeviceRosterWrite } = require('./deviceRosterWrite');
 const { EventEmitter } = require('node:events');
 const WebSocket = require('ws');
 const ZKTecoDevice = require('./zkteco');
@@ -354,6 +355,9 @@ class BridgeRuntime extends EventEmitter {
           );
         case 'getDeviceUsers':
           return this._withIsolatedDeviceCommand(config, (device) => device.zk.getUsers());
+        case 'setDeviceUser':
+          // Office-side independent opt-in and input validation also run here.
+          return this._withIsolatedDeviceCommand(config, (device) => performDeviceRosterWrite(device.zk, payload));
         case 'startRealTimeLogs': {
           const device = await this._ensureConnected(config);
           device.stopRealTimeLogs();
