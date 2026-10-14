@@ -114,6 +114,30 @@ test('stale UID/name, duplicate enrollment, hidden PIN/card and privileged user 
     }
   }));
 
+test('padded K40 enrollment IDs cannot collide with their canonical number', () =>
+  withWriteFlag('true', async () => {
+    const zk = fakeZk([
+      { uid: 5, userId: '0021', name: 'Existing', password: '', role: 0, cardno: 0 },
+    ]);
+    await assert.rejects(performDeviceRosterWrite(zk, {
+      mode: 'create', device_user_id: '21', name: 'Different',
+      confirmation: CONFIRMATION,
+    }), /already exists/);
+    assert.equal(zk.calls.length, 0);
+  }));
+
+test('masked device PIN must never be overwritten by a guessed update', () =>
+  withWriteFlag('true', async () => {
+    const zk = fakeZk([
+      { uid: 5, userId: '21', name: 'Existing', password: '********', role: 0, cardno: 0 },
+    ]);
+    await assert.rejects(performDeviceRosterWrite(zk, {
+      mode: 'edit', device_user_id: '21', name: 'Different',
+      expected_uid: 5, expected_name: 'Existing', confirmation: CONFIRMATION,
+    }), /masked PIN/);
+    assert.equal(zk.calls.length, 0);
+  }));
+
 test('a failed readback is reported, without destructive rollback', () =>
   withWriteFlag('true', async () => {
     const zk = {
