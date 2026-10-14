@@ -87,7 +87,11 @@ Device-user management on this safety branch is **read-only for the physical K40
 - review mapped, device-only, AMS-only and name-mismatch records
 - realtime browser refresh through Socket.IO
 
-**Physical K40 create, edit, delete, clear attendance and restart commands have been removed from the AMS connector and Bridge implementations.** Employee profile edits must never write to the K40. Employee/device hard-delete actions are unavailable; device Deactivate/Reactivate remains an AMS-only status action. Old installed versions can still contain unsafe commands: stop and replace them only after the safety release gate and a protected database backup. See [emergency safety phases](docs/SAFETY_REMEDIATION_PHASES_2026-10-13.md).
+**Two separate workflows (safety branch, NOT deployed):** `Employees → Edit` and `Device Users → Link/Unlink` only alter the AMS database. `Devices → Device Users → Add K40 User` / `Edit K40 user name` explicitly target the **physical terminal**, using a separate modal with a hardware warning and typed `WRITE TO K40` confirmation. Neither physical action creates/edits an AMS employee or mapping automatically. For physical edits, only the displayed name can be changed; the user ID/internal UID are immutable and the connector must re-read and preserve existing PIN/role/card fields. If those fields are unavailable, a write is refused instead of guessing.
+
+**Default OFF:** physical Add/Edit endpoints respond with `503 DEVICE_USER_WRITES_DISABLED` unless `AMS_ENABLE_K40_USER_WRITES=true` is explicitly enabled in the relevant backend process; **Bridge mode also requires the same opt-in on the office Bridge process**. Do **not** enable this on a production K40 merely because source tests pass. First verify the zkteco-js `setUser` behavior, possible biometric-template consequences, backups and post-write verification using a dedicated sacrificial test user/terminal under an authorized operator. A successful read-back verifies roster fields, **not fingerprint-template preservation**. The old installed Desktop EXE is not automatically updated by these commits.
+
+**Still prohibited:** physical K40 Delete User, clear attendance, reset/restart, legacy Push to Device or automatic employee sync. Old employee/device hard DELETE endpoints return 405. Device Deactivate/Reactivate is AMS-only and preserves mappings/history. See [emergency safety phases](docs/SAFETY_REMEDIATION_PHASES_2026-10-13.md).
 
 Device passwords are not returned to the browser.
 
