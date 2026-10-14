@@ -1,0 +1,53 @@
+// Explicit acceptance harness guard. No production DB, LAN listener,
+// physical K40 or remote office Bridge is allowed in this mode.
+const os = require('node:os');
+const fs = require('node:fs');
+const path = require('node:path');
+
+function isAcceptanceMode() {
+  return process.env.AMS_ACCEPTANCE_ISOLATED === 'true';
+}
+
+function assertAcceptanceIsolation() {
+  if (!isAcceptanceMode()) return false;
+
+  const rootRaw = process.env.AMS_ACCEPTANCE_ROOT;
+  const dbRaw = process.env.AMS_DB_PATH;
+  const port = Number(process.env.PORT);
+  if (process.env.NODE_ENV !== 'test' ||
+      process.env.DEVICE_TRANSPORT !== 'mock' ||
+      process.env.SERVE_FRONTEND !== 'true' ||
+      process.env.TRUST_PROXY ||
+      !rootRaw || !dbRaw ||
+      !Number.isInteger(port) || port < 1025 || port > 65535) {
+    throw new Error('Unsafe AMS acceptance launch: require test, mock device, loopback frontend and dedicated DB/port.');
+  }
+
+  const root = path.resolve(rootRaw);
+  const database = path.resolve(dbRaw);
+  const temp = fs.realpathSync(os.tmpdir());
+  if (!path.basename(root).startsWith('ams-acceptance-isolated-') ||
+      path.dirname(root) !== temp ||
+      database !== path.join(root, 'ams.db') ||
+      process.env.FRONTEND_URL !== 'http://127.0.0.1:' + port ||
+      !fs.existsSync(root) ||
+      fs.lstatSync(root).isSymbolicLink() ||
+      !fs.statSync(root).isDirectory() ||
+      !process.env.AUTH_ADMIN_PASSWORD ||
+      process.env.AUTH_ADMIN_PASSWORD.length < 12) {
+    throw new Error('Unsafe AMS acceptance paths/origin: only fresh temporary isolated SQLite is allowed.');
+  }
+
+  const children = fs.readdirSync(root);
+  if (children.some(name => !['ams.db', 'ams.db.bak', 'ams.db.tmp'].includes(name))) {
+    throw new Error('AMS acceptance root contains unexpected files.');
+  }
+  for (const child of children) {
+    if (fs.lstatSync(path.join(root, child)).isSymbolicLink()) {
+      throw new Error('AMS acceptance database path must not be a symbolic link.');
+    }
+  }
+  return true;
+}
+
+module.exports = { isAcceptanceMode, assertAcceptanceIsolation };
