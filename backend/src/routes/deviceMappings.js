@@ -8,7 +8,7 @@ router.put('/devices/:deviceId/mappings/:mappingId', ctrl.updateMapping);
 router.delete('/device-mappings/:id', ctrl.deleteMapping);
 router.get('/devices/:deviceId/unmapped-employees', ctrl.getUnmappedEmployees);
 router.get('/devices/:deviceId/device-users', ctrl.getDeviceUsers);
-// Explicit K40 administration only; both handlers require opt-in and typed confirmation.
+// Explicit K40 administration only; both handlers require explicit confirmation from the hardware warning dialog.
 router.post('/devices/:deviceId/users', ctrl.createPhysicalDeviceUser);
 router.put('/devices/:deviceId/users/:deviceUserId', ctrl.updatePhysicalDeviceUser);
 // This workflow intentionally permits editing the K40 user roster but not
