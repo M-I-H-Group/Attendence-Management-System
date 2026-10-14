@@ -249,3 +249,30 @@ The operator ran `git pull --ff-only` in `E:\AMS-cloud-relay-test` and advanced 
 - [ ] Independent Desktop/Demo device-user mapping reconciliation, old installed-version isolation, Excel-in-Microsoft-Excel test, CI runner, and final operator-approved packaging/deployment.
 
 **Still STOP-SHIP** for production, not because source tests failed but because actual hardware biometrics and runtime click behavior remain unverified and cross-installation identity mappings conflict. Do not automatically merge databases or write to an existing production K40 user as a test.
+
+
+## 2026-10-14 — Isolated runtime acceptance harness implemented; user-run results pending
+
+**Implementation committed to draft PR #12 (no installed app or real K40 changed):**
+
+- `backend/src/config/acceptanceIsolation.js` allows `AMS_ACCEPTANCE_ISOLATED=true` **only** with `NODE_ENV=test`, `DEVICE_TRANSPORT=mock`, `SERVE_FRONTEND=true`, loopback `FRONTEND_URL`, non-system test port, a newly created direct child of the OS temp directory with prefix `ams-acceptance-isolated-`, and `AMS_DB_PATH` pointing exactly at `<that-new-folder>/ams.db`. Fails closed if paths/origin/transport are wrong, a symlink is used, or unexpected files exist.
+- `backend/src/server.js` invokes the isolation assertion **before importing SQLite or opening listeners**, then binds acceptance HTTP strictly to **127.0.0.1**, prevents automatic device connection and the normal daily background job in acceptance mode. Production server behavior outside explicit acceptance mode is unchanged.
+- `backend/src/services/device/connectors/mockZktecoAdapter.js` is a **memory-only simulated device**; it does not import the K40 SDK or dial the LAN. The connector registry selects this mock **before** direct or Bridge when isolation is validated. Physical roster Add/Edit checks still run through `performDeviceRosterWrite`, but against mock `getUsers/setUser` methods; no fingerprint templates exist in the simulator. `deviceDiagnostics.testConnection` also returns a clearly tagged `simulated:true` response, preventing the normally easy-to-miss *Test Connection* real K40 socket.
+- `scripts/start-isolated-ams-acceptance.ps1` starts local Web UI acceptance with random short-lived admin credentials, new temp SQLite, mock K40 and loopback web UI at `http://127.0.0.1:15991`; it removes its uniquely owned temp folder on normal stop. The protected Desktop and Cloudflare Demo databases and old installed executable are not opened.
+- `scripts/run-isolated-ams-api-tests.mjs` runs a real authenticated **HTTP** server against its own disposable SQLite/mock K40: unauthenticated access denied, login/logout session checks, local employee creation/edit, simulated device creation/connect/test-connection, simulated K40 Add/Edit **with and without save confirmation**, duplicate enrollment denial, local employee edit must not mutate K40 mock, and physical K40/employee/device delete endpoints all return 405. The script exits nonzero on any failure and cleans its temp DB. This is *API integration*, not automated physical browser clicks.
+- `backend/test/acceptanceIsolation.test.js` adds direct contract tests for temp-path/origin constraints, mock-only creation, strict writer confirmation, and source guard on loopback binding + fake diagnostics.
+
+**Verification status:** GitHub source syntax/structure checks passed for the new backend integration files and the Node `.mjs` runner was syntax checked after import-stripping in a V8 sandbox. **The current full Node22 Windows source gate and the new actual HTTP acceptance runner HAVE NOT YET BEEN EXECUTED after these commits.** Do not label any new runtime test passed until the operator supplies the script output. No Electron packaged click test, physical K40 write/fingerprint verification or real Excel acceptance performed.
+
+**Safe operator command once the updated branch is pulled and frontend dist exists:**
+
+```powershell
+cd E:\AMS-cloud-relay-test
+git status --short
+git pull --ff-only origin fix/ams-safe-single-user-import-20261013
+& "E:\AMS-phase16\.local\node-toolchain\node-v22.23.3-win-x64\node.exe" .\scripts\run-isolated-ams-api-tests.mjs
+```
+
+Optionally launch actual browser click checks with `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-isolated-ams-acceptance.ps1`; use the printed one-time admin password and never add your real K40 IP/config or import Desktop/Demo backups into the test server. Confirm Add/Edit save warning **Cancel** leaves mock roster unchanged, Confirm changes only mock roster, Employees Edit only local AMS. A click result can be marked PASS only after an operator/browser actually performs it.
+
+**Stop-ship still:** Cross-installation mapping conflicts and K40 biometric-template preservation on actual hardware remain unverified. API/mock tests do not authorize a production rollout or installed Desktop replacement.
