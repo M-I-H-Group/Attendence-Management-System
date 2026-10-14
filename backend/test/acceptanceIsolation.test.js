@@ -66,6 +66,9 @@ test('mock transport outside verified acceptance mode is refused, never sent to 
     const { createConnector } = require('../src/services/device/connectors/registry');
     assert.throws(() => createConnector({ model: 'ZKTeco K40', ip_address: '192.168.1.201', port: 4370 }),
       /requires verified AMS acceptance isolation/);
+    withEnvironment({ DEVICE_TRANSPORT: 'MOCK' }, () => {
+      assert.throws(() => assertAcceptanceIsolation(), /requires verified AMS acceptance isolation/);
+    });
   });
 });
 
