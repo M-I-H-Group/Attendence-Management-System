@@ -7,7 +7,6 @@ $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $oldDb = [Environment]::GetEnvironmentVariable('AMS_DB_PATH', 'Process')
 $oldNodeEnv = [Environment]::GetEnvironmentVariable('NODE_ENV', 'Process')
-$oldK40Writes = [Environment]::GetEnvironmentVariable('AMS_ENABLE_K40_USER_WRITES', 'Process')
 $oldPath = $env:Path
 $tempDb = Join-Path ([IO.Path]::GetTempPath()) ("ams-safe-verification-{0}-{1}.db" -f $PID, [Guid]::NewGuid().ToString('N'))
 
@@ -44,7 +43,7 @@ try {
       throw "BLOCKED: a destructive or write-capable K40 SDK call remains in $file."
     }
   }
-  # Roster Add/Edit is allowed ONLY in an explicitly confirmed, default-OFF helper.
+  # Roster Add/Edit is allowed ONLY in a dedicated helper requiring per-request confirmation.
   # Destructive operations must be absent everywhere, including that helper.
   foreach ($sourceFile in (Get-ChildItem (Join-Path $repo 'backend/src') -Recurse -File -Filter '*.js')) {
     $code = Get-Content $sourceFile.FullName -Raw
@@ -56,8 +55,8 @@ try {
     }
   }
   $rosterHelper = Get-Content (Join-Path $repo 'backend/src/services/device/deviceRosterWrite.js') -Raw
-  if ($rosterHelper -notmatch 'AMS_ENABLE_K40_USER_WRITES' -or $rosterHelper -notmatch 'WRITE TO K40') {
-    throw 'BLOCKED: explicit K40 opt-in and typed confirmation guard are missing.'
+  if ($rosterHelper -notmatch 'confirm_device_write' -or $rosterHelper -match 'AMS_ENABLE_K40_USER_WRITES') {
+    throw 'BLOCKED: K40 writes must require per-request confirmation, without hidden environment gating.'
   }
 
 
@@ -73,7 +72,6 @@ try {
 
   # Never let a test runner use Desktop/Cloudflare SQLite data.
   $env:NODE_ENV = 'test'
-  $env:AMS_ENABLE_K40_USER_WRITES = 'false'
   $env:AMS_DB_PATH = $tempDb
   Push-Location $repo
   $didPush = $true
@@ -103,6 +101,5 @@ finally {
   $env:Path = $oldPath
   [Environment]::SetEnvironmentVariable('AMS_DB_PATH', $oldDb, 'Process')
   [Environment]::SetEnvironmentVariable('NODE_ENV', $oldNodeEnv, 'Process')
-  [Environment]::SetEnvironmentVariable('AMS_ENABLE_K40_USER_WRITES', $oldK40Writes, 'Process')
   if (Test-Path $tempDb) { Remove-Item $tempDb -Force }
 }
