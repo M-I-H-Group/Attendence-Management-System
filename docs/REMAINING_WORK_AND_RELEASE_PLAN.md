@@ -188,7 +188,7 @@ Read-only inspection of the hashed **Cloudflare Demo copy** established that the
 | Devices Add/Edit/Deactivate/Test/Connect/Disconnect | Hardware access only through authorized **read-only stub**; deactivated device never connects; no hard-delete | UNTESTED |
 | Device Pull Logs and re-sync | Explicit POST; fake-connector progress/restore/errors and exactly-once attendance ingestion; no physical user write | UNTESTED |
 | Device Users view/link/unlink/import | AMS mapping/import stays local, preserves history; no physical writes from local employee edit | UNTESTED |
-| Explicit **Add K40 User / Edit K40 Name** | Dedicated warned physical-device modal; typed `WRITE TO K40`, server/Bridge `AMS_ENABLE_K40_USER_WRITES` default OFF, safe UID and original PIN/role/card preservation checks, read-back; **never Delete** | MOCK-ONLY; PHYSICAL TEST BLOCKED |
+| Explicit **Add K40 User / Edit K40 Name** | Always available for connected K40; on Save show **Confirm K40 Add/Edit** warning and Cancel; only explicit confirmation sends POST/PUT with `confirm_device_write: true` to backend/Bridge; duplicate UID/PIN/card/readback safeguards, **never Delete** | NEW SOURCE — RETEST PENDING; PHYSICAL UNVERIFIED |
 | Bulk device-user preview/import | Explicit eligibility/selection; atomic local employee/map creation; staged evidence recovery and truthful results | UNTESTED |
 | Device-data transfer preview/import/retry | Source approval, partial-commit visibility and idempotency; failure and restore paths tested on disposable copies | UNTESTED |
 | AMS Records signed export/import | Source trust, verified backup, identity approval, fingerprint signing, duplicate detection and no source deletion | UNTESTED |
@@ -230,3 +230,11 @@ Operator updated `E:\AMS-cloud-relay-test` from `7769a95` → `863e593` via clea
 - [ ] GitHub CI runner execution, actual Microsoft Excel acceptance, final verified installer/rollout and explicit release approval.
 
 **Gate still STOP-SHIP** for physical writes and deployment. Successful source/mock regression tests cannot prove firmware-side biometric-template safety. Do not set `AMS_ENABLE_K40_USER_WRITES=true` on the production backend or office Bridge, and do not touch existing production enrollments while accepting the UI.
+
+## 2026-10-14 — Default-available K40 Add/Edit requested: warning and confirmation at Save
+
+Operator confirmed a simpler workflow: **Add and Edit K40 device users must be enabled by default**; clicking Save should display a strong warning with **Cancel** and **Confirm K40 Add/Edit**. **No environment flag, app-setting toggle, or typed code is required.** The prior feature-flag `AMS_ENABLE_K40_USER_WRITES` instructions in earlier chronological plan entries are now **superseded**.
+
+**Source updated, not deployed:** separate physical K40 Add/Edit workflow in `Devices → Device Users`, separate `ConfirmDialog` before write, confirmed POST/PUT with `confirm_device_write: true`, double-checked at the backend and office Bridge; original roster re-read/stale UID/name/PIN/card/role checks remain. Employees → Edit and AMS mapping Link/Edit/Unlink **must remain local-only** and must never implicitly write to the device. Physical user DELETE, attendance clearing and restart remain unavailable. The controls require an online active device as before.
+
+**Security/incident impact:** Without the global opt-in, *any authenticated operator* who can access the Device Users screen can deliberately confirm a physical roster write. The application currently has no RBAC or separate hardware-operator role. Remote-access credentials must be shared only with trusted hardware operators. `setUser` effects on fingerprint templates are **not verified on actual K40 hardware**; do not perform a production-enrollment edit until safely tested on a sacrificial terminal/identity with independent biometric backup and verification. The previous 325/325 PASS was for the older opt-in source: **rerun the full offline Node22 Windows gate on the latest commit.** UI/browser/Desktop runtime click acceptance remains UNTESTED. No production K40 or SQLite data touched by these source changes.
