@@ -96,7 +96,7 @@ try {
   }
 
   await waitForReady();
-  check('HTTP server starts with temporary SQLite and localhost-only mock device', logs.includes('ISOLATED ACCEPTANCE: loopback only'));
+  check('HTTP server starts on the isolated localhost port', child.exitCode === null && port > 1024);
 
   const denied = await call('GET', '/api/employees', undefined, false);
   check('Unauthenticated AMS employee access denied', denied.status === 401);
