@@ -14,14 +14,20 @@ test('Employees cannot delete people or silently sync physical K40 users', () =>
   assert.match(employees, /K40 enrollment remains untouched/);
 });
 
-test('Device user management never offers physical deletion or legacy push', () => {
+test('K40 Add/Edit is an explicit warned hardware workflow, separate from AMS employee edit', () => {
   const users = read('features/devices/DeviceUsersPanel.jsx');
   const details = read('features/devices/DeviceUserDetailsModal.jsx');
-  assert.doesNotMatch(users, /pushMappedUser/);
-  assert.doesNotMatch(details, /Push to device/);
+  const employees = read('pages/Employees.jsx');
+  assert.doesNotMatch(users, /pushMappedUser|deleteDeviceUser/);
+  assert.doesNotMatch(details, /Push to device|Delete K40/);
   assert.match(users, /Unlink Mapping/);
-  assert.doesNotMatch(details, /Edit device user/);
-  assert.doesNotMatch(users, /Add device user|openCreateUser|openEditUser/);
+  assert.match(users, /Add K40 User/);
+  assert.match(details, /Edit K40 user name/);
+  assert.match(users, /WRITE TO K40/);
+  assert.match(users, /physical K40 terminal/);
+  assert.match(users, /expected_uid/);
+  assert.match(users, /expected_name/);
+  assert.doesNotMatch(employees, /WRITE TO K40|setDeviceUser|pushToDevices/);
 });
 
 test('formatted punch deletion demands explicit confirmation and typed audit reason', () => {
