@@ -95,7 +95,7 @@ try {
   const uiBody = await uiResponse.text();
   check('Built AMS frontend is actually served by isolated backend',
     uiResponse.status === 200 &&
-    /<html[\\s>]/i.test(uiBody) && /<script/i.test(uiBody));
+    uiBody.toLowerCase().includes('<html') && uiBody.toLowerCase().includes('<script'));
 
   const denied = await call('GET', '/api/employees', undefined, false);
   check('Unauthenticated AMS employee access denied', denied.status === 401);
