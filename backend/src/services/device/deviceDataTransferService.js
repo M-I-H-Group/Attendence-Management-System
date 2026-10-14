@@ -5,7 +5,7 @@ const { withTransaction } = require('../../repositories/db');
 const { createPreImportSnapshot, verifySnapshot, inspectSnapshotReadable } = require('../recordsTransferBackup');
 const { getCachedSettings } = require('../settings');
 const { resyncPunchedEmployees } = require('../sandwichSync');
-const { pullLogsFromDevice, processDeviceLogs, withDeviceLock } = require('./syncService');
+const { processDeviceLogs, withDeviceLock } = require('./syncService');
 const { getDeviceUsers } = require('./deviceUserService');
 const { deviceImportPreviewToken, assertDeviceImportReview } = require('./deviceImportReview');
 
@@ -600,7 +600,6 @@ function ensureDeviceTransferKey(deviceId) {
 
 async function exportDeviceDataPackage(deviceId) {
   const device = ensureDeviceTransferKey(deviceId);
-  await pullLogsFromDevice(device.id);
   const users = await getDeviceUsers(device.id);
   const rawRows = db().prepare(`
     SELECT raw_payload

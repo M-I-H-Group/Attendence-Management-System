@@ -177,3 +177,18 @@ test('invalid device timestamp warns and skips near-dedup rather than running a 
   // The dedup query must be conditional on a valid windowStart (not unconditional).
   assert.match(sync, /windowStart \? db\(\)/);
 });
+
+test('device data export does not pull attendance from live K40 as a side effect', () => {
+  const service = source('src/services/device/deviceDataTransferService.js');
+  // exportDeviceDataPackage must only read existing DB records, not contact hardware.
+  assert.doesNotMatch(service, /pullLogsFromDevice/);
+});
+
+test('database ROLLBACK does not trigger a disk save or mark data as dirty', () => {
+  const db = source('src/config/database.js');
+  // The isRollback branch must return before reaching _persistIfCommitted.
+  // Verifying by the absence of _persistIfCommitted within 300 chars of the isRollback guard.
+  assert.doesNotMatch(db, /isRollback\)[\s\S]{0,300}_persistIfCommitted/);
+  // And _dirty must not be set before the rollback guard (i.e. rollback returns early).
+  assert.match(db, /isRollback[\s\S]{0,300}return;/);
+});
