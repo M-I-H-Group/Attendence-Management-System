@@ -40,9 +40,11 @@ function normalizeUsers(result) {
   const ids = new Set();
   const uids = new Set();
   for (const item of users) {
-    const id = String(item?.userId ?? item?.device_user_id ?? '').trim();
+    const rawId = String(item?.userId ?? item?.device_user_id ?? '').trim();
+    const numericId = Number(rawId);
+    const id = String(numericId);
     const uid = Number(item?.uid);
-    if (!/^[1-9][0-9]*$/.test(id) || !Number.isSafeInteger(uid) || uid < 1 || uid > 65535 ||
+    if (!/^\d+$/.test(rawId) || !Number.isSafeInteger(numericId) || numericId < 1 || !Number.isSafeInteger(uid) || uid < 1 || uid > 65535 ||
         ids.has(id) || uids.has(uid)) {
       refuse('K40 roster contains missing/duplicate identifiers. No device write attempted.', 409);
     }
@@ -60,7 +62,7 @@ function assertConfirm(request) {
 }
 
 function findById(users, id) {
-  return users.find(u => String(u.userId ?? u.device_user_id) === id);
+  return users.find(u => String(Number(u.userId ?? u.device_user_id)) === id);
 }
 
 async function performDeviceRosterWrite(zk, request) {
@@ -99,6 +101,9 @@ async function performDeviceRosterWrite(zk, request) {
     password = existing.password;
     role = Number(existing.role);
     cardno = Number(existing.cardno);
+    if (!/^\d{0,8}$/.test(password) || cardno < 0 || cardno > 65535) {
+      refuse('K40 returned an unsupported or masked PIN/card value. Editing cannot preserve it safely.', 409);
+    }
     if (role !== 0) refuse('Editing privileged device accounts must be done through the terminal administrator.', 409);
     if (name === String(existing.name)) {
       return { action: 'unchanged', device_user_id: id, uid, name, verified: true };
