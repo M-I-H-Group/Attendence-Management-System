@@ -176,3 +176,14 @@ Operator inspected the **read-only Demo backup**. The original raw event remains
 **Verification limits:** JS parser checks passed on 9 affected backend files and a few mocked V8 scenarios passed (default OFF, create, edit preserving fields, stale UID refusal). **FULL Node22 suite, frontend lint/build, Electron and live terminal tests are NOT yet run at this new feature commit.** The 317/317 test pass remains a valid result for the earlier safe source snapshot only, not this new hardware-write workflow.
 
 **CRITICAL STOP-SHIP:** Real K40 profile-edit `setUser` firmware/template effects are **unverified**; even post-write `getUsers` does not prove biometric templates survived. **Do not enable** the flag on production, alter a real enrolled user, merge/deploy the draft or consider it cleared without an independently backed-up **sacrificial test user/terminal**, an authorized admin confirming templates/PIN/card remain intact and physical read-only verification after write. K40 deleted enrollment recovery and conflicting AMS Desktop-vs-Demo mapping identifiers remain open incidents.
+
+## 2026-10-14 — New K40 Add/Edit source regression retest PASS (operator Windows)
+
+Supersedes **only** the earlier statement that the full Windows/Node22 safety gate for the newly restored explicit, default-OFF physical K40 Add/Edit feature was pending. Operator supplied full PowerShell execution log from the updated safety-branch checkout at **`863e593`**:
+- **213/213 backend tests** passed, including all 8 new fake-device roster-write safety cases and independent assertion that employee edits cannot automatically write the biometric roster.
+- **45/45 frontend tests** passed, including the warned distinct physical Add/Edit workflow.
+- **Frontend lint:** zero warnings/errors; **Vite build:** success (advisory large JS chunk warning).
+- **67/67 Desktop tests** and syntax checks passed.
+- **325/325 total, 0 failures**, script exited with `SAFETY RELEASE SOURCE TEST GATE PASSED. No K40 command was sent.`
+
+Test gate uses disposable SQLite and forces `AMS_ENABLE_K40_USER_WRITES=false`. **These are offline/isolated source and fake-device checks only**, not physical K40 acceptance, actual biometric-template retention, live office Bridge, installed Desktop/UI click acceptance or deployment. Keep physical K40 writes disabled until supervised sacrificial device/user checks and explicit approval. PR #12 remains draft/unmerged, and the cross-DB mapping identity conflicts remain unresolved.
