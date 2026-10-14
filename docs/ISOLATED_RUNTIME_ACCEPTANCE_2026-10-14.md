@@ -69,3 +69,9 @@ The operator ran `git pull --ff-only` (already up to date) and `node scripts/run
 **Committed repair:** OS-temp path comparisons accept Windows realpath casing differences while still enforcing containment; runner now echoes the isolated child server's startup stdout/stderr, spawn/exit status, last HTTP health error, and progress with a longer Windows cold-start grace period. Source JS parse passed, but **the actual Windows runtime script has not yet been rerun with these changes**.
 
 Next: clean pull the draft safety branch, run `& "E:\AMS-phase16\.local\node-toolchain\node-v22.23.3-win-x64\node.exe" .\scripts\run-isolated-ams-api-tests.mjs` from `E:\AMS-cloud-relay-test`, and retain all console lines. If an HTTP assertion later fails, do not mark the matrix PASS; fix it on disposable DB/mock only. Never change, connect or push live physical K40 as a debugging step.
+
+## 2026-10-14 — Third iteration: in-process HTTP server avoids silent Windows child
+
+Second operator run using the prior child-process launch saw **150/150 localhost polls refused**, while child PID remained alive and emitted **no** logs. No HTTP checks ran. Added an acceptance-only `server.js` entrypoint usable in-process; runner now loads real server and awaits startup itself, with logs for module import, disposable SQLite, migrations, temporary login and actual 127.0.0.1 binding. It then sends the same real authenticated HTTP requests through localhost, closes the listener and deletes only its newly generated temp DB. Browser/physical hardware/production databases are not involved.
+
+**Required status:** operator must retest on Windows; syntax checks alone cannot mark it green. Any observed hang in requiring the backend will now be visible after the `[acceptance] requiring real AMS server module` log, rather than being silently hidden in a child process. Detailed checklist statuses remain UNTESTED.
