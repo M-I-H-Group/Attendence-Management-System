@@ -68,8 +68,6 @@ try {
     AUTH_ADMIN_PASSWORD: password,
   };
 
-  console.log('Starting isolated mock AMS HTTP service: Node ' + process.version +
-    ', temporary SQLite under OS temp, 127.0.0.1:' + port + '.');
   // Load the actual AMS server in this same Node process, with strict
   // acceptance flags already applied. It still opens a real 127.0.0.1 HTTP
   // socket and executes every HTTP request, but no Windows child-process
@@ -90,6 +88,14 @@ try {
     signal: AbortSignal.timeout(10000),
   });
   check('Real isolated /api/health returns HTTP 200', response.status === 200);
+
+  const uiResponse = await fetch('http://127.0.0.1:' + port + '/', {
+    signal: AbortSignal.timeout(10000),
+  });
+  const uiBody = await uiResponse.text();
+  check('Built AMS frontend is actually served by isolated backend',
+    uiResponse.status === 200 &&
+    /<html[\\s>]/i.test(uiBody) && /<script/i.test(uiBody));
 
   const denied = await call('GET', '/api/employees', undefined, false);
   check('Unauthenticated AMS employee access denied', denied.status === 401);
