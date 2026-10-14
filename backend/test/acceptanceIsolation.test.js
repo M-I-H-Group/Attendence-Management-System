@@ -58,6 +58,17 @@ test('acceptance mode requires a unique temporary SQLite folder and localhost or
   }
 });
 
+test('mock transport outside verified acceptance mode is refused, never sent to hardware', () => {
+  withEnvironment({
+    AMS_ACCEPTANCE_ISOLATED: null, DEVICE_TRANSPORT: 'mock',
+  }, () => {
+    assert.throws(() => assertAcceptanceIsolation(), /requires verified AMS acceptance isolation/);
+    const { createConnector } = require('../src/services/device/connectors/registry');
+    assert.throws(() => createConnector({ model: 'ZKTeco K40', ip_address: '192.168.1.201', port: 4370 }),
+      /requires verified AMS acceptance isolation/);
+  });
+});
+
 test('mock K40 never imports the SDK or dials LAN while it receives device Add/Edit', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-acceptance-isolated-'));
   const vars = acceptanceVariables(root);
