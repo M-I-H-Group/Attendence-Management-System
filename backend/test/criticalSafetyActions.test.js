@@ -161,3 +161,19 @@ test('live K40 catch-up uses dedicated command session on the recovery timer eve
   assert.doesNotMatch(sync, /if \(syncState\.realtime && syncState\.realtimeConnector === connector\)\s*\{\s*syncState\.status = 'realtime';\s*return;/);
   assert.match(source('src/routes/devices.js'), /router\.post\('\/devices\/:id\/pull-logs'/);
 });
+
+test('partial import error always carries preparedUsers summary so operators know what was created', () => {
+  const service = source('src/services/device/deviceDataTransferService.js');
+  // The users summary must be attached before the partial error is thrown so
+  // callers can report exactly how many employees/mappings were created.
+  assert.match(service, /partial\.preparedUsers = users/);
+});
+
+test('invalid device timestamp warns and skips near-dedup rather than running a zero-width SQL range', () => {
+  const sync = source('src/services/device/syncService.js');
+  // Guard: warn when checkTimestamp is NaN instead of silently using windowStart === sqliteDate.
+  assert.match(sync, /Number\.isFinite\(checkTimestamp\)/);
+  assert.match(sync, /near-duplicate check skipped/);
+  // The dedup query must be conditional on a valid windowStart (not unconditional).
+  assert.match(sync, /windowStart \? db\(\)/);
+});

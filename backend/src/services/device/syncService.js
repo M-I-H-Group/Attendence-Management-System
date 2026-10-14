@@ -302,12 +302,15 @@ function syncSingleRecord(record, deviceConfig, timezone, settings = getCachedSe
   const duplicateGapMs = getDuplicatePunchGapMs(settings);
   if (duplicateGapMs > 0) {
     const checkTimestamp = new Date(sqliteDate).getTime();
+    if (!Number.isFinite(checkTimestamp)) {
+      console.warn(`[SyncService] Invalid timestamp "${sqliteDate}" for record ${staged.ingest_key} — near-duplicate check skipped`);
+    }
     const windowStart = Number.isFinite(checkTimestamp)
       ? new Date(checkTimestamp - duplicateGapMs).toISOString().slice(0, 19).replace('T', ' ')
-      : sqliteDate;
-    const nearDuplicate = db().prepare(
+      : null;
+    const nearDuplicate = windowStart ? db().prepare(
       'SELECT id FROM attendance_records WHERE employee_id = ? AND check_time >= ? AND check_time <= ? AND check_type = ? LIMIT 1'
-    ).get(emp.id, windowStart, sqliteDate, incomingType);
+    ).get(emp.id, windowStart, sqliteDate, incomingType) : null;
     if (nearDuplicate) {
       deviceEventRepository.markStatus(staged.ingest_key, 'duplicate', {
         employeeId: emp.id,

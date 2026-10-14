@@ -520,6 +520,7 @@ async function importDeviceDataPackage(packageData, options = {}) {
     partial.committedBatches = committedBatches;
     partial.identitiesMayRemain = true;
     partial.backupVerified = true;
+    partial.preparedUsers = users;
     throw partial;
   }
   if (processed.importedRecords.length > 0) {
