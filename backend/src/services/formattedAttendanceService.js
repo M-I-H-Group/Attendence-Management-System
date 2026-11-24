@@ -1,7 +1,7 @@
 const { getDb } = require('../config/database');
 const changeRepository = require('../repositories/attendanceChangeRepository');
 const { getCachedSettings, todayInTimezone } = require('./settings');
-const { adToBs } = require('../utils/bikramSambat');
+const { adToBs, weekdayName } = require('../utils/bikramSambat');
 const { daySpan } = require('./pagination');
 
 const SLOT_DEFS = [
@@ -436,7 +436,7 @@ function buildFormattedRecord(records, selection, settings) {
   }
 
   const bsDate = adToBs(date).replace(/-/g, '/');
-  const day = new Date(`${date}T00:00:00`).toLocaleDateString('en-US', { weekday: 'long' });
+  const day = weekdayName(date);
   const exceptions = (manual ? selectionExceptions : autoResult.exceptions).map((exception) => ({
     ...exception,
     employee_id: Number(first.employee_id),
