@@ -628,7 +628,10 @@ function validateFormattedRange(from, to) {
   }
   if (from > to) return { valid: false, error: 'The start date must be on or before the end date.' };
   const days = daySpan(from, to);
-  if (!Number.isFinite(days) || days < 1 || days > 93) {
+  if (!Number.isFinite(days) || days < 1) {
+    return { valid: false, error: 'A valid from/to date range is required.' };
+  }
+  if (days > 93) {
     return { valid: false, error: 'Formatted attendance supports a maximum range of 93 days at a time.' };
   }
   return { valid: true };

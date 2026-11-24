@@ -365,7 +365,7 @@ test('formatted export re-derives both labels from the canonical Gregorian date'
 });
 
 test('formatted date ranges reject impossible Gregorian dates', () => {
-  assert.equal(validateFormattedRange('2026-02-30', '2026-03-01').valid, false);
+  assert.deepEqual(validateFormattedRange('2026-02-30', '2026-03-01'), { valid: false, error: 'A valid from/to date range is required.' });
   assert.equal(validateFormattedRange('2026-02-28', '2026-02-30').valid, false);
   assert.equal(validateFormattedRange('2028-02-29', '2028-03-01').valid, true);
 });
