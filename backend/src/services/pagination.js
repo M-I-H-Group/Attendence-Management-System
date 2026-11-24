@@ -1,3 +1,5 @@
+const { addDays } = require('../utils/bikramSambat');
+
 function positiveInteger(value, fallback) {
   const parsed = Number.parseInt(String(value ?? ''), 10);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
@@ -33,6 +35,12 @@ function paginationMeta({ page, pageSize, total }) {
 function daySpan(startDate, endDate) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(startDate || '')) ||
       !/^\d{4}-\d{2}-\d{2}$/.test(String(endDate || ''))) {
+    return null;
+  }
+  // Date.parse accepts impossible dates such as February 30. Reject them.
+  try {
+    if (addDays(startDate, 0) !== startDate || addDays(endDate, 0) !== endDate) return null;
+  } catch (_) {
     return null;
   }
   const start = Date.parse(startDate + 'T00:00:00Z');

@@ -1,7 +1,7 @@
 const { getDb } = require('../config/database');
 const changeRepository = require('../repositories/attendanceChangeRepository');
 const { getCachedSettings, todayInTimezone } = require('./settings');
-const { adToBs, weekdayName } = require('../utils/bikramSambat');
+const { adToBs, weekdayName, addDays } = require('../utils/bikramSambat');
 const { daySpan } = require('./pagination');
 
 const SLOT_DEFS = [
@@ -46,12 +46,6 @@ function parseClock(value) {
   const minute = Number(match[2]);
   if (hour > 23 || minute > 59) return null;
   return hour * 60 + minute;
-}
-
-function addDays(dateStr, delta) {
-  const [year, month, day] = String(dateStr).split('-').map(Number);
-  const date = new Date(year, month - 1, day + delta);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 function verificationLabel(record) {
@@ -435,8 +429,7 @@ function buildFormattedRecord(records, selection, settings) {
     }) || emptyCalc();
   }
 
-  const bsDate = adToBs(date).replace(/-/g, '/');
-  const day = weekdayName(date);
+  const { date_bs: bsDate, day } = calendarFields(date);
   const exceptions = (manual ? selectionExceptions : autoResult.exceptions).map((exception) => ({
     ...exception,
     employee_id: Number(first.employee_id),
@@ -535,15 +528,21 @@ function formatAdDisplay(date) {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : String(date || '');
 }
 
+function calendarFields(date) {
+  return { date_bs: adToBs(date).replace(/-/g, '/'), day: weekdayName(date) };
+}
+
 function projectFormattedAttendanceRow(record) {
+  // Re-derive display labels from the canonical AD date, not stale labels.
+  const dates = calendarFields(record.date);
   return {
     'Employee': record.employee_name || '',
     'Employee ID': record.emp_code || '',
     'Department': record.department_name || '',
     'Date (AD)': formatAdDisplay(record.date),
     'Status': record.selection_note || '',
-    'Nepali Date (BS)': record.date_bs || '',
-    'Day': record.day || '',
+    'Nepali Date (BS)': dates.date_bs,
+    'Day': dates.day,
     'Check In': record.check_in || '—',
     'Out 1': record.out1 || '—',
     'In 2': record.in2 || '—',

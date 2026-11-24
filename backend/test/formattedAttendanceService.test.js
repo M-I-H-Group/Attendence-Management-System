@@ -354,3 +354,18 @@ test('formatted export projection matches the values displayed by the attendance
     'Total Diff': '—',
   });
 });
+
+test('formatted export re-derives both labels from the canonical Gregorian date', () => {
+  const row = projectFormattedAttendanceRow({
+    date: '2026-11-24', date_bs: '2083/08/09', day: 'Wednesday', incomplete: true,
+  });
+  assert.equal(row['Date (AD)'], '24/11/2026');
+  assert.equal(row['Nepali Date (BS)'], '2083/08/08');
+  assert.equal(row.Day, 'Tuesday');
+});
+
+test('formatted date ranges reject impossible Gregorian dates', () => {
+  assert.equal(validateFormattedRange('2026-02-30', '2026-03-01').valid, false);
+  assert.equal(validateFormattedRange('2026-02-28', '2026-02-30').valid, false);
+  assert.equal(validateFormattedRange('2028-02-29', '2028-03-01').valid, true);
+});
