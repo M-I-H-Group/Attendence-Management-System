@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -216,6 +216,20 @@ try {
   assert.equal(total.getCell(17).value,'48h 00m');
   check('XLSX totals 45h excl and 48h incl lunch',true);
   check('Logout succeeds',(await call('POST','/api/auth/logout')).status===204);
+  // Deliberate final fault on this disposable database only, never production.
+  const database = require(join(repo, 'backend', 'src', 'config', 'database.js'));
+  assert.equal(database.getDatabasePath(), join(root, 'ams.db'));
+  const durableBeforeFault = readFileSync(database.getDatabasePath());
+  const wrapper = database.getDb();
+  let faultWrites = 0;
+  wrapper._persist = () => { faultWrites++; throw new Error('Synthetic disk fault'); };
+  assert.throws(() => wrapper.exec('CREATE TABLE acceptance_fault_test (id INTEGER)'), { code: 'AMS_DATABASE_UNAVAILABLE' });
+  const unavailable = await call('GET','/api/health',undefined,false);
+  const blockedApi = await call('GET','/api/employees',undefined,false);
+  check('Persistence failure produces HTTP 503 on health and business API',unavailable.status===503 && blockedApi.status===503);
+  assert.deepEqual(readFileSync(database.getDatabasePath()), durableBeforeFault);
+  assert.equal(faultWrites,1);
+  check('Failed commit is not automatically retried or written to durable database',true);
   console.log('CALENDAR ACCEPTANCE PASSED: '+passed+' checks; 24 punches, six real API rows and six actual XLSX rows.');
  } catch (error) {
   console.error('\nFAILED isolated AMS HTTP acceptance:', error.stack || error.message);
@@ -235,7 +249,10 @@ try {
       ]);
     }
   }
-  if (runtime) require(join(repo, 'backend', 'src', 'config', 'database.js')).saveDatabase();
+  if (runtime) {
+    const database = require(join(repo, 'backend', 'src', 'config', 'database.js'));
+    if (database.isDatabaseAvailable()) database.saveDatabase();
+  }
   if (previousEnvironment) {
     for (const [key, value] of previousEnvironment) {
       if (value === undefined) delete process.env[key];

@@ -184,11 +184,12 @@ test('device data export does not pull attendance from live K40 as a side effect
   assert.doesNotMatch(service, /pullLogsFromDevice/);
 });
 
-test('database ROLLBACK does not trigger a disk save or mark data as dirty', () => {
+test('database ROLLBACK restores dirty state and returns before persistence', () => {
   const db = source('src/config/database.js');
-  // The isRollback branch must return before reaching _persistIfCommitted.
-  // Verifying by the absence of _persistIfCommitted within 300 chars of the isRollback guard.
-  assert.doesNotMatch(db, /isRollback\)[\s\S]{0,300}_persistIfCommitted/);
-  // And _dirty must not be set before the rollback guard (i.e. rollback returns early).
-  assert.match(db, /isRollback[\s\S]{0,300}return;/);
+  const branch = db.match(/if \(isRollback\) \{([\s\S]*?)\n\s*\}/)?.[1];
+  assert.ok(branch, 'ROLLBACK guard exists');
+  assert.doesNotMatch(branch, /_persistIfCommitted|\.save\(/);
+  assert.match(branch, /this\._dirty = this\._dirtyBeforeTransaction;/);
+  assert.match(branch, /return;/);
+  // Real SQLite transaction behavior is covered in databasePersistenceSafety.test.js.
 });
