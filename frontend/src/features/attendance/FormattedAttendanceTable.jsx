@@ -820,6 +820,12 @@ export default function FormattedAttendanceTable({
                             }`}>
                               {record.selection_note}
                             </span>
+                            {record.regular_evidence && (
+                              <p className="mt-1 text-[10px] text-slate-600" title="Paired time from the original regular punches, before manual slot selection or policy adjustments. Uncertain sequences may only have partial paired time.">
+                                Raw paired: {record.regular_evidence.paired_seconds == null ? '—' : Math.floor(record.regular_evidence.paired_seconds / 3600) + 'h ' + String(Math.floor(record.regular_evidence.paired_seconds / 60) % 60).padStart(2, '0') + 'm'}
+                                {record.regular_evidence.state === 'needs_review' && <span className="block text-amber-700">Evidence needs review</span>}
+                              </p>
+                            )}
                           </td>
                           <td className="border-b border-r border-slate-200 px-3 py-3 text-center font-mono text-xs font-semibold text-slate-700">{record.date_bs}</td>
                           <td className="border-b border-r border-slate-200 px-3 py-3 text-center text-xs text-slate-600">{record.day}</td>

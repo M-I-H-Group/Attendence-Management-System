@@ -222,6 +222,24 @@ export default function MonthlySummary() {
         </div>
       )}
 
+      {!loading && summary?.review_details?.length > 0 && (
+        <div className="card !p-4 border-amber-200 bg-amber-50 text-sm text-amber-900">
+          <p className="font-semibold">{summary.review_details.length} employee-days need evidence or classification review before payroll.</p>
+          <p className="mt-1">These are review flags, not extra absences or deductions. Reconcile the original punches and approved corrections in Records.</p>
+          <details className="mt-2">
+            <summary className="cursor-pointer font-medium underline">Show review dates and reasons</summary>
+            <ul className="mt-2 max-h-64 overflow-y-auto space-y-2">
+              {summary.review_details.map(entry => (
+                <li key={entry.employee_id + '|' + entry.date}>
+                  <strong>{isBs ? adToBs(entry.date) : entry.date} · {entry.emp_code} · {entry.emp_name}</strong>
+                  <p>{entry.reasons.join(' ')}</p>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </div>
+      )}
+
       {summary && summary.sandwich?.enabled && (
         <div className="card !p-4 flex items-center gap-3 bg-amber-50 border-amber-200">
           <svg className="w-5 h-5 text-amber-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4.5c-.77-.833-2.694-.833-3.464 0L3.34 16.5c-.77.833.192 2.5 1.732 2.5z" /></svg>
@@ -369,7 +387,10 @@ export default function MonthlySummary() {
                       <div className="w-7 h-7 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 text-xs font-bold">
                         {(row.emp_name || '?')[0]}
                       </div>
-                      <span className="font-medium text-gray-800">{row.emp_name}</span>
+                      <div>
+                        <span className="font-medium text-gray-800">{row.emp_name}</span>
+                        {row.review_days > 0 && <p className="text-xs text-amber-700">{row.review_days} review day{row.review_days === 1 ? '' : 's'}</p>}
+                      </div>
                     </div>
                   </td>
                   <td className="td text-gray-600 text-xs">{row.department_name || '—'}</td>

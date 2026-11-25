@@ -1,6 +1,7 @@
 const { getDb } = require('../config/database');
 const changeRepository = require('../repositories/attendanceChangeRepository');
-const { getCachedSettings, todayInTimezone } = require('./settings');
+const { getCachedSettings, todayInTimezone, getDuplicatePunchGapMs } = require('./settings');
+const { assessRegularPunches } = require('./attendanceEvidence');
 const { adToBs, weekdayName, addDays } = require('../utils/bikramSambat');
 const { daySpan } = require('./pagination');
 
@@ -477,6 +478,9 @@ function buildFormattedRecord(records, selection, settings) {
     shift_start: standardCheckIn,
     shift_end: standardCheckOut,
     standard_lunch_minutes: standardLunch,
+    // Raw paired time is deliberately independent of the selected four-slot
+    // mapping and the D1/D2/D3/E policy-adjusted working hours.
+    regular_evidence: assessRegularPunches(records, { date, minGapMs: getDuplicatePunchGapMs(settings) }),
     check_in: timeLabel(checkIn),
     out1: timeLabel(out1),
     in2: timeLabel(in2),

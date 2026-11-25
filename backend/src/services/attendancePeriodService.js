@@ -4,6 +4,7 @@ const employeeRepository = require('../repositories/employeeRepository');
 const { buildDaySummary } = require('./attendanceDayService');
 const { getCachedSettings, getSandwichPolicy, todayInTimezone } = require('./settings');
 const { classifyDay, STATUS_LABELS } = require('./dayStatus');
+const { historicalReviewReasons } = require('./attendanceEvidence');
 const { addDays, toDateKey } = require('./sandwichPolicy');
 const { holidayDatesInRange } = require('./holidayCalendar');
 
@@ -69,6 +70,7 @@ function makeEmployeeAggregate(employee) {
     holiday_days: 0,
     od_wfh_days: 0,
     half_day_days: 0,
+    review_days: 0,
     regular_hours: 0,
     ot_hours: 0,
     total_hours: 0,
@@ -206,6 +208,9 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
         });
       }
 
+      const reviewReasons = historicalReviewReasons({ row, category, day, today, onManualLeave });
+      if (reviewReasons.length) aggregate.review_days += 1;
+
       if (!isWeekendDay && !isHolidayDay) aggregate.working_days += 1;
 
       if (!currentInProgress) {
@@ -244,6 +249,7 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
         is_holiday: isHolidayDay,
         on_sandwich: onSandwich,
         on_manual_leave: onManualLeave,
+        review_reasons: reviewReasons,
         row,
       });
     }
