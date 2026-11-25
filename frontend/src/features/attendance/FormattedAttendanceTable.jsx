@@ -13,6 +13,7 @@ import EmptyState from '../../components/ui/EmptyState';
 import { LoadingScreen } from '../../components/ui/Spinner';
 import { useToast } from '../../context/ToastContext';
 import { punchSnapshot } from '../../utils/editSnapshots';
+import { safeFullMonth } from '../../utils/calendarPreference';
 
 const SLOT_META = {
   check_in: { label: 'CHECK-IN', type: 'IN', optionKey: 'in' },
@@ -235,6 +236,7 @@ export default function FormattedAttendanceTable({
   refreshToken = 0,
 }) {
   const toast = useToast();
+  const { dateSystem } = useDateSystem();
   const [filters, setFilters] = useState({
     from: initialFrom || '',
     to: initialTo || '',
@@ -290,6 +292,7 @@ export default function FormattedAttendanceTable({
   }, [initialEmployeeId, initialDepartmentId]);
 
   const rangeError = attendanceRangeError(filters.from, filters.to, 93);
+  const selectedMonth = safeFullMonth(filters.from, dateSystem);
 
   function updateRange(boundary, value) {
     // Move the other endpoint when needed; every valid selection is applied immediately.
@@ -647,6 +650,7 @@ export default function FormattedAttendanceTable({
             </select>
           </div>
         </div>
+        {selectedMonth && <div className="px-5 pb-3"><Button variant="secondary" size="sm" onClick={() => { setFilters(current => ({ ...current, ...selectedMonth })); onDateRangeChange?.(selectedMonth.from, selectedMonth.to); }}>Full month of From date ({dateSystem})</Button></div>}
         {rangeError && <p role="alert" className="border-t border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-800">{rangeError}</p>}
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5">

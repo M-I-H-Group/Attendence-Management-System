@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react';
 import api from '../services/api';
+import { LoadingScreen } from '../components/ui/Spinner';
+import { readCalendarPreference, writeCalendarPreference, resolveCalendar, validCalendar } from '../utils/calendarPreference';
 import { adToBs, bsToAd, bsToday, bsMonthName, BS_MONTH_NAMES, daysInBsMonth } from '../utils/bikramSambat';
 
 const DateSystemContext = createContext(null);
@@ -34,7 +36,8 @@ function toAdStr(value) {
 function bsParts(adValue) {
   const ad = toAdStr(adValue);
   if (!ad) return null;
-  const bs = adToBs(ad);
+  let bs;
+  try { bs = adToBs(ad); } catch { return null; }
   const [y, m, d] = bs.split('-').map(Number);
   return { year: y, month: m, day: d, bs };
 }
@@ -47,16 +50,23 @@ function fmtTime(adValue) {
 }
 
 export function DateSystemProvider({ children }) {
-  const [dateSystem, setDateSystem] = useState('AD');
+  const [organizationDefault, setOrganizationDefault] = useState('AD');
+  const [preference, setPreference] = useState(() => { try { return readCalendarPreference(window.localStorage); } catch { return null; } });
+  const dateSystem = resolveCalendar(preference, organizationDefault);
+  const setDisplayCalendar = useCallback(value => {
+    if (value !== null && !validCalendar(value)) return;
+    setPreference(value);
+    try { writeCalendarPreference(window.localStorage, value); } catch { /* storage disabled */ }
+  }, []);
   const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const res = await api.get('/settings');
       const sys = res.data.settings?.date_system === 'BS' ? 'BS' : 'AD';
-      setDateSystem(sys);
+      setOrganizationDefault(sys);
     } catch {
-      setDateSystem('AD');
+      // Keep the last known default and browser preference on a failed reload.
     } finally {
       setLoaded(true);
     }
@@ -83,7 +93,8 @@ export function DateSystemProvider({ children }) {
     const fmtDateShort = (adValue) => {
       const ad = toAdStr(adValue);
       if (!ad) return '';
-      return isBs ? adToBs(ad) : ad;
+      if (!isBs) return ad;
+      return bsParts(ad)?.bs || ad + ' (AD)';
     };
 
     const fmtDateShortDisp = (adValue) => {
@@ -130,6 +141,9 @@ export function DateSystemProvider({ children }) {
 
     return {
       dateSystem,
+      organizationDefault,
+      preference,
+      setDisplayCalendar,
       isBs,
       loaded,
       load,
@@ -150,7 +164,10 @@ export function DateSystemProvider({ children }) {
       bsMonthNames: BS_MONTH_NAMES,
       bsDaysInMonth: (y, m) => daysInBsMonth(y, m),
     };
-  }, [dateSystem, loaded, load]);
+  }, [dateSystem, organizationDefault, preference, setDisplayCalendar, loaded, load]);
+
+  // Resolve the initial calendar before mounting date-dependent page state.
+  if (!loaded) return <LoadingScreen message="Loading calendar preference..." />;
 
   return <DateSystemContext.Provider value={value}>{children}</DateSystemContext.Provider>;
 }

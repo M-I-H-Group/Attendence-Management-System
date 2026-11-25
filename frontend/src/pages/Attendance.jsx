@@ -20,6 +20,7 @@ import { getSocket } from '../services/socket';
 import { attendanceSourceLabel, attendanceRangeError } from '../utils/recordsPresentation';
 import { downloadExcelResponse, excelExportError } from '../utils/downloadExcel';
 import { punchSnapshot } from '../utils/editSnapshots';
+import { safeFullMonth } from '../utils/calendarPreference';
 
 const ICONS = {
   add: <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>,
@@ -111,7 +112,7 @@ export default function Attendance() {
   const [correctionTarget, setCorrectionTarget] = useState(null);
   const [correctionForm, setCorrectionForm] = useState({ status: '', note: '' });
   const [savingCorrection, setSavingCorrection] = useState(false);
-  const { isBs, fmtDate, bsMonthName } = useDateSystem();
+  const { isBs, dateSystem, fmtDate, bsMonthName } = useDateSystem();
   const toast = useToast();
   const canCorrect = true;
 
@@ -551,6 +552,7 @@ export default function Attendance() {
       ? fmtDate(selectedRange.from)
       : `${fmtDate(selectedRange.from)} – ${fmtDate(selectedRange.to)}`;
   const rangeValidationError = attendanceRangeError(selectedRange.from, selectedRange.to);
+  const selectedMonth = safeFullMonth(selectedRange.from, dateSystem);
   const filteredDailySummary = dailySummary.filter(emp => !filterEmp || String(emp.employee_id) === filterEmp);
   const employeeSummary = Array.from(records.reduce((groups, record) => {
     const current = groups.get(record.employee_id) || {
@@ -899,6 +901,11 @@ export default function Attendance() {
           </div>
         )}
 
+        {recordView === 'records' && selectedMonth && (
+          <Button variant="secondary" size="sm" onClick={() => { setCustomFrom(selectedMonth.from); setCustomTo(selectedMonth.to); }}>
+            Full month of From date ({dateSystem})
+          </Button>
+        )}
         <div className={recordView === 'records'
           ? 'grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.35fr)_auto] xl:items-end'
           : 'flex min-w-0 flex-wrap items-end gap-3'}>
@@ -1388,8 +1395,8 @@ export default function Attendance() {
                           aria-label={`Sort by ${englishDate}, ${nepaliDate} ${sortIndicator(matrixSort, day)}`}
                           className="flex w-full flex-col items-center gap-0.5 hover:text-blue-700">
                           <span className="font-bold text-slate-700">D{index + 1} {sortIndicator(matrixSort, day)}</span>
-                          <span className="text-[10px] font-medium text-slate-600">{englishDate}</span>
-                          <span className="text-[10px] text-indigo-600">{nepaliDate}</span>
+                          <span className="text-[10px] font-medium text-slate-600">{isBs ? nepaliDate : englishDate}</span>
+                          <span className="text-[10px] text-indigo-600">{isBs ? englishDate : nepaliDate}</span>
                         </button>
                       </th>
                     );
@@ -1494,8 +1501,8 @@ export default function Attendance() {
                     <td className="td text-blue-700">{employee.check_outs}</td>
                     {[employee.first_record, employee.last_record].map((dateTime, index) => (
                       <td key={index} className="td text-xs">
-                        <span className="block text-gray-700">{formatEnglishDate(dateTime)}</span>
-                        <span className="block text-gray-500">{formatBsDate(dateTime)} · {formatClock(dateTime)}</span>
+                        <span className="block text-gray-700">{isBs ? formatBsDate(dateTime, true) : formatEnglishDate(dateTime)}</span>
+                        <span className="block text-gray-500">{isBs ? formatEnglishDate(dateTime) : formatBsDate(dateTime)} · {formatClock(dateTime)}</span>
                       </td>
                     ))}
                   </tr>
@@ -1638,8 +1645,8 @@ export default function Attendance() {
                                 </>
                               ) : (
                                 <>
-                                  <span className="block text-gray-700">{formatEnglishDate(rec.check_time)}</span>
-                                  <span className="block font-mono text-gray-500">{isBs ? `${formatBsDate(rec.check_time)} · ` : ''}{formatClock(rec.check_time)}</span>
+                                  <span className="block text-gray-700">{isBs ? formatBsDate(rec.check_time, true) : formatEnglishDate(rec.check_time)}</span>
+                                  <span className="block font-mono text-gray-500">{isBs ? `${formatEnglishDate(rec.check_time)} · ` : ''}{formatClock(rec.check_time)}</span>
                                 </>
                               )}
                             </td>

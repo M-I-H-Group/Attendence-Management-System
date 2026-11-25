@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import api from '../services/api';
 import { downloadExcelResponse, excelExportError } from '../utils/downloadExcel';
 import { useDateSystem } from '../context/DateSystemContext';
-import { daysInBsMonth, bsToAd, adToBs } from '../utils/bikramSambat';
+import { adToBs } from '../utils/bikramSambat';
+import { todayLocal } from '../utils/date';
+import { calendarMonthOf, calendarMonthRange, fullMonthContaining } from '../utils/calendarPreference';
 import DateRangeSelector from '../components/ui/DateRangeSelector';
 import PageHeader from '../components/ui/PageHeader';
 import Button from '../components/ui/Button';
@@ -14,7 +16,7 @@ import { LoadingScreen } from '../components/ui/Spinner';
 import { useToast } from '../context/ToastContext';
 
 const monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-const pad = (n) => String(n).padStart(2, '0');
+
 
 function reviewDateLabel(date, isBs) {
   if (!isBs) return date;
@@ -22,24 +24,23 @@ function reviewDateLabel(date, isBs) {
 }
 
 export default function MonthlySummary() {
-  const { isBs, yearOptions, bsToday, bsMonthNames } = useDateSystem();
+  const { isBs, dateSystem, yearOptions, bsMonthNames } = useDateSystem();
   const toast = useToast();
   const [summary, setSummary] = useState(null);
   const [departments, setDepartments] = useState([]);
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
-  const [year, setYear] = useState(() => new Date().getFullYear());
-  const [month, setMonth] = useState(() => new Date().getMonth() + 1);
   const [filterDept, setFilterDept] = useState('');
-  const [exportDateFrom, setExportDateFrom] = useState(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
-  });
-  const [exportDateTo, setExportDateTo] = useState(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()).padStart(2, '0')}`;
-  });
+  // The selected report interval is always AD, independent of the display
+  // calendar. Mount only after the provider resolves the initial preference.
+  const [range, setRange] = useState(() => fullMonthContaining(todayLocal(), dateSystem));
+  const exportDateFrom = range.from;
+  const exportDateTo = range.to;
+  let monthAnchor;
+  try { monthAnchor = calendarMonthOf(exportDateFrom, dateSystem); }
+  catch { monthAnchor = calendarMonthOf(todayLocal(), dateSystem); }
+  const { year, month } = monthAnchor;
   const [exportData, setExportData] = useState('both');
   const [showRawLog, setShowRawLog] = useState(false);
 
@@ -47,72 +48,16 @@ export default function MonthlySummary() {
     api.get('/settings').then(res => setSettings(res.data.settings)).catch(() => {});
   }, []);
 
-  useEffect(() => {
-    const now = new Date();
-    if (isBs) {
-      const parts = bsToday().split('-').map(Number);
-      setYear(parts[0]);
-      setMonth(parts[1]);
-      const days = daysInBsMonth(parts[0], parts[1]);
-      setExportDateFrom(bsToAd(`${parts[0]}-${pad(parts[1])}-01`));
-      setExportDateTo(bsToAd(`${parts[0]}-${pad(parts[1])}-${pad(days)}`));
-    } else {
-      setYear(now.getFullYear());
-      setMonth(now.getMonth() + 1);
-      setExportDateFrom(`${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`);
-      setExportDateTo(`${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate())}`);
-    }
-  }, [isBs, bsToday]);
-
-  function monthRangeFrom(y, m) {
-    if (isBs) {
-      return {
-        from: bsToAd(`${y}-${pad(m)}-01`),
-        to: bsToAd(`${y}-${pad(m)}-${pad(daysInBsMonth(y, m))}`),
-      };
-    }
-    return {
-      from: `${y}-${pad(m)}-01`,
-      to: `${y}-${pad(m)}-${pad(new Date(y, m, 0).getDate())}`,
-    };
-  }
-
-  function syncMonthFromDate(adDate) {
-    if (!adDate) return;
-    if (isBs) {
-      const [by, bm] = adToBs(adDate).split('-').map(Number);
-      setYear(by);
-      setMonth(bm);
-    } else {
-      const [ay, am] = adDate.split('-').map(Number);
-      setYear(ay);
-      setMonth(am);
-    }
-  }
-
   function handleRangeStart(d) {
-    setExportDateFrom(d);
-    syncMonthFromDate(d);
+    setRange(current => ({ from: d, to: d && current.to && d > current.to ? d : current.to }));
   }
 
   function handleRangeEnd(d) {
-    setExportDateTo(d);
+    setRange(current => ({ from: d && current.from && d < current.from ? d : current.from, to: d }));
   }
 
-  function handleYearChange(e) {
-    const y = parseInt(e.target.value, 10);
-    setYear(y);
-    const { from, to } = monthRangeFrom(y, month);
-    setExportDateFrom(from);
-    setExportDateTo(to);
-  }
-
-  function handleMonthChange(e) {
-    const m = parseInt(e.target.value, 10);
-    setMonth(m);
-    const { from, to } = monthRangeFrom(year, m);
-    setExportDateFrom(from);
-    setExportDateTo(to);
+  function selectMonth(y, m) {
+    setRange(calendarMonthRange(y, m, dateSystem));
   }
 
   async function load() {
@@ -132,7 +77,7 @@ export default function MonthlySummary() {
   }
 
   useEffect(() => { loadDepts(); }, []);
-  useEffect(() => { load(); }, [exportDateFrom, exportDateTo, filterDept, isBs]);
+  useEffect(() => { load(); }, [exportDateFrom, exportDateTo, filterDept]);
 
   async function handleExport() {
     setExporting(true);
@@ -155,7 +100,7 @@ export default function MonthlySummary() {
 
   const monthList = isBs ? bsMonthNames : monthNames;
   const subtitleRange = isBs
-    ? `${adToBs(exportDateFrom)} to ${adToBs(exportDateTo)}`
+    ? `${reviewDateLabel(exportDateFrom, true)} to ${reviewDateLabel(exportDateTo, true)}`
     : `${exportDateFrom} to ${exportDateTo}`;
 
   function rateBadge(rate) {
@@ -197,15 +142,17 @@ export default function MonthlySummary() {
 
       <div className="card p-4 flex flex-wrap gap-4 items-end">
         <div className="w-36">
-          <Select label="Year" value={year} onChange={handleYearChange}>
-            {yearOptions().map(y => <option key={y} value={y}>{y}</option>)}
+          <Select label={`Year (${dateSystem})`} value={year} onChange={e => selectMonth(Number(e.target.value), month)}>
+            {[...new Set([...yearOptions(), year])].sort((a,b) => a-b).map(y => <option key={y} value={y}>{y}</option>)}
           </Select>
         </div>
         <div className="w-44">
-          <Select label="Month" value={month} onChange={handleMonthChange}>
+          <Select label="Month of From date" value={month} onChange={e => selectMonth(year, Number(e.target.value))}>
             {monthList.map((m, i) => <option key={i + 1} value={i + 1}>{m}</option>)}
           </Select>
         </div>
+        <Button variant="secondary" size="sm" onClick={() => selectMonth(year, month)}>Full month</Button>
+        <p className="max-w-64 text-xs text-slate-500">AD/BS changes the display, not the selected period. Choose a month to replace the range.</p>
         <div className="w-48">
           <Select label="Department" value={filterDept} onChange={(e) => setFilterDept(e.target.value)}>
             <option value="">All</option>
@@ -315,7 +262,7 @@ export default function MonthlySummary() {
                   </td></tr>
                 ) : summary.raw_punch_log.map((p, i) => (
                   <tr key={i} className={`tr-hover ${p.fixed ? '!bg-amber-50' : ''}`}>
-                    <td className="td text-gray-500 text-xs font-mono">{p.date}</td>
+                    <td className="td text-gray-500 text-xs font-mono">{reviewDateLabel(p.date, isBs)}</td>
                     <td className="td text-gray-500 font-mono text-xs">{p.emp_code}</td>
                     <td className="td">
                       <div className="flex items-center gap-2">
