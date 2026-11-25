@@ -5,7 +5,7 @@ const employeeRepository = require('../repositories/employeeRepository');
 const { getCachedSettings, getShiftStartHour, getShiftStartMinute, isWeekend, getEmployeeShift, getPunchSessionPolicy, getDuplicatePunchGapMs, isBs, getSandwichPolicy, todayInTimezone } = require('../services/settings');
 const { buildExportEventSummary, buildDisplayPunchColumns } = require('../services/exportFormatter');
 const { pairPunchSessions, normalizePunchSequence } = require('../services/punchSession');
-const { adToBs, bsMonthRange, bsMonthName } = require('../utils/bikramSambat');
+const { adToBs, bsMonthRange, bsMonthName, weekdayName } = require('../utils/bikramSambat');
 const { classifyDay, STATUS_LABELS } = require('../services/dayStatus');
 const { buildAttendancePeriod, sessionTimes } = require('../services/attendancePeriodService');
 const { effectiveJoinDate } = require('../services/employeeEligibility');
@@ -21,10 +21,11 @@ const { daySpan } = require('../services/pagination');
 // Sambat year/month and converted to the covering AD range.
 function resolveMonthRange(settings, year, month) {
   const bs = isBs(settings);
-  const today = new Date();
-  const defaultBs = adToBs(today);
+  const today = todayInTimezone(settings.timezone);
+  const [todayYear, todayMonth] = today.split('-').map(Number);
 
   if (bs) {
+    const defaultBs = adToBs(today);
     const bsY = parseInt(year, 10) || parseInt((defaultBs || '').split('-')[0], 10) || 2081;
     const bsM = parseInt(month, 10) || parseInt((defaultBs || '').split('-')[1], 10) || 1;
     const r = bsMonthRange(bsY, bsM);
@@ -40,8 +41,8 @@ function resolveMonthRange(settings, year, month) {
     };
   }
 
-  const adY = parseInt(year, 10) || today.getFullYear();
-  const adM = parseInt(month, 10) || (today.getMonth() + 1);
+  const adY = parseInt(year, 10) || todayYear;
+  const adM = parseInt(month, 10) || todayMonth;
   const startDate = `${adY}-${String(adM).padStart(2, '0')}-01`;
   const daysInMonth = new Date(adY, adM, 0).getDate();
   const endDate = `${adY}-${String(adM).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
@@ -887,7 +888,7 @@ async function exportMonthlySummary(req, res) {
         'Employee ID': entry.emp_code,
         'Name': entry.emp_name,
         'Department': entry.department_name || '',
-        'Day': new Date(entry.date + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short' }),
+        'Day': weekdayName(entry.date).slice(0, 3),
         'Status': entry.status_label,
         'Check In': fmtTime(regular.first_in),
         'Check Out': fmtTime(regular.first_out),

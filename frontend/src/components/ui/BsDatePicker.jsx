@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useDateSystem } from '../../context/DateSystemContext';
+import { BS_MIN_YEAR, BS_MAX_YEAR } from '../../utils/bikramSambat';
 
 function pad(n) {
   return n > 9 ? String(n) : '0' + n;
 }
 
-export default function BsDatePicker({ value, onChange, placeholder, className = '' }) {
+export default function BsDatePicker({ value, onChange, placeholder, className = '', ariaLabel }) {
   const { bsToday, bsToAd, bsMonthName, bsDaysInMonth } = useDateSystem();
   const [open, setOpen] = useState(false);
   const [viewYear, setViewYear] = useState(null);
@@ -37,15 +38,17 @@ export default function BsDatePicker({ value, onChange, placeholder, className =
     let m = viewMonth + delta;
     if (m < 1) { m = 12; y -= 1; }
     if (m > 12) { m = 1; y += 1; }
+    if (y < BS_MIN_YEAR || y > BS_MAX_YEAR) return;
     setViewYear(y);
     setViewMonth(m);
   }
 
   function shiftYear(delta) {
-    setViewYear(viewYear + delta);
+    const year = viewYear + delta;
+    if (year >= BS_MIN_YEAR && year <= BS_MAX_YEAR) setViewYear(year);
   }
 
-  const viewReady = viewYear != null && viewMonth != null;
+  const viewReady = viewYear >= BS_MIN_YEAR && viewYear <= BS_MAX_YEAR && viewMonth >= 1 && viewMonth <= 12;
   const daysInMonth = viewReady ? bsDaysInMonth(viewYear, viewMonth) : 0;
   const firstWeekday = viewReady ? new Date(bsToAd(`${viewYear}-${pad(viewMonth)}-01`) + 'T00:00:00').getDay() : 0;
 
@@ -59,6 +62,8 @@ export default function BsDatePicker({ value, onChange, placeholder, className =
     <div className={`relative inline-block ${className}`} ref={wrapRef}>
       <button
         type="button"
+        aria-label={ariaLabel}
+        aria-expanded={open}
         onClick={() => (open ? setOpen(false) : openPicker())}
         className={`w-full px-2 py-1.5 border border-gray-200 rounded text-xs text-left focus:outline-none focus:ring-1 focus:ring-blue-500 flex items-center justify-between gap-1 ${value ? 'text-gray-800' : 'text-gray-400'}`}
       >
@@ -71,13 +76,13 @@ export default function BsDatePicker({ value, onChange, placeholder, className =
       {open && viewReady && (
         <div className="absolute z-40 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg w-64 p-2">
           <div className="flex items-center justify-between mb-1">
-            <button type="button" onClick={() => shiftYear(-1)} className="p-1 text-gray-400 hover:text-gray-700">«</button>
-            <button type="button" onClick={() => shiftMonth(-1)} className="p-1 text-gray-400 hover:text-gray-700">‹</button>
+            <button type="button" disabled={viewYear <= BS_MIN_YEAR} onClick={() => shiftYear(-1)} className="p-1 text-gray-400 hover:text-gray-700">«</button>
+            <button type="button" disabled={viewYear === BS_MIN_YEAR && viewMonth === 1} onClick={() => shiftMonth(-1)} className="p-1 text-gray-400 hover:text-gray-700">‹</button>
             <div className="text-xs font-semibold text-gray-700">
               {bsMonthName(viewMonth)} {viewYear}
             </div>
-            <button type="button" onClick={() => shiftMonth(1)} className="p-1 text-gray-400 hover:text-gray-700">›</button>
-            <button type="button" onClick={() => shiftYear(1)} className="p-1 text-gray-400 hover:text-gray-700">»</button>
+            <button type="button" disabled={viewYear === BS_MAX_YEAR && viewMonth === 12} onClick={() => shiftMonth(1)} className="p-1 text-gray-400 hover:text-gray-700">›</button>
+            <button type="button" disabled={viewYear >= BS_MAX_YEAR} onClick={() => shiftYear(1)} className="p-1 text-gray-400 hover:text-gray-700">»</button>
           </div>
 
           <div className="grid grid-cols-7 gap-0.5 text-center text-[10px] text-gray-400 mb-1">

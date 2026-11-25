@@ -10,6 +10,7 @@ import { LoadingScreen } from '../components/ui/Spinner';
 import { useDateSystem } from '../context/DateSystemContext';
 import { useToast } from '../context/ToastContext';
 import RemoteAccessSettings from '../features/devices/RemoteAccessSettings';
+import DateConverter from '../features/settings/DateConverter';
 
 const WEEKDAYS = [
   { label: 'Sun', value: 0 },
@@ -376,6 +377,8 @@ export default function Settings() {
               </div>
             )}
           </Card>
+
+          {activeGroup === 'regional' && <DateConverter />}
 
           {activeGroup === 'work_schedule' && (
             <Card

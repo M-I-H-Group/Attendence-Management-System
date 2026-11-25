@@ -1,0 +1,229 @@
+// Integration test: actual HTTP backend, disposable SQLite, MOCK K40 only.
+// No external network, physical device, previously installed app, or original DB.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { resolve, join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import net from 'node:net';
+
+const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const root = mkdtempSync(join(tmpdir(), 'ams-acceptance-isolated-'));
+const password = randomBytes(32).toString('base64url');
+const require = createRequire(import.meta.url);
+let runtime, port, cookie = '';
+let started = false;
+let passed = 0;
+let previousEnvironment = null;
+
+async function getFreePort() {
+  const server = net.createServer();
+  await new Promise((yes, no) => {
+    server.once('error', no);
+    server.listen(0, '127.0.0.1', yes);
+  });
+  const value = server.address().port;
+  await new Promise(resolve => server.close(resolve));
+  return value;
+}
+
+function check(label, condition) {
+  assert.ok(condition, label);
+  console.log('PASS ' + label);
+  passed++;
+}
+
+async function call(method, route, body, auth = true) {
+  const headers = { Origin: 'http://127.0.0.1:' + port };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (auth && cookie) headers.Cookie = cookie;
+  const response = await fetch('http://127.0.0.1:' + port + route, {
+    method, headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(10000),
+  });
+  let data;
+  try { data = await response.json(); } catch (_) { data = null; }
+  return { status: response.status, data, response };
+}
+
+try {
+  port = await getFreePort();
+  // Change only these acceptance settings; do not rewrite the host's full
+  // Windows process environment or any installed AMS configuration.
+  const env = {
+    NODE_ENV: 'test',
+    AMS_ACCEPTANCE_ISOLATED: 'true',
+    AMS_ACCEPTANCE_ROOT: root,
+    AMS_DB_PATH: join(root, 'ams.db'),
+    DEVICE_TRANSPORT: 'mock',
+    SERVE_FRONTEND: 'true',
+    FRONTEND_DIST_PATH: join(repo, 'frontend', 'dist'),
+    TRUST_PROXY: '',
+    FRONTEND_URL: 'http://127.0.0.1:' + port,
+    PORT: String(port),
+    AUTH_ADMIN_USERNAME: 'acceptance-admin',
+    AUTH_ADMIN_PASSWORD: password,
+  };
+
+  // Load the actual AMS server in this same Node process, with strict
+  // acceptance flags already applied. It still opens a real 127.0.0.1 HTTP
+  // socket and executes every HTTP request, but no Windows child-process
+  // startup can hang before emitting its first diagnostic log.
+  env.AMS_ACCEPTANCE_EMBEDDED = 'true';
+  previousEnvironment = new Map(Object.keys(env).map(key => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(env)) process.env[key] = value;
+  console.log('Starting isolated mock AMS HTTP service IN PROCESS: Node ' + process.version +
+    ', temporary SQLite under OS temp, 127.0.0.1:' + port + '.');
+  console.log('[acceptance] requiring real AMS server module');
+  runtime = require(join(repo, 'backend', 'src', 'server.js'));
+  console.log('[acceptance] server loaded; starting isolated database + HTTP');
+  await runtime.startServer();
+  started = runtime.server.listening;
+  check('Real isolated backend HTTP listener is running on 127.0.0.1',
+    started && runtime.server.address()?.address === '127.0.0.1');
+  const response = await fetch('http://127.0.0.1:' + port + '/api/health', {
+    signal: AbortSignal.timeout(10000),
+  });
+  check('Real isolated /api/health returns HTTP 200', response.status === 200);
+
+  const uiResponse = await fetch('http://127.0.0.1:' + port + '/', {
+    signal: AbortSignal.timeout(10000),
+  });
+  const uiBody = await uiResponse.text();
+  check('Built AMS frontend is actually served by isolated backend',
+    uiResponse.status === 200 &&
+    uiBody.toLowerCase().includes('<html') && uiBody.toLowerCase().includes('<script'));
+
+  const denied = await call('GET', '/api/employees', undefined, false);
+  check('Unauthenticated AMS employee access denied', denied.status === 401);
+
+  const login = await call('POST', '/api/auth/login', {
+    username: 'acceptance-admin', password,
+  }, false);
+  cookie = String(login.response.headers.get('set-cookie') || '').split(';')[0];
+  check('Temporary test account authenticates through real HTTP session', login.status === 200 && cookie.includes('='));
+
+  const initial = await call('GET', '/api/employees');
+  check('Temporary AMS database starts with no employees', initial.status === 200 && initial.data?.employees?.length === 0);
+
+  const employee = await call('POST', '/api/employees', {
+    employee_id: 'CAL-TEST-001', first_name: 'Calendar', last_name: 'Test', hire_date: '2026-10-01',
+  });
+  const employeeId = employee.data?.employee?.id;
+  check('Synthetic employee created', employee.status === 201 && Number(employeeId) > 0);
+  const settings = await call('PUT', '/api/settings', { date_system: 'BS', formatted_standard_check_in: '10:00', formatted_standard_check_out: '18:00', standard_lunch_minutes: 30 });
+  check('BS and standard shift settings saved', settings.status === 200 && settings.data?.settings?.date_system === 'BS');
+  const expected = [
+    ['2026-10-18','2083/07/01','Sunday'],
+    ['2026-11-16','2083/07/30','Monday'],
+    ['2026-11-17','2083/08/01','Tuesday'],
+    ['2026-11-24','2083/08/08','Tuesday'],
+    ['2026-12-15','2083/08/29','Tuesday'],
+    ['2026-12-16','2083/09/01','Wednesday'],
+  ];
+  for (const [date] of expected) {
+    for (const [clock, type] of [['10:00','check_in'],['13:00','check_out'],['13:30','check_in'],['18:00','check_out']]) {
+      const result = await call('POST','/api/attendance',{employee_id:employeeId, check_time:date+' '+clock+':00', check_type:type, override_reason:'Synthetic calendar acceptance test'});
+      assert.equal(result.status,201, 'Create punch '+date+' '+clock+': '+JSON.stringify(result.data));
+    }
+  }
+  check('24 synthetic punches saved through real HTTP', true);
+  const params = 'from=2026-10-18&to=2026-12-16&employee_id='+employeeId;
+  const formatted = await call('GET','/api/attendance/formatted?'+params);
+  check('Formatted attendance returns six rows', formatted.status===200 && formatted.data?.records?.length===6);
+  for (const [ad,bs,day] of expected) {
+    const row=formatted.data.records.find(x=>x.date===ad);
+    assert.ok(row,ad);
+    assert.equal(row.date_bs,bs,ad);
+    assert.equal(row.day,day,ad);
+    assert.equal(row.selection_note,'Full day',ad);
+    assert.equal(row.working_hour_excl,'7h 30m',ad);
+    assert.equal(row.working_hour_incl,'8h 00m',ad);
+    console.log('VERIFIED API '+ad+' '+bs+' '+day+' '+row.working_hour_excl);
+  }
+  check('All six API date triples, four-punch statuses and durations match',true);
+  const monthly=await call('GET','/api/reports/monthly-summary?year=2083&month=8');
+  // Current/future periods are clipped to organization today.
+  const today = require(join(repo,'backend','src','services','settings.js')).todayInTimezone(settings.data.settings.timezone);
+  const last = today < '2026-12-15' ? today : '2026-12-15';
+  const elapsedDays = Math.max(0, (Date.parse(last)-Date.parse('2026-11-17'))/86400000+1);
+  const explicit = await call('GET','/api/reports/monthly-summary?startDate=2026-11-17&endDate=2026-12-15');
+  assert.equal(monthly.status,200,JSON.stringify(monthly.data));
+  assert.equal(explicit.status,200,JSON.stringify(explicit.data));
+  assert.equal(monthly.data.date_system,'BS');
+  assert.equal(monthly.data.days_in_month,elapsedDays);
+  assert.deepEqual(monthly.data.summary,explicit.data.summary);
+  assert.deepEqual(monthly.data.raw_punch_log,explicit.data.raw_punch_log);
+  check('BS month report matches explicit AD range with elapsed-day clipping ('+elapsedDays+' days)',true);
+  const monthRows=await call('GET','/api/attendance/formatted?from=2026-11-17&to=2026-12-15&employee_id='+employeeId);
+  assert.deepEqual(monthRows.data.records.map(x=>x.date).sort(),['2026-11-17','2026-11-24','2026-12-15']);
+  check('Mangsir filter includes both boundaries and excludes adjacent month',true);
+  const invalid=await call('GET','/api/attendance/formatted?from=2026-02-30&to=2026-03-01');
+  check('Impossible date rejected by real API',invalid.status===400);
+  const file = await fetch('http://127.0.0.1:'+port+'/api/reports/export-formatted-attendance?startDate=2026-10-18&endDate=2026-12-16&employee_id='+employeeId+'&format=xlsx',{headers:{Cookie:cookie,Origin:'http://127.0.0.1:'+port},signal:AbortSignal.timeout(10000)});
+  check('Real Excel response is XLSX',file.status===200 && file.headers.get('content-type')?.includes('spreadsheetml'));
+  const bytes=Buffer.from(await file.arrayBuffer());
+  const ExcelJS=require(join(repo,'backend','node_modules','exceljs'));
+  const workbook=new ExcelJS.Workbook();
+  await workbook.xlsx.load(bytes);
+  const sheet=workbook.getWorksheet('Attendance Table');
+  assert.ok(sheet);
+  check('Generated XLSX opens with expected worksheet',sheet.rowCount===8);
+  const rows=new Map();
+  sheet.eachRow((row,i)=>{if(i>1 && row.getCell(1).value!=='TOTAL')rows.set(row.getCell(4).value,row)});
+  for(const [ad,bs,day] of expected){
+    const display=ad.split('-').reverse().join('/');
+    const row=rows.get(display);
+    assert.ok(row,display);
+    assert.equal(row.getCell(6).value,bs,display);
+    assert.equal(row.getCell(7).value,day,display);
+    assert.equal(row.getCell(5).value,'Full day');
+    assert.equal(row.getCell(16).value,'7h 30m');
+    assert.equal(row.getCell(17).value,'8h 00m');
+    console.log('VERIFIED XLSX '+display+' '+bs+' '+day);
+  }
+  check('All six XLSX date triples and durations match API and expected values',rows.size===6);
+  const total=sheet.getRow(8);
+  assert.equal(total.getCell(1).value,'TOTAL');
+  assert.equal(total.getCell(16).value,'45h 00m');
+  assert.equal(total.getCell(17).value,'48h 00m');
+  check('XLSX totals 45h excl and 48h incl lunch',true);
+  check('Logout succeeds',(await call('POST','/api/auth/logout')).status===204);
+  console.log('CALENDAR ACCEPTANCE PASSED: '+passed+' checks; 24 punches, six real API rows and six actual XLSX rows.');
+ } catch (error) {
+  console.error('\nFAILED isolated AMS HTTP acceptance:', error.stack || error.message);
+  process.exitCode = 1;
+} finally {
+  if (runtime) {
+    try {
+      const connectionManager = require(join(repo, 'backend', 'src', 'services', 'device', 'connectionManager.js'));
+      await connectionManager.shutdown();
+    } catch (error) {
+      console.warn('Mock connection cleanup:', error.message);
+    }
+    if (runtime.server?.listening) {
+      await Promise.race([
+        new Promise(resolve => runtime.io.close(resolve)),
+        new Promise(resolve => setTimeout(resolve, 3000)),
+      ]);
+    }
+  }
+  if (runtime) require(join(repo, 'backend', 'src', 'config', 'database.js')).saveDatabase();
+  if (previousEnvironment) {
+    for (const [key, value] of previousEnvironment) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  // This directory was created by this run; cleanup never touches an existing DB.
+  if (root.startsWith(join(tmpdir(), 'ams-acceptance-isolated-')) &&
+      root.slice(0, -1).includes(sep)) {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+// Standalone acceptance process only: do not linger on unrelated handles.
+process.exit(process.exitCode || 0);
