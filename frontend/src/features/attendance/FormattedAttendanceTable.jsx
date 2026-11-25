@@ -374,6 +374,7 @@ export default function FormattedAttendanceTable({
       await api.put('/attendance/formatted/selection', {
         employee_id: record.employee_id,
         date: record.date,
+        expected_selection_values: record.selection_values,
         check_in: values.check_in ?? -1,
         out1: values.out1 ?? -1,
         in2: values.in2 ?? -1,
@@ -441,6 +442,7 @@ export default function FormattedAttendanceTable({
       return;
     }
     setSavingPunch(true);
+    let punchCreated = false;
     try {
       const response = await api.post('/attendance', {
         employee_id: Number(addForm.employee_id),
@@ -451,6 +453,7 @@ export default function FormattedAttendanceTable({
         override_reason: addForm.override_reason,
       });
 
+      punchCreated = true;
       if (addModal.row && addModal.slot && response.data?.record?.id) {
         const values = {
           ...addModal.row.selection_values,
@@ -459,6 +462,7 @@ export default function FormattedAttendanceTable({
         await api.put('/attendance/formatted/selection', {
           employee_id: addModal.row.employee_id,
           date: addModal.row.date,
+          expected_selection_values: addModal.row.selection_values,
           check_in: values.check_in ?? -1,
           out1: values.out1 ?? -1,
           in2: values.in2 ?? -1,
@@ -472,7 +476,15 @@ export default function FormattedAttendanceTable({
       toast.success('Attendance punch added.');
       await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
     } catch (error) {
-      toast.error(error.response?.data?.error || 'Could not add attendance punch.');
+      if (punchCreated) {
+        setManageRow(null);
+        setEditingPunch(null);
+        setAddModal({ open: false, row: null, slot: null });
+        toast.warning('Punch saved, but slot mapping was not saved. Review the refreshed row before trying again.');
+        await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
+      } else {
+        toast.error(error.response?.data?.error || 'Could not add attendance punch.');
+      }
     } finally {
       setSavingPunch(false);
     }

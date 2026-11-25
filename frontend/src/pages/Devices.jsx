@@ -386,7 +386,11 @@ export default function Devices() {
       } else {
         toast.success(`Pulled ${total} device log${total === 1 ? '' : 's'}${details ? ` · ${details}` : ''}.`);
       }
-    } catch (err) { setError(err.response?.data?.error || 'Failed to pull logs'); }
+    } catch (err) {
+      const result = err.response?.data;
+      const prefix = result?.partial ? `${result.committed_device_events} device events were processed and committed before the failure. Review saved logs before retrying. ` : '';
+      setError(prefix + (result?.error || 'Failed to pull logs'));
+    }
     finally {
       // Keep the in-progress label until we know the final managed state.
       // Clearing pulling first can briefly flash Connect before this fetch.

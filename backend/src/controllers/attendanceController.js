@@ -82,13 +82,14 @@ async function putFormattedAttendanceSelection(req, res) {
         in2: req.body?.in2,
         out2: req.body?.out2,
       },
+      expectedValues: req.body?.expected_selection_values,
       actor: auditActor(req),
     });
 
     res.json({ message: 'Attendance mapping saved', record });
   } catch (error) {
-    console.error('Formatted attendance selection error:', error);
-    res.status(error.statusCode || 500).json({ error: error.message || 'Internal server error' });
+    if (error.statusCode !== 409) console.error('Formatted attendance selection error:', error);
+    res.status(error.statusCode || 500).json({ error: error.message || 'Internal server error', ...(error.code ? { code: error.code } : {}) });
   }
 }
 

@@ -161,8 +161,15 @@ try {
   assert.deepEqual(unchanged.data.records[0].selected_slots,slots);
   assert.equal(unchanged.data.records[0].selection_manual,false);
   check('Invalid manual and mixed Auto mappings rejected without altering saved punches or mappings',true);
-  const goodMapping=await call('PUT','/api/attendance/formatted/selection',mapping);
+  const expectedSelection = dayRow.selection_values;
+  const goodMapping=await call('PUT','/api/attendance/formatted/selection',{...mapping,expected_selection_values:expectedSelection});
   assert.equal(goodMapping.status,200,JSON.stringify(goodMapping.data));
+  const staleMapping=await call('PUT','/api/attendance/formatted/selection',{...mapping,check_in:-1,out1:-1,in2:-1,out2:-1,expected_selection_values:expectedSelection});
+  assert.equal(staleMapping.status,409,JSON.stringify(staleMapping.data));
+  assert.equal(staleMapping.data.code,'ATTENDANCE_MAPPING_CONFLICT');
+  const afterConflict=await call('GET','/api/attendance/formatted?from=2026-10-18&to=2026-10-18&employee_id='+employeeId);
+  assert.deepEqual(afterConflict.data.records[0].selection_values,goodMapping.data.record.selection_values);
+  check('Stale slot mapping rejected with HTTP 409; newer mapping unchanged',true);
   const reset=await call('PUT','/api/attendance/formatted/selection',{employee_id:employeeId,date:dayRow.date,check_in:-1,out1:-1,in2:-1,out2:-1});
   assert.equal(reset.status,200,JSON.stringify(reset.data));
   assert.equal(reset.data.record.selection_manual,false);

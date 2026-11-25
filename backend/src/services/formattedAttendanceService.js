@@ -801,7 +801,7 @@ function releaseAttendanceRecordSelection(recordId, actor = null) {
   return changed;
 }
 
-function saveFormattedSelection({ employeeId, date, values, actor = null }) {
+function saveFormattedSelection({ employeeId, date, values, expectedValues, actor = null }) {
   const range = validateFormattedRange(date, date);
   if (!range.valid) throw Object.assign(new Error(range.error), { statusCode: 400 });
   const employee = db().prepare('SELECT id FROM employees WHERE id = ?').get(employeeId);
@@ -809,6 +809,25 @@ function saveFormattedSelection({ employeeId, date, values, actor = null }) {
 
   const dayRecords = fetchAttendanceRecords({ from: date, to: date, employeeId });
   if (!dayRecords.length) throw Object.assign(new Error('No attendance punches exist for this employee/date yet.'), { statusCode: 400 });
+  const before = db().prepare('SELECT * FROM attendance_slot_selections WHERE employee_id = ? AND date = ?').get(employeeId, date) || null;
+  const beforeValues = before ? {
+    check_in: Number(before.check_in_record_id),
+    out1: Number(before.out1_record_id),
+    in2: Number(before.in2_record_id),
+    out2: Number(before.out2_record_id),
+  } : { check_in: -1, out1: -1, in2: -1, out2: -1 };
+  // Compare the client's last observed mapping, not second-resolution updated_at.
+  // This is synchronous with validation and the subsequent SQL transaction.
+  // Older API clients may omit the precondition for compatibility.
+  if (expectedValues !== undefined) {
+    if (!expectedValues || typeof expectedValues !== 'object' || Array.isArray(expectedValues) ||
+        SLOT_DEFS.some(([slot]) => !Number.isSafeInteger(expectedValues[slot]) || expectedValues[slot] < -1)) {
+      throw Object.assign(new Error('A valid expected selection snapshot is required.'), { statusCode: 400 });
+    }
+    if (SLOT_DEFS.some(([slot]) => expectedValues[slot] !== beforeValues[slot])) {
+      throw Object.assign(new Error('Attendance mapping changed in another session. The latest mapping must be reviewed before editing again.'), { statusCode: 409, code: 'ATTENDANCE_MAPPING_CONFLICT' });
+    }
+  }
   const byId = new Map(dayRecords.map((record) => [Number(record.id), record]));
   const normalized = {};
 
@@ -832,13 +851,6 @@ function saveFormattedSelection({ employeeId, date, values, actor = null }) {
     throw Object.assign(new Error(preview.mapping_errors[0]), { statusCode: 400 });
   }
 
-  const before = db().prepare('SELECT * FROM attendance_slot_selections WHERE employee_id = ? AND date = ?').get(employeeId, date) || null;
-  const beforeValues = before ? {
-    check_in: Number(before.check_in_record_id),
-    out1: Number(before.out1_record_id),
-    in2: Number(before.in2_record_id),
-    out2: Number(before.out2_record_id),
-  } : { check_in: -1, out1: -1, in2: -1, out2: -1 };
   const changed = SLOT_DEFS.some(([slot]) => beforeValues[slot] !== normalized[slot]);
   if (changed) {
     db().exec('BEGIN');

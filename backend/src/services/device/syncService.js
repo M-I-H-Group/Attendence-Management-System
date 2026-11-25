@@ -885,6 +885,7 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
       try {
         connector = await connectionManager.ensureConnected(deviceId, deviceConfig);
       } catch (error) {
+        if (syncState.cancelled || syncStateMap.get(deviceId) !== syncState) return;
         syncState.realtime = false;
         syncState.realtimeConnector = null;
         syncState.status = 'error';
@@ -903,6 +904,7 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
         return;
       }
 
+      if (!ownsStream(deviceId, syncState, connector)) return;
       // Realtime can drop individual packets while the socket remains healthy.
       // Always perform periodic read-only catch-up over the connector's own
       // isolated command session; never send bulk reads on the realtime socket.
@@ -956,7 +958,7 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
         });
       });
 
-      if (syncState.cancelled || syncStateMap.get(deviceId) !== syncState) return;
+      if (!ownsStream(deviceId, syncState, connector)) return;
       await ensureRealtimeStream(deviceId, deviceConfig, connector, syncState);
       if (syncState.cancelled || syncStateMap.get(deviceId) !== syncState) return;
       syncState.status = syncState.realtime && ownsStream(deviceId, syncState, connector) ? 'realtime' : 'polling';
