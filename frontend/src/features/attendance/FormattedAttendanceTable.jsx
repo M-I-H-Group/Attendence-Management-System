@@ -709,7 +709,7 @@ export default function FormattedAttendanceTable({
                   {employeesWithoutPunches.length > 0 && (
                     <> · <strong className="text-amber-800">{employeesWithoutPunches.length}</strong> employees without punches in this range</>
                   )}.
-                  Only days with actual punches appear in the editable table.
+                  Only days with actual punches appear in the editable table. Use Monthly Summary → Attendance coverage to review holidays, weekends and missing regular punches.
                 </p>
                 {hasEmployeeFilter && (
                   <button

@@ -189,6 +189,15 @@ try {
   assert.deepEqual(monthly.data.summary,explicit.data.summary);
   assert.deepEqual(monthly.data.raw_punch_log,explicit.data.raw_punch_log);
   check('BS month report matches explicit AD range with elapsed-day clipping ('+elapsedDays+' days)',true);
+  assert.equal(explicit.data.coverage.requested_days,29);
+  assert.equal(explicit.data.coverage.future_days,29-elapsedDays);
+  assert.equal(explicit.data.coverage.days.length,elapsedDays);
+  assert.deepEqual(monthly.data.coverage,explicit.data.coverage);
+  const partialRange=await call('GET','/api/reports/monthly-summary?startDate=2026-11-17');
+  assert.equal(partialRange.status,400);
+  const partialExport=await call('GET','/api/reports/export-monthly?startDate=2026-11-17&format=xlsx');
+  assert.equal(partialExport.status,400);
+  check('Monthly coverage preserves requested/elapsed boundaries and refuses incomplete ranges',true);
   const monthRows=await call('GET','/api/attendance/formatted?from=2026-11-17&to=2026-12-15&employee_id='+employeeId);
   assert.deepEqual(monthRows.data.records.map(x=>x.date).sort(),['2026-11-17','2026-11-24','2026-12-15']);
   check('Mangsir filter includes both boundaries and excludes adjacent month',true);
@@ -261,6 +270,27 @@ try {
   assert.equal(correctedDaily.data.summary.find(row=>row.employee_id===employeeId).day_status_correction,'half_day');
   assert.deepEqual(correctedDaily.data.summary.find(row=>row.employee_id===employeeId).regular_evidence,rawEvidence);
   check('Explicit day correction reaches monthly classification without rewriting raw evidence',true);
+  // Past dates deliberately outside the original workbook checks.
+  const databaseForCoverage=require(join(repo,'backend','src','config','database.js')).getDb();
+  const coverageSettings=await call('PUT','/api/settings',{weekend_days:'0,6'});
+  assert.equal(coverageSettings.status,200);
+  databaseForCoverage.prepare("INSERT INTO holidays (name,date) VALUES (?,?)").run('Synthetic weekday holiday','2026-11-03');
+  databaseForCoverage.prepare("INSERT INTO holidays (name,date) VALUES (?,?)").run('Synthetic overlapping weekend holiday','2026-11-07');
+  databaseForCoverage.prepare("INSERT INTO leave_requests (employee_id,start_date,end_date,status,auto_generated) VALUES (?,?,?,'approved',0)").run(employeeId,'2026-11-04','2026-11-04');
+  const cov=await call('GET','/api/reports/monthly-summary?startDate=2026-11-02&endDate=2026-11-08');
+  assert.equal(cov.status,200,JSON.stringify(cov.data));
+  const covDays=cov.data.coverage.days;
+  assert.equal(cov.data.coverage.requested_days,7);
+  assert.equal(cov.data.holiday_count,2);
+  assert.equal(cov.data.coverage.weekend_only_days,1);
+  assert.equal(cov.data.total_working_days,4);
+  assert.equal(covDays.find(d=>d.date==='2026-11-02').with_regular_punches,1);
+  assert.equal(covDays.find(d=>d.date==='2026-11-04').without_regular_explained,1);
+  assert.equal(covDays.find(d=>d.date==='2026-11-07').kind,'holiday');
+  assert.equal(covDays.find(d=>d.date==='2026-11-08').kind,'weekend');
+  assert.equal(cov.data.coverage.missing_regular_employee_days,2);
+  for(const day of covDays) assert.equal(day.eligible_employees,day.with_regular_punches+day.without_regular_explained+day.without_regular_unexplained+day.unavailable);
+  check('Coverage distinguishes holiday/weekend overlap, manual leave, regular evidence and missing working-day punches',true);
   // Simulate two operators using their original snapshots against real HTTP.
   const snapshot = { id: added.data.record.id, check_time: added.data.record.check_time, check_type: 'check_in', is_overtime: 0, notes: added.data.record.notes || '' };
   const changedPunch = await call('PUT','/api/attendance/'+snapshot.id,{expected_record:snapshot,notes:'Newer operator note',override_reason:'Synthetic first edit'});

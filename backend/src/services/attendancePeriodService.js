@@ -7,6 +7,7 @@ const { classifyDay, STATUS_LABELS } = require('./dayStatus');
 const { historicalReviewReasons } = require('./attendanceEvidence');
 const { addDays, toDateKey } = require('./sandwichPolicy');
 const { holidayDatesInRange } = require('./holidayCalendar');
+const { daySpan } = require('./pagination');
 
 function db() {
   return getDb();
@@ -87,6 +88,8 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
   const sandwichPolicy = getSandwichPolicy(settings);
   const today = todayInTimezone(settings.timezone);
   const periodEnd = endDate < today ? endDate : today;
+  const requestedDays = startDate && endDate ? daySpan(startDate, endDate) : 0;
+  const coverage = { requested_days: Math.max(0, requestedDays || 0), through: null, future_days: Math.max(0, requestedDays || 0), weekend_only_days: 0, missing_regular_employee_days: 0, days: [] };
 
   if (!startDate || !endDate || periodEnd < startDate) {
     return {
@@ -94,6 +97,7 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
       end_date: endDate,
       period_end: periodEnd,
       days_in_period: 0,
+      coverage,
       total_working_days: 0,
       holiday_count: 0,
       sandwich: sandwichPolicy,
@@ -151,6 +155,13 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
     const isHolidayDay = dayResult.is_holiday;
 
     if (!isWeekendDay && !isHolidayDay) totalWorkingDays += 1;
+    if (isWeekendDay && !isHolidayDay) coverage.weekend_only_days += 1;
+    const dayCoverage = {
+      date: day, kind: isHolidayDay ? 'holiday' : isWeekendDay ? 'weekend' : 'working',
+      is_today: day === today, eligible_employees: 0, with_regular_punches: 0,
+      without_regular_explained: 0, without_regular_unexplained: 0, unavailable: 0,
+    };
+    coverage.days.push(dayCoverage);
     const rowByEmployee = new Map(dayRows.map((row) => [Number(row.employee_id), row]));
 
     for (const employee of employees) {
@@ -175,8 +186,9 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
         continue;
       }
 
+      dayCoverage.eligible_employees += 1;
       const row = rowByEmployee.get(employeeId) || null;
-      if (!row) continue;
+      if (!row) { dayCoverage.unavailable += 1; continue; }
 
       for (const repair of row.repairs || []) {
         repairByKey.set(
@@ -187,6 +199,15 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
 
       const onSandwich = sandwichDates.get(employeeId)?.has(day) || false;
       const onManualLeave = manualLeaveDates.get(employeeId)?.has(day) || false;
+      // Coverage is evidence, not a second payroll classifier. No punches
+      // on a non-working day or today are not a missing-punch warning.
+      if (!row.regular_evidence) dayCoverage.unavailable += 1;
+      else if (row.regular_evidence.punch_count > 0) dayCoverage.with_regular_punches += 1;
+      else if (row.day_status_correction || onManualLeave) dayCoverage.without_regular_explained += 1;
+      else {
+        dayCoverage.without_regular_unexplained += 1;
+        if (dayCoverage.kind === 'working' && !dayCoverage.is_today) coverage.missing_regular_employee_days += 1;
+      }
       const hasAttendance = !!row.first_check_in;
       const currentInProgress =
         day === today &&
@@ -307,6 +328,7 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
     end_date: endDate,
     period_end: periodEnd,
     days_in_period: daysInPeriod,
+    coverage: { ...coverage, through: periodEnd, future_days: Math.max(0, coverage.requested_days - daysInPeriod) },
     total_working_days: totalWorkingDays,
     holiday_count: holidaySet.size,
     sandwich: sandwichPolicy,

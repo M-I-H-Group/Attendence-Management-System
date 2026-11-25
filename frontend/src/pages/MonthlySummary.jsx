@@ -4,6 +4,8 @@ import { downloadExcelResponse, excelExportError } from '../utils/downloadExcel'
 import { useDateSystem } from '../context/DateSystemContext';
 import { adToBs } from '../utils/bikramSambat';
 import { todayLocal } from '../utils/date';
+import { attendanceRangeError } from '../utils/recordsPresentation';
+import Alert from '../components/ui/Alert';
 import { calendarMonthOf, calendarMonthRange, fullMonthContaining } from '../utils/calendarPreference';
 import DateRangeSelector from '../components/ui/DateRangeSelector';
 import PageHeader from '../components/ui/PageHeader';
@@ -26,10 +28,11 @@ function reviewDateLabel(date, isBs) {
 export default function MonthlySummary() {
   const { isBs, dateSystem, yearOptions, bsMonthNames } = useDateSystem();
   const toast = useToast();
-  const [summary, setSummary] = useState(null);
+  const [report, setReport] = useState(null);
+  const [reportError, setReportError] = useState(null);
   const [departments, setDepartments] = useState([]);
   const [settings, setSettings] = useState(null);
-  const [loading, setLoading] = useState(true);
+
   const [exporting, setExporting] = useState(false);
   const [filterDept, setFilterDept] = useState('');
   // The selected report interval is always AD, independent of the display
@@ -37,6 +40,11 @@ export default function MonthlySummary() {
   const [range, setRange] = useState(() => fullMonthContaining(todayLocal(), dateSystem));
   const exportDateFrom = range.from;
   const exportDateTo = range.to;
+  const rangeError = attendanceRangeError(exportDateFrom, exportDateTo);
+  const scope = JSON.stringify([exportDateFrom, exportDateTo, filterDept]);
+  const summary = report?.scope === scope && !rangeError ? report.data : null;
+  const error = rangeError || (reportError?.scope === scope ? reportError.message : '');
+  const loading = !summary && !error;
   let monthAnchor;
   try { monthAnchor = calendarMonthOf(exportDateFrom, dateSystem); }
   catch { monthAnchor = calendarMonthOf(todayLocal(), dateSystem); }
@@ -60,16 +68,6 @@ export default function MonthlySummary() {
     setRange(calendarMonthRange(y, m, dateSystem));
   }
 
-  async function load() {
-    try {
-      setLoading(true);
-      const params = { startDate: exportDateFrom, endDate: exportDateTo };
-      if (filterDept) params.department_id = filterDept;
-      const res = await api.get('/reports/monthly-summary', { params });
-      setSummary(res.data);
-    } catch (err) { console.error(err); }
-    finally { setLoading(false); }
-  }
 
   async function loadDepts() {
     try { const res = await api.get('/departments'); setDepartments(res.data.departments); }
@@ -77,9 +75,23 @@ export default function MonthlySummary() {
   }
 
   useEffect(() => { loadDepts(); }, []);
-  useEffect(() => { load(); }, [exportDateFrom, exportDateTo, filterDept]);
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    setReport(null);
+    setReportError(null);
+    if (!rangeError) {
+      const params = { startDate: exportDateFrom, endDate: exportDateTo };
+      if (filterDept) params.department_id = filterDept;
+      api.get('/reports/monthly-summary', { params, signal: controller.signal })
+        .then(res => { if (active) setReport({ scope, data: res.data }); })
+        .catch(err => { if (active) setReportError({ scope, message: err.response?.data?.error || 'Unable to load the selected report. Change the range or reload and retry.' }); });
+    }
+    return () => { active = false; controller.abort(); };
+  }, [exportDateFrom, exportDateTo, filterDept, scope, rangeError]);
 
   async function handleExport() {
+    if (!summary || error || loading) return;
     setExporting(true);
     try {
       const params = { year, month, format: 'xlsx', data: exportData };
@@ -131,7 +143,7 @@ export default function MonthlySummary() {
                 <option value="raw">Raw</option>
               </select>
             </label>
-            <Button variant="success" onClick={handleExport} loading={exporting}>
+            <Button variant="success" onClick={handleExport} loading={exporting} disabled={!summary || !!error || loading}>
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
               Export Excel
             </Button>
@@ -161,16 +173,48 @@ export default function MonthlySummary() {
         </div>
       </div>
 
+      {error && <Alert variant="danger" title="Report unavailable">{error} No previous report is shown for this selection.</Alert>}
       {summary && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
           <StatCard label="Working Days" value={summary.total_working_days} accent="blue"
             icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>} />
-          <StatCard label="Total Days" value={summary.days_in_month} accent="gray" sub="In the month"
+          <StatCard label="Elapsed Days" value={summary.days_in_month} accent="gray" sub={summary.coverage ? `${summary.coverage.requested_days} selected days` : "Through report date"}
             icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>} />
           <StatCard label="Holidays" value={summary.holiday_count} accent="purple"
             icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>} />
           <StatCard label="Employees" value={summary.summary.length} accent="green"
             icon={<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg>} />
+        </div>
+      )}
+
+      {summary?.coverage && (
+        <div className="card !p-4 text-sm text-slate-700">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold text-slate-900">Attendance coverage</h2>
+            <span className="text-xs text-slate-500">{summary.coverage.through ? `Through ${reviewDateLabel(summary.coverage.through, isBs)}` : 'No elapsed dates'}</span>
+          </div>
+          <p className="mt-2">{summary.coverage.requested_days} selected days · {summary.total_working_days} elapsed working · {summary.holiday_count} holidays · {summary.coverage.weekend_only_days} other weekend days · {summary.coverage.future_days} future days</p>
+          <p className="mt-1 text-slate-600"><strong>{summary.coverage.missing_regular_employee_days}</strong> past working employee-days without regular punches or a saved correction / approved manual leave. This is an evidence count, not an additional absence or deduction.</p>
+          <details className="mt-3 border-t border-slate-100 pt-2">
+            <summary className="cursor-pointer font-medium">Show daily coverage</summary>
+            <p className="my-2 text-xs text-slate-500">Current active employees, from hire date. Holidays that overlap weekends are counted once. Overtime-only records do not count as regular punches. Today's evidence is still open.</p>
+            <div className="max-h-80 overflow-auto">
+              <table className="table">
+                <thead><tr><th className="th">Date</th><th className="th">Day type</th><th className="th">Eligible</th><th className="th">Regular punches</th><th className="th">No regular / explained</th><th className="th">No regular / unexplained</th><th className="th">Unavailable</th></tr></thead>
+                <tbody>{summary.coverage.days.map(day => (
+                  <tr key={day.date}>
+                    <td className="td whitespace-nowrap">{reviewDateLabel(day.date, isBs)}</td>
+                    <td className="td capitalize">{day.kind}{day.is_today ? ' · Today' : ''}</td>
+                    <td className="td">{day.eligible_employees}</td>
+                    <td className="td">{day.with_regular_punches}</td>
+                    <td className="td">{day.without_regular_explained}</td>
+                    <td className={`td ${day.kind === 'working' && !day.is_today && day.without_regular_unexplained ? 'text-amber-700 font-medium' : ''}`}>{day.without_regular_unexplained}</td>
+                    <td className="td">{day.unavailable}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          </details>
         </div>
       )}
 
@@ -235,7 +279,7 @@ export default function MonthlySummary() {
         </p>
       </div>
 
-      {showRawLog ? (
+      {error ? null : showRawLog ? (
         <div className="card overflow-hidden">
           <div className="table-wrap">
             <table className="table">

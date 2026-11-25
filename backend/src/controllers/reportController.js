@@ -214,6 +214,7 @@ async function getMonthlySummary(req, res) {
     let targetYear;
     let targetMonth;
 
+    if ((qStart !== undefined || qEnd !== undefined) && (!qStart || !qEnd)) return res.status(400).json({ error: 'Select both startDate and endDate.' });
     if (qStart && qEnd) {
       startDate = qStart;
       endDate = qEnd;
@@ -245,6 +246,7 @@ async function getMonthlySummary(req, res) {
       date_system: isBs(settings) ? 'BS' : 'AD',
       total_working_days: period.total_working_days,
       days_in_month: period.days_in_period,
+      coverage: period.coverage,
       holiday_count: period.holiday_count,
       sandwich: {
         enabled: period.sandwich.enabled,
@@ -831,6 +833,7 @@ async function exportMonthlySummary(req, res) {
     let targetYear;
     let targetMonth;
 
+    if ((queryStartDate !== undefined || queryEndDate !== undefined) && (!queryStartDate || !queryEndDate)) return res.status(400).json({ error: 'Select both startDate and endDate.' });
     if (queryStartDate && queryEndDate) {
       startDate = queryStartDate;
       endDate = queryEndDate;
