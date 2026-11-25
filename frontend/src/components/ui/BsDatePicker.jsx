@@ -6,7 +6,7 @@ function pad(n) {
   return n > 9 ? String(n) : '0' + n;
 }
 
-export default function BsDatePicker({ value, onChange, placeholder, className = '' }) {
+export default function BsDatePicker({ value, onChange, placeholder, className = '', ariaLabel }) {
   const { bsToday, bsToAd, bsMonthName, bsDaysInMonth } = useDateSystem();
   const [open, setOpen] = useState(false);
   const [viewYear, setViewYear] = useState(null);
@@ -62,6 +62,8 @@ export default function BsDatePicker({ value, onChange, placeholder, className =
     <div className={`relative inline-block ${className}`} ref={wrapRef}>
       <button
         type="button"
+        aria-label={ariaLabel}
+        aria-expanded={open}
         onClick={() => (open ? setOpen(false) : openPicker())}
         className={`w-full px-2 py-1.5 border border-gray-200 rounded text-xs text-left focus:outline-none focus:ring-1 focus:ring-blue-500 flex items-center justify-between gap-1 ${value ? 'text-gray-800' : 'text-gray-400'}`}
       >
