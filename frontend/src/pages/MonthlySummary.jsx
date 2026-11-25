@@ -16,6 +16,11 @@ import { useToast } from '../context/ToastContext';
 const monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 const pad = (n) => String(n).padStart(2, '0');
 
+function reviewDateLabel(date, isBs) {
+  if (!isBs) return date;
+  try { return adToBs(date); } catch { return `${date} (AD)`; }
+}
+
 export default function MonthlySummary() {
   const { isBs, yearOptions, bsToday, bsMonthNames } = useDateSystem();
   const toast = useToast();
@@ -229,13 +234,14 @@ export default function MonthlySummary() {
           <details className="mt-2">
             <summary className="cursor-pointer font-medium underline">Show review dates and reasons</summary>
             <ul className="mt-2 max-h-64 overflow-y-auto space-y-2">
-              {summary.review_details.map(entry => (
+              {summary.review_details.slice(0, 50).map(entry => (
                 <li key={entry.employee_id + '|' + entry.date}>
-                  <strong>{isBs ? adToBs(entry.date) : entry.date} · {entry.emp_code} · {entry.emp_name}</strong>
+                  <strong>{reviewDateLabel(entry.date, isBs)} · {entry.emp_code} · {entry.emp_name}</strong>
                   <p>{entry.reasons.join(' ')}</p>
                 </li>
               ))}
             </ul>
+            {summary.review_details.length > 50 && <p className="mt-2">Showing the first 50 review days. The organized Excel export includes all review reasons.</p>}
           </details>
         </div>
       )}

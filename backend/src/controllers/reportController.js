@@ -969,7 +969,7 @@ async function exportMonthlySummary(req, res) {
       const summarySheet = workbook.addWorksheet('Monthly Summary', {
         pageSetup: { orientation: 'landscape', fitToPage: true },
       });
-      const summaryWidths = [13, 26, 20, 20, 14, 14, 12, 12, 14, 20, 16, 14, 12, 12, 14, 12, 14, 16, 16, 14];
+      const summaryWidths = [13, 26, 20, 20, 14, 14, 12, 12, 14, 20, 16, 14, 12, 12, 14, 12, 14, 16, 16, 14, 14];
       addStyleHeader(summarySheet, summaryHeaders, 1);
       setColWidths(summarySheet, summaryWidths);
       summaryData.forEach((row, index) => {
@@ -984,7 +984,7 @@ async function exportMonthlySummary(req, res) {
       const dailySheet = workbook.addWorksheet('Daily Breakdown', {
         pageSetup: { orientation: 'landscape', fitToPage: true },
       });
-      const dailyWidths = [15, 13, 26, 20, 8, 18, 14, 14, 14, 14, 14, 14, 12, 10, 12];
+      const dailyWidths = [15, 13, 26, 20, 8, 18, 14, 14, 14, 14, 14, 14, 12, 10, 12, 24, 64];
       addStyleHeader(dailySheet, dailyHeaders, 1);
       setColWidths(dailySheet, dailyWidths);
       dailyData.forEach((row, index) => {

@@ -215,6 +215,45 @@ try {
   assert.equal(total.getCell(16).value,'45h 00m');
   assert.equal(total.getCell(17).value,'48h 00m');
   check('XLSX totals 45h excl and 48h incl lunch',true);
+
+  // Separate past day outside the six-row fixture; confirm review, correction
+  // precedence and the appended monthly report fields through real HTTP.
+  const evidenceDate = '2026-11-02';
+  const added=await call('POST','/api/attendance',{employee_id:employeeId,check_time:evidenceDate+' 10:00:00',check_type:'check_in',override_reason:'Synthetic incomplete evidence'});
+  assert.equal(added.status,201,JSON.stringify(added.data));
+  const daily=await call('GET','/api/attendance/summary?date='+evidenceDate);
+  const rawEvidence=daily.data.summary.find(row=>row.employee_id===employeeId).regular_evidence;
+  const formattedEvidence=await call('GET','/api/attendance/formatted?from='+evidenceDate+'&to='+evidenceDate+'&employee_id='+employeeId);
+  assert.deepEqual(formattedEvidence.data.records[0].regular_evidence,rawEvidence);
+  assert.equal(rawEvidence.state,'needs_review');
+  assert.equal(rawEvidence.paired_seconds,0);
+  check('Real daily and formatted API expose identical incomplete punch evidence',true);
+  const evidenceRange='startDate='+evidenceDate+'&endDate='+evidenceDate;
+  const reviewed=await call('GET','/api/reports/monthly-summary?'+evidenceRange);
+  assert.equal(reviewed.status,200);
+  assert.equal(reviewed.data.summary.find(row=>row.employee_id===employeeId).review_days,1);
+  assert.ok(reviewed.data.review_details.some(row=>row.employee_id===employeeId && row.date===evidenceDate && row.reasons.some(reason=>reason.includes('following check-out'))));
+  const monthlyFile=await fetch('http://127.0.0.1:'+port+'/api/reports/export-monthly?'+evidenceRange+'&format=xlsx&data=organized',{headers:{Cookie:cookie,Origin:'http://127.0.0.1:'+port},signal:AbortSignal.timeout(10000)});
+  assert.equal(monthlyFile.status,200);
+  const monthlyBook=new ExcelJS.Workbook();
+  await monthlyBook.xlsx.load(Buffer.from(await monthlyFile.arrayBuffer()));
+  const monthlySheet=monthlyBook.getWorksheet('Monthly Summary');
+  const dailySheet=monthlyBook.getWorksheet('Daily Breakdown');
+  assert.equal(monthlySheet.getRow(1).getCell(21).value,'Review Days');
+  assert.equal(monthlySheet.getRow(2).getCell(21).value,1);
+  assert.equal(dailySheet.getRow(1).getCell(16).value,'Paired Regular Hours');
+  assert.equal(dailySheet.getRow(2).getCell(16).value,'0.00h');
+  assert.match(String(dailySheet.getRow(2).getCell(17).value),/following check-out/);
+  check('Monthly API and actual XLSX show matching review reasons and paired hours',true);
+  const correction=await call('PUT','/api/attendance/day-status',{employee_id:employeeId,date:evidenceDate,status:'half_day',note:'Synthetic approved correction'});
+  assert.equal(correction.status,200,JSON.stringify(correction.data));
+  const corrected=await call('GET','/api/reports/monthly-summary?'+evidenceRange);
+  assert.equal(corrected.data.summary.find(row=>row.employee_id===employeeId).half_day_days,1);
+  assert.equal(corrected.data.summary.find(row=>row.employee_id===employeeId).review_days,0);
+  const correctedDaily=await call('GET','/api/attendance/summary?date='+evidenceDate);
+  assert.equal(correctedDaily.data.summary.find(row=>row.employee_id===employeeId).day_status_correction,'half_day');
+  assert.deepEqual(correctedDaily.data.summary.find(row=>row.employee_id===employeeId).regular_evidence,rawEvidence);
+  check('Explicit day correction reaches monthly classification without rewriting raw evidence',true);
   check('Logout succeeds',(await call('POST','/api/auth/logout')).status===204);
   // Deliberate final fault on this disposable database only, never production.
   const database = require(join(repo, 'backend', 'src', 'config', 'database.js'));
@@ -230,7 +269,7 @@ try {
   assert.deepEqual(readFileSync(database.getDatabasePath()), durableBeforeFault);
   assert.equal(faultWrites,1);
   check('Failed commit is not automatically retried or written to durable database',true);
-  console.log('CALENDAR ACCEPTANCE PASSED: '+passed+' checks; 24 punches, six real API rows and six actual XLSX rows.');
+  console.log('CALENDAR ACCEPTANCE PASSED: '+passed+' checks; 25 punches, six original calendar API/XLSX rows plus monthly evidence and correction verification.');
  } catch (error) {
   console.error('\nFAILED isolated AMS HTTP acceptance:', error.stack || error.message);
   process.exitCode = 1;
