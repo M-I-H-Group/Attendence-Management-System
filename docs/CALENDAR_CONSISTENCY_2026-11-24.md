@@ -43,3 +43,18 @@ Separate open risk: date-only conversion is now consistent, but browser/host "to
 
 ### CI verification blocker
 GitHub Actions for master (run 45408774783) and fix commit 3192671 (run 45409289831) reported failure across all five jobs with no recorded steps. Fetching job logs returned BlobNotFound (404). No test execution or specific regression can be established from these runs. Local Node and frontend checks plus isolated browser/export acceptance remain required before merge. Invalid Gregorian ranges now return a date-validation error rather than incorrectly reporting the 93-day range limit.
+
+## 2026-11-25 — Windows acceptance verified (supersedes earlier pending test status)
+
+Tested application revision: `286a6d33557f80b989c4b08194bc6670e5063dc3`, isolated Windows checkout, Node v22.23.3. Operator terminal evidence: focused calendar 5/5 (also included in backend total), backend 230/230, frontend 45/45, lint 0 errors/0 warnings, Vite build passed; existing isolated HTTP acceptance 27/27 assertions passed (runner printed all connections closed but did not exit promptly). Dependency installation succeeded; npm reported backend 5 moderate/1 high and frontend 2 high audit findings. Package-level details and exploitability remain uninvestigated; no forced audit fix.
+
+New reusable `scripts/run-isolated-calendar-acceptance.mjs` executed directly on the isolated Windows checkout via Node test runner: **19/19 named acceptance checks passed**, exit 0, 24 synthetic punches, six real HTTP attendance rows, six XLSX rows parsed using ExcelJS. No real device connection, existing database or production configuration used. All AD/BS/weekday triples, complete punch status and 7h30/8h daily hours matched; XLSX total 45h/48h. Mangsir selection includes Nov 17 through Dec 15, excludes neighboring months; current-month summary matches the equivalent AD range and intentionally clips to organization today (9 elapsed days on the test date). An initial test incorrectly expected the full 29-day month for the elapsed-period report; corrected the test, not the business rule. Invalid Feb 30 request returned HTTP 400. The new runner exited successfully. Existing runner cleanup hang is a separate open issue.
+
+Re-run from an isolated checkout after npm ci and frontend build:
+```powershell
+node --test scripts/run-isolated-calendar-acceptance.mjs
+```
+
+**Nepali date workflow:** Settings date system BS enables existing BS date pickers and Nepali calendar month selection. Attendance persists canonical AD dates; BS and weekday are derived. Backend: require('./backend/src/utils/bikramSambat') exposes adToBs('2026-11-24') -> '2083-08-08' and bsToAd('2083-08-08') -> '2026-11-24'. Frontend imports the same implementation through frontend/src/utils/bikramSambat.js. A standalone two-way converter with copyable dates and weekday could be added to Settings as a small separate UI enhancement if desired, without new dependencies or duplicate logic; not implemented in this change. Future/unverified calendar years require published data verification.
+
+**Remaining:** actual browser interaction, Microsoft Excel application opening, multi-timezone host runs, installed package acceptance, GitHub CI infrastructure, security advisory triage, historical BS selections and provisional calendar data. The code in the follow-up commit is only the tested acceptance script and documentation; application source remains the tested revision. Do not automatically shift historical AD dates, merge without owner review, or deploy to live AMS/device.
