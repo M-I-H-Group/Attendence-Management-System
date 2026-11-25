@@ -1,18 +1,21 @@
 const initSqlJs = require('sql.js');
 const path = require('path');
 const fs = require('fs');
+const { acquireDatabaseWriter, assertRegularDatabaseFile } = require('./databaseWriter');
 
 const defaultDataDir = path.join(__dirname, '../../data');
-const dbPath = process.env.AMS_DB_PATH
+const configuredDbPath = process.env.AMS_DB_PATH
   ? path.resolve(process.env.AMS_DB_PATH)
   : path.join(defaultDataDir, 'ams.db');
-const dataDir = path.dirname(dbPath);
+const dataDir = path.dirname(configuredDbPath);
+if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+// Resolve parent aliases/junctions before deriving every sidecar path.
+const dbPath = path.join(fs.realpathSync(dataDir), path.basename(configuredDbPath));
 const tempDbPath = `${dbPath}.tmp`;
 const backupDbPath = `${dbPath}.bak`;
-if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
 
 function writeDurableFile(filePath, buffer) {
-  const fd = fs.openSync(filePath, 'w');
+  const fd = fs.openSync(filePath, 'wx', 0o600);
   try {
     fs.writeFileSync(fd, buffer);
     fs.fsyncSync(fd);
@@ -22,6 +25,9 @@ function writeDurableFile(filePath, buffer) {
 }
 
 function recoverDatabaseFile() {
+  assertRegularDatabaseFile(dbPath);
+  assertRegularDatabaseFile(backupDbPath);
+  assertRegularDatabaseFile(tempDbPath);
   // Preserve ambiguous commit evidence even when a primary file exists.
   // Do not let the next successful write truncate an interrupted .tmp.
   if (fs.existsSync(tempDbPath)) {
@@ -189,6 +195,8 @@ class DatabaseWrapper {
 }
 
 let wrapper = null;
+let writer = null;
+let initialization = null;
 let autosaveTimer = null;
 
 function startAutosaveTimer() {
@@ -205,7 +213,34 @@ function startAutosaveTimer() {
   autosaveTimer.unref?.();
 }
 
-async function initDatabase() {
+function initDatabase() {
+  if (wrapper) {
+    wrapper.assertAvailable();
+    return Promise.resolve(wrapper);
+  }
+  if (!initialization) {
+    initialization = initializeOwnedDatabase().finally(() => { initialization = null; });
+  }
+  return initialization;
+}
+
+async function initializeOwnedDatabase() {
+  // Acquire before reading/recovering any snapshot or running migrations.
+  writer = acquireDatabaseWriter(dbPath);
+  try {
+    return await loadOwnedDatabase();
+  } catch (error) {
+    // No wrapper means startup did not expose a writable database.
+    // Leave ambiguous committed state marked for inspection otherwise.
+    if (!wrapper) {
+      writer.release();
+      writer = null;
+    }
+    throw error;
+  }
+}
+
+async function loadOwnedDatabase() {
   recoverDatabaseFile();
   const SQL = await initSqlJs();
   let sqlDb;
@@ -258,9 +293,15 @@ function isDatabaseAvailable() {
 
 // The HTTP server owns graceful signal handling. Committed writes are already
 // persisted synchronously; never flush an open/failed transaction at exit.
-process.on('exit', () => {
-  if (!isDatabaseAvailable()) return;
-  try { wrapper.save(); } catch (_) { process.exitCode = 1; }
+process.on('exit', (code) => {
+  if (!writer || !isDatabaseAvailable() || code !== 0 || wrapper._transactionDepth !== 0) return;
+  try {
+    wrapper.save();
+    writer.release();
+  } catch (error) {
+    console.error('AMS database shutdown requires inspection:', error.message);
+    process.exitCode = 1;
+  }
 });
 
 module.exports = { initDatabase, getDb, saveDatabase, testConnection, isDatabaseAvailable, getDatabasePath: () => dbPath, DatabaseWrapper };
