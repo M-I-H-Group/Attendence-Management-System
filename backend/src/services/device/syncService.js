@@ -3,7 +3,8 @@ function db() { return getDb(); }
 const connectionManager = require('./connectionManager');
 const deviceEventRepository = require('../../repositories/deviceEventRepository');
 const attendanceRepository = require('../../repositories/attendanceRepository');
-const { getCachedSettings, getTimezoneOffset, getDuplicatePunchGapMs } = require('../settings');
+const { getCachedSettings, getDuplicatePunchGapMs } = require('../settings');
+const { normalizeDeviceTimestamp, civilWindowStart } = require('./deviceTimestamp');
 const { buildAttendanceEventDto } = require('../attendanceEventDto');
 const { resyncPunchedEmployees } = require('../sandwichSync');
 const { validateDevicePunchType } = require('./punchState');
@@ -213,27 +214,33 @@ function buildLogSummary(records) {
   };
 }
 
+// Public realtime/live path: one event, one synchronous transaction.
+// Offline chunks call the internal helper under their own transaction.
 function syncSingleRecord(record, deviceConfig, timezone, settings = getCachedSettings()) {
-  const offsetMinutes = getTimezoneOffset(timezone || 'Asia/Kathmandu', record.checkTime);
-  const pad = n => String(n).padStart(2, '0');
-  const toSqliteDate = (dt) => {
-    try {
-      const d = new Date(dt);
-      if (!isNaN(d.getTime())) {
-        const localMs = d.getTime() + offsetMinutes * 60 * 1000;
-        const nd = new Date(localMs);
-        return nd.getUTCFullYear() + '-' + pad(nd.getUTCMonth() + 1) + '-' + pad(nd.getUTCDate()) + ' ' + pad(nd.getUTCHours()) + ':' + pad(nd.getUTCMinutes()) + ':' + pad(nd.getUTCSeconds());
-      }
-    } catch (_) {}
-    return dt;
-  };
+  db().exec('BEGIN');
+  try {
+    const outcome = ingestRecordInTransaction(record, deviceConfig, timezone, settings);
+    db().exec('COMMIT');
+    return outcome;
+  } catch (error) {
+    try { db().exec('ROLLBACK'); } catch (_) {}
+    throw error;
+  }
+}
 
-  const sqliteDate = toSqliteDate(record.checkTime);
+function ingestRecordInTransaction(record, deviceConfig, timezone, settings) {
+  const normalized = normalizeDeviceTimestamp(record.checkTime, timezone || 'Asia/Kathmandu');
+  const sqliteDate = normalized.value;
   const staged = deviceEventRepository.stage(record, deviceConfig, sqliteDate);
   const baseOutcome = {
     ingestKey: staged.ingest_key,
     normalizedCheckTime: sqliteDate,
   };
+
+  if (normalized.error) {
+    deviceEventRepository.markStatus(staged.ingest_key, 'error', { errorMessage: normalized.error });
+    return { ...baseOutcome, status: 'error', error: normalized.error };
+  }
 
   if (!staged.is_new && staged.ingest_status === 'imported') {
     const existing = staged.attendance_record_id
@@ -301,16 +308,10 @@ function syncSingleRecord(record, deviceConfig, timezone, settings = getCachedSe
 
   const duplicateGapMs = getDuplicatePunchGapMs(settings);
   if (duplicateGapMs > 0) {
-    const checkTimestamp = new Date(sqliteDate).getTime();
-    if (!Number.isFinite(checkTimestamp)) {
-      console.warn(`[SyncService] Invalid timestamp "${sqliteDate}" for record ${staged.ingest_key} — near-duplicate check skipped`);
-    }
-    const windowStart = Number.isFinite(checkTimestamp)
-      ? new Date(checkTimestamp - duplicateGapMs).toISOString().slice(0, 19).replace('T', ' ')
-      : null;
-    const nearDuplicate = windowStart ? db().prepare(
-      'SELECT id FROM attendance_records WHERE employee_id = ? AND check_time >= ? AND check_time <= ? AND check_type = ? LIMIT 1'
-    ).get(emp.id, windowStart, sqliteDate, incomingType) : null;
+    const windowStart = civilWindowStart(sqliteDate, duplicateGapMs);
+    const nearDuplicate = attendanceRepository.findNearDuplicate(
+      emp.id, incomingType, windowStart, sqliteDate, incomingOvertime
+    );
     if (nearDuplicate) {
       deviceEventRepository.markStatus(staged.ingest_key, 'duplicate', {
         employeeId: emp.id,
@@ -322,65 +323,44 @@ function syncSingleRecord(record, deviceConfig, timezone, settings = getCachedSe
     }
   }
 
+  const deviceSerial = record.deviceSerial || record.serialNumber || null;
+  let insertResult;
   try {
-    const deviceSerial = record.deviceSerial || record.serialNumber || null;
-    const insertResult = db().prepare(
+    insertResult = db().prepare(
       `INSERT INTO attendance_records (
         employee_id, check_time, check_type, is_overtime,
         device_id, device_ip, device_model, device_serial, device_sn,
         ingest_key, source
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'device')`
     ).run(
-      emp.id,
-      sqliteDate,
-      incomingType,
-      incomingOvertime,
-      deviceConfig.id || null,
-      deviceConfig.ip_address || null,
-      deviceConfig.model || null,
-      deviceSerial,
-      deviceSerial,
-      staged.ingest_key
+      emp.id, sqliteDate, incomingType, incomingOvertime,
+      deviceConfig.id || null, deviceConfig.ip_address || null,
+      deviceConfig.model || null, deviceSerial, deviceSerial, staged.ingest_key
     );
-
-    deviceEventRepository.markStatus(staged.ingest_key, 'imported', {
-      employeeId: emp.id,
-      attendanceRecordId: insertResult.lastInsertRowid,
-      checkType: incomingType,
-      isOvertime: incomingOvertime,
-    });
-
-    const stored = attendanceRepository.findById(insertResult.lastInsertRowid);
-    return {
-      ...baseOutcome,
-      status: 'imported',
-      employee: emp,
-      record: buildAttendanceEventDto(stored, deviceInfoPayload(deviceConfig)),
-      attendanceRecordId: insertResult.lastInsertRowid,
-    };
   } catch (error) {
     if (String(error.message || '').includes('UNIQUE')) {
       const existing = db().prepare('SELECT id FROM attendance_records WHERE ingest_key = ? LIMIT 1').get(staged.ingest_key);
       if (existing) {
         deviceEventRepository.markStatus(staged.ingest_key, 'imported', {
-          employeeId: emp.id,
-          attendanceRecordId: existing.id,
-          checkType: incomingType,
-          isOvertime: incomingOvertime,
+          employeeId: emp.id, attendanceRecordId: existing.id,
+          checkType: incomingType, isOvertime: incomingOvertime,
         });
         return { ...baseOutcome, status: 'duplicate', employee: emp, attendanceRecordId: existing.id };
       }
     }
-
-    deviceEventRepository.markStatus(staged.ingest_key, 'error', {
-      employeeId: emp.id,
-      errorMessage: error.message,
-      checkType: incomingType,
-      isOvertime: incomingOvertime,
-    });
-    console.error(`[SyncService] Failed to insert attendance for ${emp.first_name} ${emp.last_name}:`, error.message);
-    return { ...baseOutcome, status: 'error', employee: emp, error: error.message };
+    throw error;
   }
+
+  deviceEventRepository.markStatus(staged.ingest_key, 'imported', {
+    employeeId: emp.id, attendanceRecordId: insertResult.lastInsertRowid,
+    checkType: incomingType, isOvertime: incomingOvertime,
+  });
+  const stored = attendanceRepository.findById(insertResult.lastInsertRowid);
+  return {
+    ...baseOutcome, status: 'imported', employee: emp,
+    record: buildAttendanceEventDto(stored, deviceInfoPayload(deviceConfig)),
+    attendanceRecordId: insertResult.lastInsertRowid,
+  };
 }
 
 async function processDeviceLogs(logs, deviceConfig, settings, {
@@ -444,7 +424,7 @@ async function processDeviceLogs(logs, deviceConfig, settings, {
       db().exec('BEGIN');
       try {
         for (let i = start; i < Math.min(logs.length, start + atomicChunkSize); i += 1) {
-          const outcome = syncSingleRecord(logs[i], deviceConfig, timezone, settings);
+          const outcome = ingestRecordInTransaction(logs[i], deviceConfig, timezone, settings);
           if (outcome.status === 'error') {
             throw new Error('Device-data import batch failed; no events from this batch were committed.');
           }
@@ -465,10 +445,16 @@ async function processDeviceLogs(logs, deviceConfig, settings, {
       await yieldToEventLoop();
     }
   } else {
-    // Existing live/realtime device processing retains its event loop and
-    // per-record diagnostics. Offline import opts into chunk transactions.
+    // Live pulls commit one event at a time. SQL failures stop the pull;
+    // earlier committed events remain durable and retry is idempotent.
     for (const log of logs) {
-      const outcome = syncSingleRecord(log, deviceConfig, timezone, settings);
+      let outcome;
+      try {
+        outcome = syncSingleRecord(log, deviceConfig, timezone, settings);
+      } catch (error) {
+        error.committedDeviceEvents = records.length;
+        throw error;
+      }
       consume(log, outcome);
       if (records.length % 50 === 0) await yieldToEventLoop();
     }

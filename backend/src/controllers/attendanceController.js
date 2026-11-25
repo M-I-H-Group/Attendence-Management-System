@@ -302,7 +302,7 @@ async function addAttendance(req, res) {
     const employee = employeeRepository.findById(value.employee_id);
     if (!employee) return res.status(404).json({ error: 'Employee not found.' });
 
-    if (attendanceRepository.findExactDuplicate(value.employee_id, value.check_time, value.check_type)) {
+    if (attendanceRepository.findExactDuplicate(value.employee_id, value.check_time, value.check_type, null, value.is_overtime)) {
       return res.status(409).json({ error: 'Duplicate attendance record.' });
     }
 
@@ -354,7 +354,7 @@ async function updateAttendance(req, res) {
     const nextCheckTime = check_time || existing.check_time;
     const nextCheckType = check_type || existing.check_type;
 
-    if (attendanceRepository.findExactDuplicate(existing.employee_id, nextCheckTime, nextCheckType, id)) {
+    if (attendanceRepository.findExactDuplicate(existing.employee_id, nextCheckTime, nextCheckType, id, is_overtime !== undefined ? is_overtime : existing.is_overtime)) {
       return res.status(409).json({ error: 'Duplicate record.' });
     }
 

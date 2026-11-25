@@ -26,7 +26,8 @@ function createIngestKey(record, deviceConfig, normalizedCheckTime) {
     deviceId,
     'event',
     stringValue(record?.enrollId),
-    stringValue(normalizedCheckTime),
+    // Valid keys stay byte-for-byte compatible with historical imports.
+    normalizedCheckTime == null ? 'invalid-time:' + stringValue(record?.checkTime) : stringValue(normalizedCheckTime),
     stringValue(record?.inOutMode ?? record?.state),
     stringValue(record?.verifyMode ?? record?.type),
     'uid',
@@ -81,7 +82,7 @@ function stage(record, deviceConfig, normalizedCheckTime) {
     record?.deviceRecordId ?? record?.uid ?? null,
     record?.inOutMode ?? record?.state ?? null,
     record?.verifyMode ?? record?.type ?? null,
-    record?.checkTime ?? null,
+    record?.checkTime == null ? null : String(record.checkTime),
     normalizedCheckTime ?? null,
     record?.checkType ?? null,
     record?.isOvertime ? 1 : 0,

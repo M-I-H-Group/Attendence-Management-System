@@ -6,6 +6,7 @@ const { createPreImportSnapshot, verifySnapshot, inspectSnapshotReadable } = req
 const { getCachedSettings } = require('../settings');
 const { resyncPunchedEmployees } = require('../sandwichSync');
 const { processDeviceLogs, withDeviceLock } = require('./syncService');
+const { normalizeDeviceTimestamp } = require('./deviceTimestamp');
 const { getDeviceUsers } = require('./deviceUserService');
 const { deviceImportPreviewToken, assertDeviceImportReview } = require('./deviceImportReview');
 
@@ -189,8 +190,9 @@ function validateDeviceDataPackage(packageData) {
     if (!/^\d{1,10}$/.test(text(record?.enroll_id, 32))) {
       throw invalidPackage('The package contains an invalid attendance user ID.');
     }
-    if (!record?.check_time || !Number.isFinite(new Date(record.check_time).getTime())) {
-      throw invalidPackage('The package contains an invalid attendance time.');
+    const time = normalizeDeviceTimestamp(record?.check_time, packageData.data.timezone || 'Asia/Kathmandu');
+    if (time.error) {
+      throw invalidPackage('The package contains an invalid or ambiguous attendance time. ' + time.error);
     }
   }
   return packageData;

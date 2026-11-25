@@ -132,7 +132,7 @@ class ZKTecoDevice {
             deviceRecordId: r.uid ?? null,
             verifyMode: r.type,
             inOutMode: r.state,
-            checkTime: r.record_time,
+            checkTime: r.record_time instanceof Date ? r.record_time.toString() : r.record_time,
             checkTimeFormatted: new Date(r.record_time).toLocaleString('en-US', {
               year: 'numeric', month: 'short', day: 'numeric',
               hour: '2-digit', minute: '2-digit', second: '2-digit',
@@ -181,7 +181,7 @@ class ZKTecoDevice {
             deviceRecordId: data.uid ?? null,
             verifyMode: data.type,
             inOutMode: data.state,
-            checkTime: data.record_time,
+            checkTime: data.record_time instanceof Date ? data.record_time.toString() : data.record_time,
             checkType: m.checkType,
             isOvertime: m.isOvertime,
             typeLabel: m.label,
