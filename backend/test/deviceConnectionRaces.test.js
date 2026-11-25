@@ -24,6 +24,7 @@ test('connection and realtime lifecycle fences stale handshakes, heartbeats and 
   const created=[];
   const gates=[];
   const streamGates=[];
+  const readGates=[];
   class FakeConnector {
     constructor(config) {
       this.config=config;
@@ -43,6 +44,7 @@ test('connection and realtime lifecycle fences stale handshakes, heartbeats and 
     async ping(){if(this.pingGate) await this.pingGate.promise;}
     async startRealTimeLogs(cb){this.callback=cb;const gate=streamGates.shift();if(gate){gate.started.resolve();await gate.wait.promise;}}
     stopRealTimeLogs(){this.stopped++;}
+    async pullAttendanceLogsFresh(){const gate=readGates.shift();if(gate){gate.started.resolve();await gate.wait.promise;}return [];}
   }
   registry.registerModel('SyntheticLifecycle',FakeConnector);
   const id=db.prepare("INSERT INTO device_configs(name,ip_address,model,is_active,auto_sync_enabled) VALUES ('Synthetic','192.0.2.25','SyntheticLifecycle',1,1)").run().lastInsertRowid;
@@ -99,6 +101,29 @@ test('connection and realtime lifecycle fences stale handshakes, heartbeats and 
     await manager.disconnect(id);
     assert.equal(manager.get(id),undefined);
     assert.ok(!replacement.reconnectTimer);
+
+    // A manual Pull may temporarily close the managed connection; a newer
+    // explicit Disconnect must win over the old pull's restore decision.
+    await manager.connect(id);
+    const read={started:deferred(),wait:deferred()};readGates.push(read);
+    const pull=sync.pullLogsFromDevice(id);
+    await read.started.promise;
+    db.prepare('UPDATE device_configs SET auto_sync_enabled=0 WHERE id=?').run(id);
+    await manager.disconnect(id);
+    read.wait.resolve();
+    assert.equal((await pull).success,true);
+    assert.equal(manager.getStatus(id).online,false);
+    assert.equal(sync.getAutoSyncStatus(id).active,false);
+
+    const obsolete={started:deferred(),wait:deferred()};readGates.push(obsolete);
+    const oldPull=sync.pullLogsFromDevice(id);
+    const rejected=assert.rejects(oldPull,{code:'DEVICE_OPERATION_CANCELLED',statusCode:409});
+    await obsolete.started.promise;
+    db.prepare('UPDATE device_configs SET ip_address=? WHERE id=?').run('192.0.2.26',id);
+    obsolete.wait.resolve();
+    await rejected;
+    assert.equal(manager.getStatus(id).online,false);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM raw_device_events').get().n,0);
   } finally {
     sync.stopAutoSync(id);
     unsubscribe();

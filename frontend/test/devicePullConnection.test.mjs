@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { deviceConnectionDisplay, isDevicePulling } from '../src/features/devices/deviceConnectionDisplay.js';
+import { deviceConnectionDisplay, isDevicePulling, applyDeviceStatusEvent } from '../src/features/devices/deviceConnectionDisplay.js';
 
 const device = { id: 9, is_online: true };
 const pausedDevice = { ...device, is_online: false, connection_status: 'disconnected' };
@@ -58,4 +58,29 @@ test('Devices and Overview use the pull-specific display state and reconcile fin
   assert.match(devices, /await loadDevices\(\)/);
   assert.match(devices, /res\.data\.restore_warning/);
   assert.match(overview, /if \(pullInProgress\)/);
+});
+
+test('connection events and sync events are independent; progress cannot fabricate online status', () => {
+  let row = { id:9,is_online:false,connection_status:'disconnected',sync_status:{status:'inactive'} };
+  const send = (status, extra={}) => { row=applyDeviceStatusEvent(row,{deviceId:9,status,...extra}); };
+  send('connecting');
+  assert.equal(row.is_online,false);
+  send('error',{error:'Handshake failed'});
+  assert.equal(row.is_online,false);
+  assert.equal(row.connection_status,'connecting');
+  send('connected');
+  assert.equal(row.is_online,true);
+  send('realtime');
+  assert.equal(row.sync_status.realtime,true);
+  send('error',{error:'Import failed'});
+  assert.equal(row.is_online,true);
+  assert.equal(row.connection_status,'connected');
+  assert.equal(row.sync_status.status,'error');
+  send('offline');
+  send('syncing');
+  assert.equal(row.is_online,false);
+  send('realtime');
+  assert.equal(row.sync_status.realtime,false);
+  assert.equal(row.sync_status.status,'offline');
+  assert.equal(applyDeviceStatusEvent(row,{deviceId:10,status:'connected'}),row);
 });

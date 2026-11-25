@@ -17,7 +17,7 @@ import { useToast } from '../context/ToastContext';
 import DeviceUsersPanel from '../features/devices/DeviceUsersPanel';
 import DeviceOverviewPanel from '../features/devices/DeviceOverviewPanel';
 import RemoteGatewaysPanel from '../features/devices/RemoteGatewaysPanel';
-import { deviceConnectionDisplay } from '../features/devices/deviceConnectionDisplay';
+import { deviceConnectionDisplay, applyDeviceStatusEvent } from '../features/devices/deviceConnectionDisplay';
 
 const SYNC_BADGE = {
   realtime: { variant: 'green', dot: true, label: 'Real-time' },
@@ -136,21 +136,8 @@ export default function Devices() {
     if (!socket) return;
 
     function onDeviceStatus(data) {
-      const connected = data.status !== 'disconnected' && data.status !== 'offline' && data.status !== 'reconnecting';
-      const update = (device) => ({
-        ...device,
-        is_online: connected,
-        connection_status: data.status,
-        sync_status: {
-          ...device.sync_status,
-          status: data.status,
-          lastSyncAt: data.lastSyncAt ?? device.sync_status?.lastSyncAt,
-          lastSyncCount: data.lastSyncCount ?? device.sync_status?.lastSyncCount ?? 0,
-          lastError: data.error || null,
-        },
-      });
-      setDevices(prev => prev.map(d => Number(d.id) === Number(data.deviceId) ? update(d) : d));
-      setActiveDevice(prev => prev && Number(prev.id) === Number(data.deviceId) ? update(prev) : prev);
+      setDevices(prev => prev.map(device => applyDeviceStatusEvent(device, data)));
+      setActiveDevice(prev => applyDeviceStatusEvent(prev, data));
     }
 
     function onDeviceOperation(data) {

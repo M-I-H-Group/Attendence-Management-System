@@ -546,7 +546,7 @@ async function pullLogsFromDevice(deviceId) {
   return withDeviceLock(deviceId, async () => {
     const lockAcquiredAt = Date.now();
     const currentDevice = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
-    if (!currentDevice || Number(currentDevice.is_active) !== 1 || currentDevice.ip_address !== deviceConfig.ip_address || Number(currentDevice.port) !== Number(deviceConfig.port)) {
+    if (!currentDevice || Number(currentDevice.is_active) !== 1 || currentDevice.ip_address !== deviceConfig.ip_address || Number(currentDevice.port) !== Number(deviceConfig.port) || currentDevice.model !== deviceConfig.model) {
       const error = Object.assign(new Error('Device settings changed while the pull was queued. Refresh before retrying.'), { code: 'DEVICE_OPERATION_CANCELLED', statusCode: 409 });
       finishOperation(deviceId, { stage: 'error', message: error.message, error: error.message });
       throw error;
@@ -613,6 +613,10 @@ async function pullLogsFromDevice(deviceId) {
         });
       });
       timings.read_ms = Date.now() - readStartedAt;
+      const readConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
+      if (!readConfig || Number(readConfig.is_active) !== 1 || readConfig.ip_address !== deviceConfig.ip_address || Number(readConfig.port) !== Number(deviceConfig.port) || readConfig.model !== deviceConfig.model) {
+        throw Object.assign(new Error('Device endpoint or activation changed during the read. No fetched logs were imported; review before retrying.'), { statusCode: 409, code: 'DEVICE_OPERATION_CANCELLED' });
+      }
 
       const processStartedAt = Date.now();
       publishOperation(deviceId, {
@@ -727,7 +731,7 @@ async function pullLogsFromDevice(deviceId) {
         error: pullError?.message || restoreError?.message || null,
         fetched: logs.length,
         total: logs.length || null,
-        processed: responsePayload?.records_total || 0,
+        processed: responsePayload?.records_total || pullError?.committedDeviceEvents || 0,
       });
 
       console.info(
