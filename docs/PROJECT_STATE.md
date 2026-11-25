@@ -3383,3 +3383,24 @@ Verified milestone at `8b8ccae` (application code `fd44eec`, later changes are t
 ## 2026-11-25 — Stabilization next milestone: database writer ownership
 
 Keep PR #16 and existing sql.js engine. Add exclusive local writer marker before recovery/load, canonical parent paths and refusal of linked database files; no time/PID-based automatic stale-lock removal. Clean exit releases only the exact owned marker; abnormal exit/failed persistence retains it. Prevent accidental temp truncation with exclusive create; concurrent initialization shares one wrapper. Add real multi-process tests (concurrent writer, clean shutdown/restart, forced termination and hard-link refusal), recovery runbook. All tests pending. No production DB or hardware changes. This is a cooperative atomic filesystem marker, not a kernel-held lock/lease; old AMS binaries and external writers cannot be protected. Native SQLite and classification policies remain evaluation items; no EXE work.
+
+### Verified writer ownership milestone
+
+Windows isolated checkout `E:\AMS-combined-check`, application revision `fa29d97`, Node v22.23.3. Full backend `node --test`: 237/237, no failures/skips (includes three new writer tests). Real HTTP/XLSX acceptance: 24/24, exit 0; mapping validation, 24 synthetic punches, six API/XLSX rows, injected persistence fault and unchanged durable bytes verified again. Concurrent process refusal, concurrent initialization, clean restart, forced kill and retained ownership marker, and hard-linked file refusal exercised in separate Node processes. Recovery runbook: `docs/AMS_DATABASE_RECOVERY.md`. No live database access or deployment. Writer protection is an atomic cooperative marker, not an OS-held lock; forced shutdown may require manual recovery, older/uncooperative writers and network filesystems are not protected. No new frontend source changes; prior built assets served; fresh frontend tests/lint/build not rerun.
+
+### Native SQLite feasibility (evaluation only)
+
+Real Windows Node 22.23.3 `node:sqlite` (SQLite 3.51.3) opened an offline copy of a synthetic sql.js database created using the actual migrations. All 20 original schema-table counts matched (many tables empty), quick_check passed; a synthetic probe table seeded with 1,000 records gained 50 committed rows, rolled-back row did not persist; closing and reopening the native copy with sql.js yielded 1,050 rows and integrity_check ok. 323,584-byte native file; one local sample of 50 individual writes: sql.js snapshot persistence 973 ms, native SQLite DELETE journal/FULL synchronous 592 ms. Native reused a prepared insert while sql.js used its wrapper prepare per write; not a controlled benchmark or production performance guarantee. Native returns null-prototype result objects, number changes and ERR_SQLITE_ERROR for uniqueness failure; installed Node emits experimental warning. No dependencies/engine changes. Before adopting: adapter contract for run/get/all/exec/pragma, error mapping, multi-statement migrations, foreign-key behavior, safe native backup API, transaction semantics, crash tests, actual copy compatibility and performance. Evaluate better-sqlite3 versus built-in SQLite before choosing; do not change live storage without explicit approval.
+
+### Reproduced cross-report classification mismatch
+
+Real migrated disposable SQLite database, 2026-11-16, default 09:00 general shift and 10:00 formatted shift, four synthetic employees. All punches regular. Daily summary / formatted attendance / monthly period service results:
+
+| Synthetic scenario | Daily status / actual hours | Formatted label / adjusted hours | Monthly category |
+|---|---|---|---|
+| 10:00 IN only | present / 0 | Needs review / null | late |
+| 18:00 OUT only | absent / 0 | Needs review / null | unpaid |
+| 10:00 IN, 15:00 OUT | half_day / 5 | Needs review / null | late |
+| 10:00 IN, 11:00 OUT, 12:00 IN, 14:00 OUT | present / 3 | Full day / 3h00 | late |
+
+`attendanceDayService.js` fallback marks any IN present below half-day threshold; `attendancePeriodService.js` passes first_check_in Boolean and lateness, not calculated half-day/completeness, to `classifyDay`; `sandwichSync.js` treats any regular punch date as evidence of presence, including OUT-only. Formatted table uses separate standard shift and four-slot logic. Recommended next milestone: centralize evidence/completeness and actual session duration without changing payroll outcomes first, surface unresolved contradictions, then agree on effective shift, short/partial days, absence vs missing evidence, explicit corrections and half-day deduction policy. Do not silently convert incomplete records to unpaid days. No classification code or company policy changed here.
