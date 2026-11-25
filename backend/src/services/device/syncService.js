@@ -545,6 +545,13 @@ async function pullLogsFromDevice(deviceId) {
 
   return withDeviceLock(deviceId, async () => {
     const lockAcquiredAt = Date.now();
+    const currentDevice = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
+    if (!currentDevice || Number(currentDevice.is_active) !== 1 || currentDevice.ip_address !== deviceConfig.ip_address || Number(currentDevice.port) !== Number(deviceConfig.port)) {
+      const error = Object.assign(new Error('Device settings changed while the pull was queued. Refresh before retrying.'), { code: 'DEVICE_OPERATION_CANCELLED', statusCode: 409 });
+      finishOperation(deviceId, { stage: 'error', message: error.message, error: error.message });
+      throw error;
+    }
+    Object.assign(deviceConfig, currentDevice);
     const timings = {
       queued_ms: lockAcquiredAt - requestStartedAt,
       prepare_ms: 0,
@@ -578,7 +585,7 @@ async function pullLogsFromDevice(deviceId) {
       // A K40 is most reliable when a full-history download is the only
       // terminal command session. Stop realtime/heartbeat traffic first.
       if (stateBeforePull) stopAutoSync(deviceId);
-      if (wasConnected) {
+      if (connectionManager.get(deviceId)) {
         await connectionManager.disconnect(deviceId).catch((error) => {
           console.warn(`[SyncService] Pull preparation disconnect failed device=${deviceId}: ${error.message}`);
         });
@@ -666,7 +673,13 @@ async function pullLogsFromDevice(deviceId) {
     } finally {
       const restoreStartedAt = Date.now();
 
-      if (wasConnected || shouldRestoreAuto || realtimeWasActive) {
+      // Respect a user's Disconnect/deactivation or endpoint change during a long pull.
+      let restoreAllowed = false;
+      try {
+        const latest = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
+        restoreAllowed = !!latest && Number(latest.is_active) === 1 && Number(latest.auto_sync_enabled) === Number(deviceConfig.auto_sync_enabled) && latest.ip_address === deviceConfig.ip_address && Number(latest.port) === Number(deviceConfig.port) && latest.model === deviceConfig.model;
+      } catch (_) { /* Persistence failure: do not reopen a device. */ }
+      if (restoreAllowed && (wasConnected || shouldRestoreAuto || realtimeWasActive)) {
         publishOperation(deviceId, {
           type: 'pull-logs',
           stage: 'restoring',
@@ -739,11 +752,14 @@ const autoSyncIntervals = new Map();
 const syncStateMap = new Map();
 
 
-async function processRealtimeRecord(deviceId, deviceConfig, record) {
+async function processRealtimeRecord(deviceId, deviceConfig, record, syncState, connector) {
   return withDeviceLock(deviceId, async () => {
     const settings = getCachedSettings();
     const timezone = settings.timezone || 'Asia/Kathmandu';
-    const outcome = await syncSingleRecord(record, deviceConfig, timezone, settings);
+    if (!ownsStream(deviceId, syncState, connector)) return;
+    const current = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
+    if (!current || Number(current.is_active) !== 1 || Number(current.auto_sync_enabled) !== 1) return;
+    const outcome = syncSingleRecord(record, current, timezone, settings);
     saveDatabase();
 
     const state = syncStateMap.get(deviceId);
@@ -777,17 +793,27 @@ async function processRealtimeRecord(deviceId, deviceConfig, record) {
   });
 }
 
+function ownsStream(deviceId, syncState, connector) {
+  return !!syncState && !syncState.cancelled && syncStateMap.get(deviceId) === syncState && connectionManager.get(deviceId)?.connector === connector && connectionManager.getStatus(deviceId).online;
+}
+
 async function ensureRealtimeStream(deviceId, deviceConfig, connector, syncState) {
-  if (syncState.realtimeConnector === connector || syncState.realtimeStarting) return;
+  if (!ownsStream(deviceId, syncState, connector) || syncState.realtimeConnector === connector || syncState.realtimeStarting) return;
   syncState.realtimeStarting = true;
 
   try {
     await connector.startRealTimeLogs((record) => {
-      processRealtimeRecord(deviceId, deviceConfig, record).catch((error) => {
+      if (!ownsStream(deviceId, syncState, connector)) return;
+      processRealtimeRecord(deviceId, deviceConfig, record, syncState, connector).catch((error) => {
         console.error(`[SyncService] Realtime record failed device=${deviceId}:`, error.message);
       });
     });
 
+    if (!ownsStream(deviceId, syncState, connector)) {
+      // Do not stop a newer stream on the same connector.
+      if (connectionManager.get(deviceId)?.connector !== connector || !syncStateMap.has(deviceId)) connector.stopRealTimeLogs?.();
+      return;
+    }
     syncState.realtime = true;
     syncState.realtimeConnector = connector;
     syncState.status = 'realtime';
@@ -800,6 +826,7 @@ async function ensureRealtimeStream(deviceId, deviceConfig, connector, syncState
     });
     console.info(`[SyncService] Realtime stream active device=${deviceId}`);
   } catch (error) {
+    if (!ownsStream(deviceId, syncState, connector)) return;
     syncState.realtime = false;
     syncState.realtimeConnector = null;
     if (syncState.status !== 'syncing') syncState.status = 'idle';
@@ -897,7 +924,9 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
       // This prevents two full-history requests from competing on the terminal.
       await withDeviceLock(deviceId, async () => {
         if (syncState.cancelled || syncStateMap.get(deviceId) !== syncState) return;
+        if (!ownsStream(deviceId, syncState, connector)) return;
         const logs = await connector.pullAttendanceLogsFresh();
+        if (!ownsStream(deviceId, syncState, connector)) return;
         const settings2 = getCachedSettings();
         const processed = await processDeviceLogs(logs, deviceConfig, settings2);
 
@@ -929,12 +958,15 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
 
       if (syncState.cancelled || syncStateMap.get(deviceId) !== syncState) return;
       await ensureRealtimeStream(deviceId, deviceConfig, connector, syncState);
-      syncState.status = syncState.realtime ? 'realtime' : 'polling';
+      if (syncState.cancelled || syncStateMap.get(deviceId) !== syncState) return;
+      syncState.status = syncState.realtime && ownsStream(deviceId, syncState, connector) ? 'realtime' : 'polling';
     } catch (err) {
-      syncState.status = syncState.realtime ? 'realtime' : 'error';
+      if (syncState.cancelled || syncStateMap.get(deviceId) !== syncState) return;
+      syncState.status = 'error';
+      syncState.lastDiagnostics = { warning: err.message || 'Device sync failed', committedDeviceEvents: err.committedDeviceEvents || 0 };
       emitEvent('device:status', {
         deviceId,
-        deviceName: db().prepare('SELECT name FROM device_configs WHERE id = ?').get(deviceId)?.name || null,
+        deviceName: connectionManager.get(deviceId)?.config?.name || null,
         status: syncState.status,
         lastSyncAt: syncState.lastSyncAt,
         error: err.message || 'Device sync failed',
@@ -982,8 +1014,8 @@ function getAutoSyncStatus(deviceId) {
     active: true,
     deviceId,
     intervalMs,
-    status: syncState.status,
-    realtime: !!syncState.realtime,
+    status: syncState.status === 'realtime' && !ownsStream(deviceId, syncState, syncState.realtimeConnector) ? 'offline' : syncState.status,
+    realtime: !!syncState.realtime && ownsStream(deviceId, syncState, syncState.realtimeConnector),
     lastSyncAt: syncState.lastSyncAt,
     lastSyncCount: syncState.lastSyncCount,
     lastPollTime: syncState.lastPollTime,

@@ -15,6 +15,7 @@ class ConnectionManager {
     this.io = null;
     this.connections = new Map();
     this.connectPromises = new Map();
+    this.disconnectPromises = new Map();
     this.reconnectHandlers = new Map();
     this.eventListeners = new Set();
     this.shuttingDown = false;
@@ -85,87 +86,80 @@ class ConnectionManager {
     return config;
   }
 
+  _owns(deviceId, entry) {
+    return !this.shuttingDown && this.connections.get(deviceId) === entry && !this.disconnectPromises.has(deviceId);
+  }
+
+  _cancelled() {
+    return Object.assign(new Error('Device connection was cancelled. Refresh its status before connecting again.'), { code: 'DEVICE_CONNECTION_CANCELLED' });
+  }
+
   async connect(deviceId) {
     this._assertActiveDevice(deviceId);
-    if (this.shuttingDown) throw new Error('Server is shutting down');
-    if (this.connectPromises.has(deviceId)) {
-      return this.connectPromises.get(deviceId);
-    }
-    const promise = this._doConnect(deviceId).finally(() => {
-      this.connectPromises.delete(deviceId);
+    if (this.shuttingDown || this.disconnectPromises.has(deviceId)) throw this._cancelled();
+    if (this.connectPromises.has(deviceId)) return this.connectPromises.get(deviceId);
+    if (this.connections.get(deviceId)?.closing) throw this._cancelled();
+    // Defer execution until the in-flight promise is registered.
+    const promise = Promise.resolve().then(() => this._doConnect(deviceId)).finally(() => {
+      if (this.connectPromises.get(deviceId) === promise) this.connectPromises.delete(deviceId);
     });
     this.connectPromises.set(deviceId, promise);
     return promise;
   }
 
   async _doConnect(deviceId) {
+    if (this.shuttingDown || this.disconnectPromises.has(deviceId)) throw this._cancelled();
     const config = this._assertActiveDevice(deviceId);
     const existing = this.connections.get(deviceId);
-    if (existing && existing.status === 'connected' && existing.connector) {
-      return this.getStatus(deviceId);
-    }
-    if (existing) {
-      this._clearTimers(deviceId);
-    }
-
+    if (existing?.status === 'connected' && existing.connector) return this.getStatus(deviceId);
+    if (existing) this._clearTimers(deviceId);
     const entry = {
-      connector: null,
-      config,
-      status: 'connecting',
-      heartbeatTimer: null,
-      reconnectTimer: null,
-      reconnectAttempts: existing?.reconnectAttempts || 0,
-      lastPingAt: null,
-      lastError: null,
-      failedPings: 0,
-      streaming: false,
+      connector: null, config, status: 'connecting', heartbeatTimer: null,
+      reconnectTimer: null, reconnectAttempts: existing?.reconnectAttempts || 0,
+      lastPingAt: null, lastError: null, failedPings: 0, streaming: false,
+      pingInFlight: false, closing: null,
     };
     this.connections.set(deviceId, entry);
-
     this._emit(STATUS_EVENT, { deviceId, deviceName: config.name, status: 'connecting' });
 
     try {
-      const connector = getOrCreateConnector(config);
+      if (!this._owns(deviceId, entry)) throw this._cancelled();
+      entry.connector = getOrCreateConnector(config);
       const runtimeSettings = getCachedSettings();
       const timeout = Math.max(1000, (parseInt(runtimeSettings.connection_timeout_seconds || '8', 10) || 8) * 1000);
-      await connector.connect(timeout, 1);
-      // Deactivation may have occurred while the handshake was in progress.
-      try {
-        this._assertActiveDevice(deviceId);
-      } catch (error) {
-        await connector.disconnect().catch(() => {});
-        throw error;
-      }
-      entry.connector = connector;
+      await entry.connector.connect(timeout, 1);
+      if (!this._owns(deviceId, entry)) throw this._cancelled();
+      const current = this._assertActiveDevice(deviceId);
+      if (current.ip_address !== config.ip_address || Number(current.port) !== Number(config.port) || current.model !== config.model) throw this._cancelled();
       entry.status = 'connected';
       entry.reconnectAttempts = 0;
       entry.lastPingAt = new Date();
-      entry.lastError = null;
-      entry.failedPings = 0;
       this._attachSocketWatchers(deviceId);
       this._startHeartbeat(deviceId);
-      console.info(`[ConnectionManager] Connected device=${deviceId} ${config.name} (${config.ip_address}:${config.port})`);
       this._emit(STATUS_EVENT, { deviceId, deviceName: config.name, status: 'connected' });
       return this.getStatus(deviceId);
     } catch (err) {
-      if (err.code === 'DEVICE_INACTIVE' || err.code === 'DEVICE_NOT_FOUND') {
-        // A deactivation during an async handshake must not schedule a retry.
+      // The handshake owns its connector until it settles. Disconnect waits
+      // for this cleanup before allowing any new connection.
+      this._detachSocketWatchers(entry);
+      if (entry.connector) {
+        try { await entry.connector.disconnect(); } catch (_) {}
+        entry.connector = null;
+      }
+      removeConnector(deviceId, { disconnect: false });
+      if (!this._owns(deviceId, entry)) throw this._cancelled();
+      if (['DEVICE_INACTIVE','DEVICE_NOT_FOUND','DEVICE_CONNECTION_CANCELLED'].includes(err.code)) {
         this._clearTimers(deviceId);
         this.connections.delete(deviceId);
-        removeConnector(deviceId, { disconnect: false });
         this._emit(STATUS_EVENT, { deviceId, deviceName: config.name, status: 'disconnected' });
         throw err;
       }
-      const message = deviceErrorMessage(
-        err,
-        `The biometric device at ${config.ip_address}:${config.port || 4370} did not respond. Confirm it is powered on and reachable from the office PC.`
-      );
+      const message = deviceErrorMessage(err, 'The biometric device did not respond. Confirm power and network reachability.');
       entry.status = 'offline';
       entry.lastError = message;
-      console.warn(`[ConnectionManager] Connect failed device=${deviceId}: ${message}`);
       this._emit(STATUS_EVENT, { deviceId, deviceName: config.name, status: 'offline', error: message });
       this._scheduleReconnect(deviceId);
-      throw new Error(`Connection failed: ${message}`);
+      throw new Error('Connection failed: ' + message);
     }
   }
 
@@ -184,16 +178,27 @@ class ConnectionManager {
   }
 
   async disconnect(deviceId) {
+    if (this.disconnectPromises.has(deviceId)) return this.disconnectPromises.get(deviceId);
     const entry = this.connections.get(deviceId);
-    const name = entry?.config?.name || null;
+    const pending = this.connectPromises.get(deviceId);
     this._clearTimers(deviceId);
     this.connections.delete(deviceId);
-    if (entry?.connector) {
-      try { await entry.connector.disconnect(); } catch (_) {}
-    }
-    removeConnector(deviceId, { disconnect: false });
-    this._emit(STATUS_EVENT, { deviceId, deviceName: name, status: 'disconnected' });
-    console.info(`[ConnectionManager] Disconnected device=${deviceId}`);
+    this._detachSocketWatchers(entry);
+    const closing = Promise.resolve().then(async () => {
+      if (pending) await pending.catch(() => {});
+      if (entry?.closing) await entry.closing;
+      if (entry?.connector) {
+        try { await entry.connector.disconnect(); } catch (_) {}
+        entry.connector = null;
+      }
+      removeConnector(deviceId, { disconnect: false });
+      this._emit(STATUS_EVENT, { deviceId, deviceName: entry?.config?.name || null, status: 'disconnected' });
+      console.info('[ConnectionManager] Disconnected device=' + deviceId);
+    }).finally(() => {
+      if (this.disconnectPromises.get(deviceId) === closing) this.disconnectPromises.delete(deviceId);
+    });
+    this.disconnectPromises.set(deviceId, closing);
+    return closing;
   }
 
   setStreaming(deviceId, streaming) {
@@ -210,7 +215,7 @@ class ConnectionManager {
 
   async shutdown() {
     this.shuttingDown = true;
-    const ids = Array.from(this.connections.keys());
+    const ids = [...new Set([...this.connections.keys(), ...this.connectPromises.keys(), ...this.disconnectPromises.keys()])];
     for (const id of ids) {
       try { await this.disconnect(id); } catch (err) { console.warn(`[ConnectionManager] Shutdown disconnect failed device=${id}:`, err.message); }
     }
@@ -218,87 +223,86 @@ class ConnectionManager {
     console.info('[ConnectionManager] All connections closed');
   }
 
+  _detachSocketWatchers(entry) {
+    if (!entry?.watchers) return;
+    const { socket, onClose, onError } = entry.watchers;
+    socket.removeListener('close', onClose);
+    socket.removeListener('error', onError);
+    entry.watchers = null;
+  }
+
   _attachSocketWatchers(deviceId) {
     const entry = this.connections.get(deviceId);
     const socket = entry?.connector?.getSocket?.();
-    if (!socket || socket.listenerCount('close') > 0) return;
-    const onClose = () => {
-      if (this.shuttingDown) return;
-      const e = this.connections.get(deviceId);
-      if (!e || e.status === 'offline' || e.status === 'reconnecting') return;
-      console.warn(`[ConnectionManager] Socket closed device=${deviceId}, reconnecting...`);
-      this._handleDisconnect(deviceId, 'Socket closed');
+    if (!socket || entry.watchers) return;
+    const current = () => this._owns(deviceId, entry) && entry.status === 'connected';
+    const lost = reason => {
+      if (current()) this._handleDisconnect(deviceId, reason, entry).catch(error => {
+        console.warn('[ConnectionManager] Socket cleanup failed:', error.message);
+      });
     };
-    const onError = (err) => {
-      const e = this.connections.get(deviceId);
-      if (!e || e.status === 'offline' || e.status === 'reconnecting') return;
-      this._handleDisconnect(deviceId, err?.message || 'Socket error');
-    };
+    const onClose = () => lost('Socket closed');
+    const onError = err => lost(err?.message || 'Socket error');
     socket.on('close', onClose);
     socket.on('error', onError);
-    if (!entry._watchers) entry._watchers = [];
-    entry._watchers.push(onClose, onError);
+    entry.watchers = { socket, onClose, onError };
   }
 
   _startHeartbeat(deviceId) {
     const entry = this.connections.get(deviceId);
     if (!entry || entry.heartbeatTimer) return;
-    entry.heartbeatTimer = setInterval(() => this._heartbeat(deviceId), HEARTBEAT_INTERVAL_MS);
+    entry.heartbeatTimer = setInterval(() => this._heartbeat(deviceId, entry).catch(error => console.warn('[ConnectionManager] Heartbeat failed:', error.message)), HEARTBEAT_INTERVAL_MS);
     entry.heartbeatTimer.unref?.();
   }
 
-  async _heartbeat(deviceId) {
-    const entry = this.connections.get(deviceId);
-    if (!entry || entry.status !== 'connected' || !entry.connector) return;
-
-    if (entry.streaming) {
-      const socket = entry.connector.getSocket?.();
+  async _heartbeat(deviceId, entry = this.connections.get(deviceId)) {
+    if (!entry || !this._owns(deviceId, entry) || entry.status !== 'connected' || !entry.connector || entry.pingInFlight) return;
+    entry.pingInFlight = true;
+    try {
+      const socket = entry.streaming ? entry.connector.getSocket?.() : null;
       if (socket) {
         if (socket.readyState !== 'open') {
-          await this._handleDisconnect(deviceId, 'Socket not open during real-time streaming');
-        } else {
-          entry.failedPings = 0;
-          entry.lastPingAt = new Date();
+          await this._handleDisconnect(deviceId, 'Socket not open during real-time streaming', entry);
+          return;
         }
-        return;
+      } else {
+        await entry.connector.ping();
       }
-      // Bridge connectors have no raw ZKTeco socket on the cloud server.
-      // Fall through to the connector ping so bridge availability is still monitored.
-    }
-
-    try {
-      await entry.connector.ping();
+      if (!this._owns(deviceId, entry) || entry.status !== 'connected') return;
       entry.failedPings = 0;
       entry.lastPingAt = new Date();
     } catch (err) {
+      if (!this._owns(deviceId, entry) || entry.status !== 'connected') return;
       entry.failedPings = (entry.failedPings || 0) + 1;
-      console.warn(`[ConnectionManager] Heartbeat ping failed device=${deviceId} (${entry.failedPings}/${MAX_FAILED_PINGS}): ${err.message}`);
       if (entry.failedPings >= MAX_FAILED_PINGS) {
-        await this._handleDisconnect(deviceId, `Heartbeat failed: ${err.message}`);
+        await this._handleDisconnect(deviceId, 'Heartbeat failed: ' + err.message, entry);
       }
-    }
+    } finally { entry.pingInFlight = false; }
   }
 
-  async _handleDisconnect(deviceId, reason) {
-    const entry = this.connections.get(deviceId);
-    if (!entry || this.shuttingDown) return;
+  async _handleDisconnect(deviceId, reason, entry = this.connections.get(deviceId)) {
+    if (!entry || !this._owns(deviceId, entry) || entry.status !== 'connected') return;
     this._clearTimers(deviceId);
+    this._detachSocketWatchers(entry);
     const connector = entry.connector;
     entry.connector = null;
     entry.streaming = false;
     entry.status = 'offline';
     entry.lastError = reason || 'Connection lost';
-    if (connector) {
-      try { await connector.disconnect(); } catch (_) {}
-    }
-    removeConnector(deviceId, { disconnect: false });
+    entry.closing = Promise.resolve().then(async () => {
+      if (connector) { try { await connector.disconnect(); } catch (_) {} }
+      removeConnector(deviceId, { disconnect: false });
+    });
+    await entry.closing;
+    entry.closing = null;
+    if (!this._owns(deviceId, entry)) return;
     this._emit(STATUS_EVENT, { deviceId, deviceName: entry.config?.name || null, status: 'offline', error: entry.lastError });
     this._scheduleReconnect(deviceId);
   }
 
   _scheduleReconnect(deviceId) {
     const entry = this.connections.get(deviceId);
-    if (!entry || entry.reconnectTimer || this.shuttingDown) return;
+    if (!entry || !this._owns(deviceId, entry) || entry.reconnectTimer) return;
     const runtimeSettings = getCachedSettings();
     const maxRetries = Math.max(0, parseInt(runtimeSettings.device_retry_attempts || '2', 10) || 0);
     if (maxRetries === 0 || entry.reconnectAttempts >= maxRetries) {
@@ -319,46 +323,16 @@ class ConnectionManager {
     this._emit(STATUS_EVENT, { deviceId, deviceName: entry.config?.name || null, status: 'reconnecting', attempt: entry.reconnectAttempts, delay });
     entry.reconnectTimer = setTimeout(async () => {
       entry.reconnectTimer = null;
-      const e = this.connections.get(deviceId);
-      if (!e || this.shuttingDown) return;
+      if (!this._owns(deviceId, entry)) return;
       try {
-        // Cancel scheduled reconnects when AMS has since deactivated the device.
-        this._assertActiveDevice(deviceId);
-        const connector = getOrCreateConnector(e.config);
-        const runtimeSettings = getCachedSettings();
-        const timeout = Math.max(1000, (parseInt(runtimeSettings.connection_timeout_seconds || '8', 10) || 8) * 1000);
-        await connector.connect(timeout, 1);
-        try {
-          this._assertActiveDevice(deviceId);
-        } catch (error) {
-          await connector.disconnect().catch(() => {});
-          throw error;
-        }
-        e.connector = connector;
-        e.status = 'connected';
-        e.reconnectAttempts = 0;
-        e.lastPingAt = new Date();
-        e.lastError = null;
-        e.failedPings = 0;
-        this._attachSocketWatchers(deviceId);
-        this._startHeartbeat(deviceId);
-        console.info(`[ConnectionManager] Reconnected device=${deviceId} ${e.config?.name || ''}`);
-        this._emit(STATUS_EVENT, { deviceId, deviceName: e.config?.name || null, status: 'connected' });
-        this._notifyReconnected(deviceId);
-      } catch (err) {
-        const message = deviceErrorMessage(
-          err,
-          `The biometric device at ${e.config?.ip_address}:${e.config?.port || 4370} did not respond.`
-        );
-        e.status = 'offline';
-        e.lastError = message;
-        if (err.code === 'DEVICE_INACTIVE' || err.code === 'DEVICE_NOT_FOUND') {
+        await this.connect(deviceId);
+        if (this.getStatus(deviceId).online && !this.disconnectPromises.has(deviceId)) this._notifyReconnected(deviceId);
+      } catch (error) {
+        // connect() owns failure cleanup and retry scheduling. Do not start
+        // another handshake or resurrect a cancelled connection here.
+        if (this._owns(deviceId, entry) && ['DEVICE_INACTIVE','DEVICE_NOT_FOUND'].includes(error.code)) {
           await this.disconnect(deviceId);
-          return;
         }
-        console.warn(`[ConnectionManager] Reconnect attempt failed device=${deviceId}: ${message}`);
-        this._emit(STATUS_EVENT, { deviceId, deviceName: e.config?.name || null, status: 'offline', error: message });
-        this._scheduleReconnect(deviceId);
       }
     }, delay);
     entry.reconnectTimer.unref?.();
