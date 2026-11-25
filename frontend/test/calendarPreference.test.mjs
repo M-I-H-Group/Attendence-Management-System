@@ -32,9 +32,16 @@ test('changing display calendar derives month labels without rewriting report bo
   assert.deepEqual(range,{from:'2026-10-18',to:'2026-11-16'});
   const source = readFileSync(new URL('../src/pages/MonthlySummary.jsx',import.meta.url),'utf8');
   assert.match(source,/calendarMonthOf\(exportDateFrom, dateSystem\)/);
-  assert.match(source,/\[exportDateFrom, exportDateTo, filterDept\]/);
+  assert.match(source,/\[exportDateFrom, exportDateTo, filterDept, scope, rangeError\]/);
   assert.doesNotMatch(source,/setYear\(|setMonth\(/);
   const topbar = readFileSync(new URL('../src/components/layout/Topbar.jsx',import.meta.url),'utf8');
   assert.match(topbar,/aria-pressed=\{dateSystem === system\}/);
   assert.match(topbar,/setDisplayCalendar\(system\)/);
+});
+
+test('monthly report requests are scoped, cancelled and exports require a matching result', () => {
+  const source = readFileSync(new URL('../src/pages/MonthlySummary.jsx',import.meta.url),'utf8');
+  assert.match(source,/report\?\.scope === scope && !rangeError/);
+  assert.match(source,/active = false; controller\.abort\(\)/);
+  assert.match(source,/disabled=\{!summary \|\| !!error \|\| loading\}/);
 });
