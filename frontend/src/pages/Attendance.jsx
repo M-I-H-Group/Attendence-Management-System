@@ -19,6 +19,7 @@ import AttendanceHistoryPanel from '../features/attendance/AttendanceHistoryPane
 import { getSocket } from '../services/socket';
 import { attendanceSourceLabel, attendanceRangeError } from '../utils/recordsPresentation';
 import { downloadExcelResponse, excelExportError } from '../utils/downloadExcel';
+import { punchSnapshot } from '../utils/editSnapshots';
 
 const ICONS = {
   add: <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>,
@@ -387,7 +388,7 @@ export default function Attendance() {
 
   function startEdit(rec) {
     setEditingId(rec.id);
-    setEditForm({ check_time: formatDateTimeLocal(rec.check_time), check_type: rec.check_type, notes: rec.notes || '', override_reason: '', is_overtime: !!rec.is_overtime });
+    setEditForm({ expected_record: punchSnapshot(rec), check_time: formatDateTimeLocal(rec.check_time), check_type: rec.check_type, notes: rec.notes || '', override_reason: '', is_overtime: !!rec.is_overtime });
   }
 
   function cancelEdit() {
@@ -400,15 +401,15 @@ export default function Attendance() {
     if (!editForm.override_reason.trim()) { setError('Override reason is required for audit trail'); return; }
     setError('');
     try {
-      await api.put(`/attendance/${id}`, { check_time: editForm.check_time, check_type: editForm.check_type, notes: editForm.notes || undefined, override_reason: editForm.override_reason, is_overtime: !!editForm.is_overtime });
+      await api.put(`/attendance/${id}`, { expected_record: editForm.expected_record, check_time: editForm.check_time, check_type: editForm.check_type, notes: editForm.notes, override_reason: editForm.override_reason, is_overtime: !!editForm.is_overtime });
       cancelEdit();
       toast.success('Attendance record updated.');
       reloadData();
-    } catch (err) { setError(err.response?.data?.error || 'Update failed'); }
+    } catch (err) { setError(err.response?.data?.error || 'Update failed'); if (err.response?.status === 409 && err.response?.data?.code?.endsWith('_CONFLICT')) { cancelEdit(); await reloadData(); } }
   }
 
-  function handleDelete(id) {
-    setDeleteDialog({ open: true, id });
+  function handleDelete(record) {
+    setDeleteDialog({ open: true, id: record.id, expected_record: punchSnapshot(record) });
     setDeleteReason('');
   }
 
@@ -416,17 +417,19 @@ export default function Attendance() {
     if (recordsUnsafeToEdit) { setError('Refresh Punch Details before deleting records.'); return; }
     if (!deleteReason.trim()) { setError('Reason is required'); return; }
     try {
-      await api.delete(`/attendance/${deleteDialog.id}`, { data: { override_reason: deleteReason } });
+      await api.delete(`/attendance/${deleteDialog.id}`, { data: { expected_record: deleteDialog.expected_record, override_reason: deleteReason } });
       setDeleteDialog({ open: false, id: null });
       setDeleteReason('');
       toast.success('Attendance record deleted.');
       reloadData();
-    } catch (err) { setError(err.response?.data?.error || 'Delete failed'); }
+    } catch (err) { setError(err.response?.data?.error || 'Delete failed'); if (err.response?.status === 409 && err.response?.data?.code?.endsWith('_CONFLICT')) { setDeleteDialog({ open: false, id: null }); await reloadData(); } }
   }
 
   function handleBulkDelete() {
     if (recordsUnsafeToEdit || selected.size === 0) return;
-    setBulkDeleteDialog({ open: true });
+    const snapshots = records.filter(row => selected.has(row.id)).map(punchSnapshot);
+    if (snapshots.length !== selected.size) { setError('Refresh and select the records again.'); return; }
+    setBulkDeleteDialog({ open: true, snapshots });
     setDeleteReason('');
   }
 
@@ -434,13 +437,13 @@ export default function Attendance() {
     if (recordsUnsafeToEdit) { setError('Refresh Punch Details before deleting records.'); return; }
     if (!deleteReason.trim()) { setError('Reason is required'); return; }
     try {
-      await api.post('/attendance/bulk-delete', { ids: [...selected], override_reason: deleteReason });
+      await api.post('/attendance/bulk-delete', { ids: bulkDeleteDialog.snapshots.map(row => row.id), expected_records: bulkDeleteDialog.snapshots, override_reason: deleteReason });
       setSelected(new Set());
       setBulkDeleteDialog({ open: false });
       setDeleteReason('');
       toast.success('Selected attendance records deleted.');
       reloadData();
-    } catch (err) { setError(err.response?.data?.error || 'Bulk delete failed'); }
+    } catch (err) { setError(err.response?.data?.error || 'Bulk delete failed'); if (err.response?.status === 409 && err.response?.data?.code?.endsWith('_CONFLICT')) { setBulkDeleteDialog({ open: false }); setSelected(new Set()); await reloadData(); } }
   }
 
   async function reloadData() {
@@ -489,7 +492,7 @@ export default function Attendance() {
 
   function openCorrection(emp) {
     if (summaryUnsafeToEdit) return;
-    setCorrectionTarget(emp);
+    setCorrectionTarget({ ...emp, correctionDate: date });
     setCorrectionForm({ status: emp.day_status_correction || '', note: emp.day_status_note || '' });
   }
 
@@ -501,14 +504,15 @@ export default function Attendance() {
     try {
       await api.put('/attendance/day-status', {
         employee_id: correctionTarget.employee_id,
-        date,
+        date: correctionTarget.correctionDate,
+        expected_day_status: { status: correctionTarget.day_status_correction || null, note: correctionTarget.day_status_note || null },
         status: correctionForm.status || undefined,
         note: correctionForm.note || undefined,
       });
       setCorrectionTarget(null);
       toast.success('Day status correction saved.');
       reloadData();
-    } catch (err) { setError(err.response?.data?.error || 'Failed to save day status'); }
+    } catch (err) { setError(err.response?.data?.error || 'Failed to save day status'); if (err.response?.status === 409 && err.response?.data?.code?.endsWith('_CONFLICT')) { setCorrectionTarget(null); await reloadData(); } }
     finally { setSavingCorrection(false); }
   }
 
@@ -1122,7 +1126,7 @@ export default function Attendance() {
       </Modal>
 
       <Modal open={!!correctionTarget} title={`Correct Day Status`}
-        subtitle={correctionTarget ? `${correctionTarget.emp_name} · ${fmtDate(date)}` : ''}
+        subtitle={correctionTarget ? `${correctionTarget.emp_name} · ${fmtDate(correctionTarget.correctionDate)}` : ''}
         onClose={() => setCorrectionTarget(null)}
         footer={
           <>
@@ -1646,7 +1650,7 @@ export default function Attendance() {
                             <td className="td text-right whitespace-nowrap">
                               <button type="button" onClick={() => setHistoryTarget({ mode: 'record', recordId: rec.id })} className="text-indigo-600 hover:underline text-sm font-medium mr-3">History</button>
                               <button onClick={() => startEdit(rec)} disabled={recordsUnsafeToEdit} className="text-blue-600 hover:underline text-sm font-medium mr-3">Edit</button>
-                              <button onClick={() => handleDelete(rec.id)} disabled={recordsUnsafeToEdit} className="text-red-500 hover:underline text-sm font-medium">Delete</button>
+                              <button onClick={() => handleDelete(rec)} disabled={recordsUnsafeToEdit} className="text-red-500 hover:underline text-sm font-medium">Delete</button>
                             </td>
                           </>
                         )}
@@ -1703,7 +1707,7 @@ export default function Attendance() {
         onConfirm={confirmDelete} onCancel={() => setDeleteDialog({ open: false, id: null })}
         showInput inputLabel="Reason for deletion" inputValue={deleteReason} onInputChange={setDeleteReason} inputPlaceholder="Required: why is this being deleted?" inputRequired />
 
-      <ConfirmDialog open={bulkDeleteDialog.open} title={`Delete ${selected.size} Records`} message="All selected records will be deleted and logged in the audit trail." confirmLabel={`Delete ${selected.size} Records`} confirmColor="red"
+      <ConfirmDialog open={bulkDeleteDialog.open} title={`Delete ${bulkDeleteDialog.snapshots?.length || 0} Records`} message="All selected records will be deleted and logged in the audit trail." confirmLabel={`Delete ${bulkDeleteDialog.snapshots?.length || 0} Records`} confirmColor="red"
         onConfirm={confirmBulkDelete} onCancel={() => setBulkDeleteDialog({ open: false })}
         showInput inputLabel="Reason for bulk deletion" inputValue={deleteReason} onInputChange={setDeleteReason} inputPlaceholder="Required: reason for bulk delete" inputRequired />
     </div>

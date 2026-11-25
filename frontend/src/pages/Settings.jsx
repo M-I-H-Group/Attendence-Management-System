@@ -11,6 +11,7 @@ import { useDateSystem } from '../context/DateSystemContext';
 import { useToast } from '../context/ToastContext';
 import RemoteAccessSettings from '../features/devices/RemoteAccessSettings';
 import DateConverter from '../features/settings/DateConverter';
+import { settingsPatch } from '../utils/editSnapshots';
 
 const WEEKDAYS = [
   { label: 'Sun', value: 0 },
@@ -178,7 +179,7 @@ export default function Settings() {
     setError('');
 
     try {
-      const res = await api.put('/settings', settings);
+      const res = await api.put('/settings', settingsPatch(settings, savedSettings));
       const nextSettings = res.data.settings || settings;
       setSettings(nextSettings);
       setSavedSettings(nextSettings);

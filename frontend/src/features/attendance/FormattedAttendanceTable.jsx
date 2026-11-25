@@ -12,6 +12,7 @@ import { Input, Select, Textarea } from '../../components/ui/Input';
 import EmptyState from '../../components/ui/EmptyState';
 import { LoadingScreen } from '../../components/ui/Spinner';
 import { useToast } from '../../context/ToastContext';
+import { punchSnapshot } from '../../utils/editSnapshots';
 
 const SLOT_META = {
   check_in: { label: 'CHECK-IN', type: 'IN', optionKey: 'in' },
@@ -512,9 +513,10 @@ export default function FormattedAttendanceTable({
     setSavingPunch(true);
     try {
       await api.put(`/attendance/${editingPunch.id}`, {
+        expected_record: punchSnapshot(editingPunch),
         check_time: `${editForm.date} ${editForm.time}:00`,
         check_type: editForm.check_type,
-        notes: editForm.notes || undefined,
+        notes: editForm.notes,
         is_overtime: false,
         override_reason: editReason.trim(),
       });
@@ -532,6 +534,10 @@ export default function FormattedAttendanceTable({
       setManageRow(fresh.data.records?.[0] || null);
     } catch (error) {
       toast.error(error.response?.data?.error || 'Could not update attendance punch.');
+      if (error.response?.data?.code === 'ATTENDANCE_RECORD_CONFLICT') {
+        setEditingPunch(null); setConfirmPunchDeletion(false); setManageRow(null);
+        await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
+      }
     } finally {
       setSavingPunch(false);
     }
@@ -542,7 +548,7 @@ export default function FormattedAttendanceTable({
     setSavingPunch(true);
     try {
       await api.delete(`/attendance/${editingPunch.id}`, {
-        data: { override_reason: deleteReason.trim() },
+        data: { expected_record: punchSnapshot(editingPunch), override_reason: deleteReason.trim() },
       });
       setEditingPunch(null);
       setConfirmPunchDeletion(false);
@@ -552,6 +558,10 @@ export default function FormattedAttendanceTable({
       setManageRow(null);
     } catch (error) {
       toast.error(error.response?.data?.error || 'Could not delete attendance punch.');
+      if (error.response?.data?.code === 'ATTENDANCE_RECORD_CONFLICT') {
+        setEditingPunch(null); setConfirmPunchDeletion(false); setManageRow(null);
+        await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
+      }
     } finally {
       setSavingPunch(false);
     }

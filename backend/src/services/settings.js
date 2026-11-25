@@ -71,14 +71,14 @@ const DEFAULT_SETTINGS = {
   attendance_rate_good: '75',
 };
 
-function loadSettings() {
+function loadSettings({ strict = false } = {}) {
   const fresh = { ...DEFAULT_SETTINGS };
   try {
     const rows = db().prepare('SELECT setting_key, setting_value FROM system_settings').all();
     for (const row of rows) {
       fresh[row.setting_key] = row.setting_value;
     }
-  } catch { /* fall back to defaults */ }
+  } catch (error) { if (strict) throw error; /* legacy internal fallback */ }
   settingsCache.set('main', { data: fresh, loadedAt: Date.now() });
   return fresh;
 }
