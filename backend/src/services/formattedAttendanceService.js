@@ -170,7 +170,7 @@ function coerceSelection(value) {
   if (value == null || value === '' || value === '__auto__' || value === 'auto' || String(value) === '-1') return -1;
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < -1) {
-    throw new Error('Attendance slot selection must be Auto, 0, or a valid record id.');
+    throw Object.assign(new Error('Attendance slot selection must be Auto, 0, or a valid record id.'), { statusCode: 400 });
   }
   return parsed;
 }
@@ -337,6 +337,28 @@ function fetchAttendanceRecords({ from, to, employeeId, departmentId }) {
   return db().prepare(sql).all(...params);
 }
 
+// Validate the resolved slots (including Auto), not merely the submitted IDs.
+function validateResolvedSlots(selectedRecords) {
+  const errors = [];
+  const seen = new Set();
+  let previous = null;
+  for (const [slot] of SLOT_DEFS) {
+    const record = selectedRecords[slot];
+    if (!record) continue;
+    const id = Number(record.id);
+    const timestamp = String(record.check_time || '').replace('T', ' ');
+    const validTime = /^\d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(timestamp);
+    let reason = null;
+    if (seen.has(id)) reason = 'A punch cannot be reused in multiple attendance slots.';
+    else if (!validTime) reason = 'Selected punch has an invalid timestamp.';
+    else if (previous !== null && timestamp <= previous) reason = 'Selected punches must be in strictly increasing chronological order.';
+    if (reason) errors.push({ timestamp: record.check_time, type: 'selection', reason, slot });
+    seen.add(id);
+    if (validTime) previous = timestamp;
+  }
+  return errors;
+}
+
 function buildFormattedRecord(records, selection, settings) {
   if (!records.length) return null;
   const first = records[0];
@@ -386,6 +408,8 @@ function buildFormattedRecord(records, selection, settings) {
     selectedSlots[slot] = selected ? Number(selected.id) : 0;
   }
 
+  selectionExceptions.push(...validateResolvedSlots(selectedRecords));
+
   const checkIn = selectedRecords.check_in?.check_time || null;
   const out1 = selectedRecords.out1?.check_time || null;
   const in2 = selectedRecords.in2?.check_time || null;
@@ -400,7 +424,10 @@ function buildFormattedRecord(records, selection, settings) {
   let calc = emptyCalc();
   let incomplete = true;
 
-  if (allZero) {
+  if (selectionExceptions.length) {
+    // Existing invalid mappings remain visible and editable, but never count
+    // as completed or contribute to working-hour totals.
+  } else if (allZero) {
     attendanceMode = 'absent';
     incomplete = false;
     calc = { ...emptyCalc(), working_hour_excl: fmtDuration(0), working_hour_incl: fmtDuration(0) };
@@ -430,7 +457,7 @@ function buildFormattedRecord(records, selection, settings) {
   }
 
   const { date_bs: bsDate, day } = calendarFields(date);
-  const exceptions = (manual ? selectionExceptions : autoResult.exceptions).map((exception) => ({
+  const exceptions = [...autoResult.exceptions, ...selectionExceptions].map((exception) => ({
     ...exception,
     employee_id: Number(first.employee_id),
     emp_code: first.emp_code,
@@ -457,6 +484,7 @@ function buildFormattedRecord(records, selection, settings) {
     incomplete,
     attendance_fraction: attendanceFraction,
     attendance_mode: attendanceMode,
+    mapping_errors: selectionExceptions.map((exception) => exception.reason),
     selection_manual: manual,
     selection_values: selectionValues,
     selected_slots: selectedSlots,
@@ -640,6 +668,9 @@ function validateFormattedRange(from, to) {
 // An open business day is not an attendance exception. The actual punch
 // completeness remains unchanged for totals and later reconciliation.
 function classifyFormattedReview(record, businessToday) {
+  if (record.mapping_errors?.length) {
+    return { ...record, needs_review: true, in_progress: false, upcoming: false, selection_note: 'Needs review' };
+  }
   if (!record.incomplete) {
     return { ...record, needs_review: false, in_progress: false, upcoming: false };
   }
@@ -789,6 +820,14 @@ function saveFormattedSelection({ employeeId, date, values, actor = null }) {
     normalized[slot] = value;
   }
 
+  const candidate = Object.fromEntries(SLOT_DEFS.map(([slot]) => [slot + '_record_id', normalized[slot]]));
+  const preview = buildFormattedRecord(dayRecords, candidate, getCachedSettings());
+  // Permit a complete reset to Auto even if the underlying device punches
+  // themselves need review. Never block recovery from an invalid saved mapping.
+  if (!SLOT_DEFS.every(([slot]) => normalized[slot] === -1) && preview.mapping_errors.length) {
+    throw Object.assign(new Error(preview.mapping_errors[0]), { statusCode: 400 });
+  }
+
   const before = db().prepare('SELECT * FROM attendance_slot_selections WHERE employee_id = ? AND date = ?').get(employeeId, date) || null;
   const beforeValues = before ? {
     check_in: Number(before.check_in_record_id),
@@ -843,6 +882,7 @@ function saveFormattedSelection({ employeeId, date, values, actor = null }) {
 
 module.exports = {
   SLOT_DEFS,
+  buildFormattedRecord,
   fmtDuration,
   cleanPunches,
   calculateDiffs,

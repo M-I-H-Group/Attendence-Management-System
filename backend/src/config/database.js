@@ -24,13 +24,14 @@ function writeDurableFile(filePath, buffer) {
 function recoverDatabaseFile() {
   if (fs.existsSync(dbPath)) return;
 
-  if (fs.existsSync(tempDbPath)) {
-    fs.renameSync(tempDbPath, dbPath);
+  // A leftover .tmp may represent an interrupted/unacknowledged commit.
+  // Prefer the last known durable version; never silently promote a temp file.
+  if (fs.existsSync(backupDbPath)) {
+    fs.copyFileSync(backupDbPath, dbPath, fs.constants.COPYFILE_EXCL);
     return;
   }
-
-  if (fs.existsSync(backupDbPath)) {
-    fs.copyFileSync(backupDbPath, dbPath);
+  if (fs.existsSync(tempDbPath)) {
+    throw new Error('Database recovery required: only an unverified temporary database exists. Preserve it and inspect before startup.');
   }
 }
 
@@ -52,10 +53,25 @@ function replaceDatabaseFile(buffer) {
 
 // Wrapper around sql.js that provides a better-sqlite3 compatible API
 class DatabaseWrapper {
-  constructor(sqlDb) {
+  constructor(sqlDb, persist = replaceDatabaseFile) {
     this._db = sqlDb;
+    this._persist = persist;
     this._dirty = false;
     this._transactionDepth = 0;
+    this._dirtyBeforeTransaction = false;
+    this._persistenceFailed = false;
+  }
+
+  assertAvailable() {
+    if (this._persistenceFailed) {
+      throw Object.assign(new Error('Database persistence failed. AMS is unavailable until recovery; do not retry the operation.'), {
+        code: 'AMS_DATABASE_UNAVAILABLE', statusCode: 503,
+      });
+    }
+  }
+
+  isAvailable() {
+    return !this._persistenceFailed;
   }
 
   _persistIfCommitted() {
@@ -65,32 +81,33 @@ class DatabaseWrapper {
   prepare(sql) {
     return {
       all: (...params) => {
+        this.assertAvailable();
+        const stmt = this._db.prepare(sql);
         try {
-          const stmt = this._db.prepare(sql);
           if (params.length > 0) stmt.bind(params);
           const rows = [];
           while (stmt.step()) {
             rows.push(stmt.getAsObject());
           }
-          stmt.free();
           return rows;
-        } catch (err) {
-          throw err;
+        } finally {
+          stmt.free();
         }
       },
       get: (...params) => {
+        this.assertAvailable();
+        const stmt = this._db.prepare(sql);
         try {
-          const stmt = this._db.prepare(sql);
           if (params.length > 0) stmt.bind(params);
           let row = null;
           if (stmt.step()) row = stmt.getAsObject();
-          stmt.free();
           return row || undefined;
-        } catch (err) {
-          throw err;
+        } finally {
+          stmt.free();
         }
       },
       run: (...params) => {
+        this.assertAvailable();
         try {
           this._db.run(sql, params);
           const changes = this._db.getRowsModified();
@@ -113,6 +130,7 @@ class DatabaseWrapper {
   }
 
   exec(sql) {
+    this.assertAvailable();
     const statement = String(sql || '').trim();
     const isBegin = /^BEGIN(?:\s|;|$)/i.test(statement);
     const isCommit = /^COMMIT(?:\s|;|$)/i.test(statement);
@@ -121,15 +139,14 @@ class DatabaseWrapper {
     this._db.run(sql);
 
     if (isBegin) {
+      this._dirtyBeforeTransaction = this._dirty;
       this._transactionDepth += 1;
       return;
     }
 
     if (isRollback) {
       this._transactionDepth = Math.max(0, this._transactionDepth - 1);
-      // Rollback reverts all in-transaction changes; nothing new to persist.
-      // Pre-existing dirty state (from before BEGIN) is still picked up by
-      // the autosave timer, so we don't touch _dirty here.
+      this._dirty = this._dirtyBeforeTransaction;
       return;
     }
 
@@ -145,20 +162,30 @@ class DatabaseWrapper {
   }
 
   pragma(str) {
+    this.assertAvailable();
     try {
       this._db.run(`PRAGMA ${str}`);
     } catch (_) {}
   }
 
   save() {
-    if (!this._dirty) return;
-    const data = this._db.export();
-    const buffer = Buffer.from(data);
-    replaceDatabaseFile(buffer);
-    this._dirty = false;
+    this.assertAvailable();
+    // Never export a database while a transaction is open.
+    if (!this._dirty || this._transactionDepth > 0) return;
+    try {
+      this._persist(Buffer.from(this._db.export()));
+      this._dirty = false;
+    } catch (cause) {
+      // SQL may already be committed in memory. Retrying automatically could
+      // persist an operation that the caller was told failed. Fail closed.
+      this._persistenceFailed = true;
+      console.error('AMS database persistence failed; stop and inspect database files before restarting.', cause.message);
+      this.assertAvailable();
+    }
   }
 
   getRowsModified() {
+    this.assertAvailable();
     return this._db.getRowsModified();
   }
 }
@@ -169,7 +196,10 @@ let autosaveTimer = null;
 function startAutosaveTimer() {
   if (autosaveTimer) return;
   autosaveTimer = setInterval(() => {
-    if (wrapper) wrapper.save();
+    if (!wrapper?.isAvailable()) return;
+    try { wrapper.save(); } catch (_) {
+      // save() latches the failure; do not crash or retry an uncertain commit.
+    }
   }, 3000);
 
   // Autosave is a background safety net. It must never keep a CLI process,
@@ -215,8 +245,15 @@ function testConnection() {
   }
 }
 
-process.on('exit', () => { if (wrapper) wrapper.save(); });
-process.on('SIGINT', () => { if (wrapper) wrapper.save(); process.exit(0); });
-process.on('SIGTERM', () => { if (wrapper) wrapper.save(); process.exit(0); });
+function isDatabaseAvailable() {
+  return !!wrapper?.isAvailable();
+}
 
-module.exports = { initDatabase, getDb, saveDatabase, testConnection, getDatabasePath: () => dbPath };
+// The HTTP server owns graceful signal handling. Committed writes are already
+// persisted synchronously; never flush an open/failed transaction at exit.
+process.on('exit', () => {
+  if (!isDatabaseAvailable()) return;
+  try { wrapper.save(); } catch (_) { process.exitCode = 1; }
+});
+
+module.exports = { initDatabase, getDb, saveDatabase, testConnection, isDatabaseAvailable, getDatabasePath: () => dbPath, DatabaseWrapper };

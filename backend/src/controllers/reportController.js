@@ -229,11 +229,7 @@ async function getMonthlySummary(req, res) {
     }
 
     const rangeCheck = validateReportRange(startDate, endDate);
-    if (!rangeCheck.valid) return res.status(400).json({
-      error: all === '1'
-        ? `All dates covers ${effectiveStartDate} to ${effectiveEndDate}. ${rangeCheck.error} Select a custom date range to export older history in parts.`
-        : rangeCheck.error,
-    });
+    if (!rangeCheck.valid) return res.status(400).json({ error: rangeCheck.error });
     const volumeCheck = validateReportVolume(startDate, endDate, { department_id });
     if (!volumeCheck.valid) return res.status(413).json({ error: volumeCheck.error });
 
