@@ -145,6 +145,30 @@ try {
     console.log('VERIFIED API '+ad+' '+bs+' '+day+' '+row.working_hour_excl);
   }
   check('All six API date triples, four-punch statuses and durations match',true);
+  const dayRow = formatted.data.records.find(row => row.date === '2026-10-18');
+  const slots = dayRow.selected_slots;
+  const mapping = { employee_id: employeeId, date: dayRow.date, ...slots };
+  for (const invalidMapping of [
+    { ...mapping, in2: slots.check_in },
+    { ...mapping, check_in: slots.in2, out1: slots.out2, in2: slots.check_in, out2: slots.out1 },
+    { ...mapping, check_in: slots.in2, in2: 0, out2: 0 },
+    { ...mapping, check_in: -1, in2: slots.check_in },
+  ]) {
+    const rejected = await call('PUT','/api/attendance/formatted/selection',invalidMapping);
+    assert.equal(rejected.status,400,JSON.stringify(rejected.data));
+  }
+  const unchanged=await call('GET','/api/attendance/formatted?from=2026-10-18&to=2026-10-18&employee_id='+employeeId);
+  assert.deepEqual(unchanged.data.records[0].selected_slots,slots);
+  assert.equal(unchanged.data.records[0].selection_manual,false);
+  check('Invalid manual and mixed Auto mappings rejected without altering saved punches or mappings',true);
+  const goodMapping=await call('PUT','/api/attendance/formatted/selection',mapping);
+  assert.equal(goodMapping.status,200,JSON.stringify(goodMapping.data));
+  const reset=await call('PUT','/api/attendance/formatted/selection',{employee_id:employeeId,date:dayRow.date,check_in:-1,out1:-1,in2:-1,out2:-1});
+  assert.equal(reset.status,200,JSON.stringify(reset.data));
+  assert.equal(reset.data.record.selection_manual,false);
+  check('Valid mapping and reset to Auto succeed',true);
+  const badMonthly=await call('GET','/api/reports/monthly-summary?startDate=2026-02-30&endDate=2026-03-01');
+  check('Invalid monthly range returns HTTP 400',badMonthly.status===400);
   const monthly=await call('GET','/api/reports/monthly-summary?year=2083&month=8');
   // Current/future periods are clipped to organization today.
   const today = require(join(repo,'backend','src','services','settings.js')).todayInTimezone(settings.data.settings.timezone);

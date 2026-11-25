@@ -22,16 +22,14 @@ function writeDurableFile(filePath, buffer) {
 }
 
 function recoverDatabaseFile() {
+  // Preserve ambiguous commit evidence even when a primary file exists.
+  // Do not let the next successful write truncate an interrupted .tmp.
+  if (fs.existsSync(tempDbPath)) {
+    throw new Error('Database recovery required: interrupted temporary database exists. Preserve primary, backup and temp files and inspect before startup.');
+  }
   if (fs.existsSync(dbPath)) return;
-
-  // A leftover .tmp may represent an interrupted/unacknowledged commit.
-  // Prefer the last known durable version; never silently promote a temp file.
   if (fs.existsSync(backupDbPath)) {
     fs.copyFileSync(backupDbPath, dbPath, fs.constants.COPYFILE_EXCL);
-    return;
-  }
-  if (fs.existsSync(tempDbPath)) {
-    throw new Error('Database recovery required: only an unverified temporary database exists. Preserve it and inspect before startup.');
   }
 }
 
@@ -214,6 +212,15 @@ async function initDatabase() {
   if (fs.existsSync(dbPath)) {
     const fileBuffer = fs.readFileSync(dbPath);
     sqlDb = new SQL.Database(fileBuffer);
+    try {
+      const check = sqlDb.exec('PRAGMA quick_check');
+      if (check.length !== 1 || check[0].values.length !== 1 || check[0].values[0][0] !== 'ok') {
+        throw new Error('Database integrity check failed; preserve database files and recover from a verified backup.');
+      }
+    } catch (error) {
+      sqlDb.close();
+      throw error;
+    }
   } else {
     sqlDb = new SQL.Database();
   }
