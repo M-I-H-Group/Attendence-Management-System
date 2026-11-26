@@ -20,7 +20,7 @@ const TITLES = {
 };
 
 export default function Topbar({ onToggleSidebar }) {
-  const { fmtDate } = useDateSystem();
+  const { fmtDate, dateSystem, setDisplayCalendar } = useDateSystem();
   const { user, logout } = useAuth();
   const location = useLocation();
   const [devices, setDevices] = useState({});
@@ -93,7 +93,17 @@ export default function Topbar({ onToggleSidebar }) {
           </div>
         )}
 
-        <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-500">
+        <div role="group" aria-label="Display calendar for this browser" className="flex shrink-0 items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+          {['AD', 'BS'].map(system => (
+            <button key={system} type="button" aria-pressed={dateSystem === system}
+              title={system === 'AD' ? 'English calendar (AD)' : 'Nepali calendar (BS)'}
+              onClick={() => setDisplayCalendar(system)}
+              className={`rounded-md px-2 py-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${dateSystem === system ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-900'}`}>
+              {system}
+            </button>
+          ))}
+        </div>
+        <div className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-500 xl:flex">
           <svg className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
           </svg>

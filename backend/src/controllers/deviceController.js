@@ -278,7 +278,7 @@ async function pullLogsFromDevice(req, res) {
     res.json({ message: 'Logs pulled from device', ...result, result });
   } catch (error) {
     console.error('Pull logs error:', error);
-    res.status(502).json({ error: error.message || 'Unable to read attendance logs from the device.' });
+    res.status(error.statusCode || 502).json({ error: error.message || 'Unable to read attendance logs from the device.', ...(error.committedDeviceEvents !== undefined ? { committed_device_events: error.committedDeviceEvents, partial: error.committedDeviceEvents > 0 } : {}) });
   }
 }
 
@@ -296,7 +296,7 @@ async function syncLogsToDatabase(req, res) {
     res.json({ message: 'Logs synced to database', ...result, result });
   } catch (error) {
     console.error('Sync logs error:', error);
-    res.status(502).json({ error: error.message || 'Unable to synchronize attendance logs from the device.' });
+    res.status(error.statusCode || 502).json({ error: error.message || 'Unable to synchronize attendance logs from the device.', ...(error.committedDeviceEvents !== undefined ? { committed_device_events: error.committedDeviceEvents, partial: error.committedDeviceEvents > 0 } : {}) });
   }
 }
 

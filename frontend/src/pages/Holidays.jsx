@@ -76,8 +76,7 @@ export default function Holidays() {
 
   function formatDate(d) {
     if (!d) return '---';
-    if (isBs) return fmtDateShortDisp(d);
-    return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    return fmtDateShortDisp(d);
   }
 
   const upcoming = holidays.filter(h => new Date(h.date) >= new Date(new Date().setHours(0, 0, 0, 0)));

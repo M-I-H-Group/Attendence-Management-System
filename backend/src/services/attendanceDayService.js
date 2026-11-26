@@ -9,6 +9,7 @@ const {
 const { classifyPunctuality } = require('./punctuality');
 const { pairPunchSessions, normalizePunchSequence } = require('./punchSession');
 const { isHolidayDate } = require('./holidayCalendar');
+const { assessRegularPunches, regularRecordsFromDailyRow } = require('./attendanceEvidence');
 
 function db() {
   return getDb();
@@ -78,7 +79,20 @@ async function buildDaySummary(targetDate, department_id) {
     .all(targetDate);
   const dayStatusByEmp = new Map(dayStatusRows.map((row) => [row.employee_id, row]));
 
-  const summary = rows.map((row) => {
+  const summary = rows.map((rawRow) => {
+    const manualStatus = dayStatusByEmp.get(rawRow.employee_id);
+    const correctionStatus = manualStatus ? manualStatus.status : null;
+    const shift = getEmployeeShift(rawRow, globalSettings);
+    const minGapMs = getDuplicatePunchGapMs(globalSettings);
+    const row = {
+      ...rawRow,
+      // Preserve the documented correction contract for period classification.
+      day_status_correction: correctionStatus,
+      day_status_note: manualStatus?.note || null,
+      expected_half_day_hours: shift.working_hours_half_day || parseFloat(globalSettings.working_hours_half_day) || 4,
+      // Compute before absence/holiday branches hide incomplete raw punches.
+      regular_evidence: assessRegularPunches(regularRecordsFromDailyRow(rawRow), { date: targetDate, minGapMs }),
+    };
     const joinStr = employeeJoinStr(row);
     if (joinStr && targetDate < joinStr) {
       return {
@@ -97,9 +111,6 @@ async function buildDaySummary(targetDate, department_id) {
       };
     }
 
-    const shift = getEmployeeShift(row, globalSettings);
-    const manualStatus = dayStatusByEmp.get(row.employee_id);
-    const correctionStatus = manualStatus ? manualStatus.status : null;
     const hasCheckedIn = !!row.first_check_in;
     const isAbsent = !hasCheckedIn && !manualStatus;
 
@@ -157,7 +168,6 @@ async function buildDaySummary(targetDate, department_id) {
     }
 
     const dayStatus = manualStatus ? manualStatus.status : 'present';
-    const minGapMs = getDuplicatePunchGapMs(globalSettings);
     const normalized = normalizePunchSequence({
       checkIns: parseCsvDates(row.check_ins),
       checkOuts: parseCsvDates(row.check_outs),

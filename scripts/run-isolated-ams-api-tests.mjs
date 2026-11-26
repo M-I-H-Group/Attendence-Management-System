@@ -203,9 +203,12 @@ try {
   if (runtime) {
     try {
       const connectionManager = require(join(repo, 'backend', 'src', 'services', 'device', 'connectionManager.js'));
+      const syncService = require(join(repo, 'backend', 'src', 'services', 'device', 'syncService.js'));
+      await syncService.shutdown();
       await connectionManager.shutdown();
     } catch (error) {
       console.warn('Mock connection cleanup:', error.message);
+      process.exitCode = 1;
     }
     if (runtime.server?.listening) {
       await Promise.race([

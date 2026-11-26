@@ -124,9 +124,9 @@ function remove(id) {
   db().prepare('DELETE FROM attendance_records WHERE id = ?').run(id);
 }
 
-function findExactDuplicate(employee_id, check_time, check_type, excludeId = null) {
-  let sql = 'SELECT id FROM attendance_records WHERE employee_id = ? AND check_time = ? AND check_type = ?';
-  const params = [employee_id, check_time, check_type];
+function findExactDuplicate(employee_id, check_time, check_type, excludeId = null, isOvertime = 0) {
+  let sql = 'SELECT id FROM attendance_records WHERE employee_id = ? AND check_time = ? AND check_type = ? AND is_overtime = ?';
+  const params = [employee_id, check_time, check_type, isOvertime ? 1 : 0];
   if (excludeId) { sql += ' AND id <> ?'; params.push(excludeId); }
   sql += ' LIMIT 1';
   return db().prepare(sql).get(...params) || null;
@@ -149,10 +149,11 @@ function findExistingKeys(chunks, includeOvertime = false) {
   return existingKeys;
 }
 
-function findNearDuplicate(employee_id, check_type, windowStart, checkTime) {
+function findNearDuplicate(employee_id, check_type, windowStart, checkTime, isOvertime = 0) {
   return db().prepare(
-    `SELECT id FROM attendance_records WHERE employee_id = ? AND check_type = ? AND check_time >= ? AND check_time <= ? LIMIT 1`
-  ).get(employee_id, check_type, windowStart, checkTime) || null;
+    `SELECT id FROM attendance_records WHERE employee_id = ? AND check_type = ? AND is_overtime = ?
+      AND check_time >= ? AND check_time <= ? ORDER BY check_time DESC, id DESC LIMIT 1`
+  ).get(employee_id, check_type, isOvertime ? 1 : 0, windowStart, checkTime) || null;
 }
 
 function bulkInsertManual(rows, notes, onInserted = null) {

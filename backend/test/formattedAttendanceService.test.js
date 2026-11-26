@@ -369,3 +369,32 @@ test('formatted date ranges reject impossible Gregorian dates', () => {
   assert.equal(validateFormattedRange('2026-02-28', '2026-02-30').valid, false);
   assert.equal(validateFormattedRange('2028-02-29', '2028-03-01').valid, true);
 });
+
+test('resolved slots reject duplicate, reversed and zero-length mappings without hiding original evidence', () => {
+  const { buildFormattedRecord } = require('../src/services/formattedAttendanceService');
+  const records = [
+    punch(1, '2026-10-18 10:00:00', 'check_in'),
+    punch(2, '2026-10-18 13:00:00', 'check_out'),
+    punch(3, '2026-10-18 13:30:00', 'check_in'),
+    punch(4, '2026-10-18 18:00:00', 'check_out'),
+    punch(5, '2026-10-18 19:00:00', 'check_out'),
+  ].map(record => ({ ...record, employee_id: 1 }));
+  const selection = ids => Object.fromEntries(['check_in','out1','in2','out2'].map((slot,i) => [slot + '_record_id', ids[i]]));
+  const valid = buildFormattedRecord(records, selection([1,2,3,4]), {});
+  assert.equal(valid.attendance_mode, 'full_day');
+  assert.equal(valid.working_hour_excl, '7h 30m');
+  assert.ok(valid.exceptions.some(exception => exception.slot === 'overflow'));
+  for (const ids of [[1,2,1,2],[3,4,1,2],[1,2,1,4],[3,2,0,0],[1,-1,1,-1]]) {
+    const result = buildFormattedRecord(records, selection(ids), {});
+    assert.equal(result.incomplete, true, ids.join(','));
+    assert.equal(result.attendance_fraction, 0);
+    assert.equal(result.working_hour_excl, null);
+    assert.ok(result.mapping_errors.length);
+    assert.equal(classifyFormattedReview(result, '2026-10-18').needs_review, true);
+  }
+  const sameSecond = records.slice(0,4).map(record => ({ ...record }));
+  sameSecond[2].check_time = sameSecond[1].check_time;
+  assert.equal(buildFormattedRecord(sameSecond, selection([1,2,3,4]), {}).incomplete, true);
+  assert.equal(buildFormattedRecord(records, selection([1,2,0,0]), {}).attendance_fraction, 0.5);
+  assert.equal(buildFormattedRecord(records, selection([0,0,0,0]), {}).attendance_mode, 'absent');
+});

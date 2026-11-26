@@ -27,3 +27,6 @@ desktop/runtime/
 desktop/.devdata/
 relay/data/
 .local/
+
+# AMS local database writer ownership marker
+*.writer.lock

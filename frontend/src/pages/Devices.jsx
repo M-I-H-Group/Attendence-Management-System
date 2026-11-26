@@ -17,7 +17,7 @@ import { useToast } from '../context/ToastContext';
 import DeviceUsersPanel from '../features/devices/DeviceUsersPanel';
 import DeviceOverviewPanel from '../features/devices/DeviceOverviewPanel';
 import RemoteGatewaysPanel from '../features/devices/RemoteGatewaysPanel';
-import { deviceConnectionDisplay } from '../features/devices/deviceConnectionDisplay';
+import { deviceConnectionDisplay, applyDeviceStatusEvent } from '../features/devices/deviceConnectionDisplay';
 
 const SYNC_BADGE = {
   realtime: { variant: 'green', dot: true, label: 'Real-time' },
@@ -136,21 +136,8 @@ export default function Devices() {
     if (!socket) return;
 
     function onDeviceStatus(data) {
-      const connected = data.status !== 'disconnected' && data.status !== 'offline' && data.status !== 'reconnecting';
-      const update = (device) => ({
-        ...device,
-        is_online: connected,
-        connection_status: data.status,
-        sync_status: {
-          ...device.sync_status,
-          status: data.status,
-          lastSyncAt: data.lastSyncAt ?? device.sync_status?.lastSyncAt,
-          lastSyncCount: data.lastSyncCount ?? device.sync_status?.lastSyncCount ?? 0,
-          lastError: data.error || null,
-        },
-      });
-      setDevices(prev => prev.map(d => Number(d.id) === Number(data.deviceId) ? update(d) : d));
-      setActiveDevice(prev => prev && Number(prev.id) === Number(data.deviceId) ? update(prev) : prev);
+      setDevices(prev => prev.map(device => applyDeviceStatusEvent(device, data)));
+      setActiveDevice(prev => applyDeviceStatusEvent(prev, data));
     }
 
     function onDeviceOperation(data) {
@@ -386,7 +373,11 @@ export default function Devices() {
       } else {
         toast.success(`Pulled ${total} device log${total === 1 ? '' : 's'}${details ? ` · ${details}` : ''}.`);
       }
-    } catch (err) { setError(err.response?.data?.error || 'Failed to pull logs'); }
+    } catch (err) {
+      const result = err.response?.data;
+      const prefix = result?.partial ? `${result.committed_device_events} device events were processed and committed before the failure. Review saved logs before retrying. ` : '';
+      setError(prefix + (result?.error || 'Failed to pull logs'));
+    }
     finally {
       // Keep the in-progress label until we know the final managed state.
       // Clearing pulling first can briefly flash Connect before this fetch.

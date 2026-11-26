@@ -214,6 +214,7 @@ async function getMonthlySummary(req, res) {
     let targetYear;
     let targetMonth;
 
+    if ((qStart !== undefined || qEnd !== undefined) && (!qStart || !qEnd)) return res.status(400).json({ error: 'Select both startDate and endDate.' });
     if (qStart && qEnd) {
       startDate = qStart;
       endDate = qEnd;
@@ -229,11 +230,7 @@ async function getMonthlySummary(req, res) {
     }
 
     const rangeCheck = validateReportRange(startDate, endDate);
-    if (!rangeCheck.valid) return res.status(400).json({
-      error: all === '1'
-        ? `All dates covers ${effectiveStartDate} to ${effectiveEndDate}. ${rangeCheck.error} Select a custom date range to export older history in parts.`
-        : rangeCheck.error,
-    });
+    if (!rangeCheck.valid) return res.status(400).json({ error: rangeCheck.error });
     const volumeCheck = validateReportVolume(startDate, endDate, { department_id });
     if (!volumeCheck.valid) return res.status(413).json({ error: volumeCheck.error });
 
@@ -249,6 +246,7 @@ async function getMonthlySummary(req, res) {
       date_system: isBs(settings) ? 'BS' : 'AD',
       total_working_days: period.total_working_days,
       days_in_month: period.days_in_period,
+      coverage: period.coverage,
       holiday_count: period.holiday_count,
       sandwich: {
         enabled: period.sandwich.enabled,
@@ -258,6 +256,10 @@ async function getMonthlySummary(req, res) {
         detect_absences: period.sandwich.detectAbsences,
       },
       summary: period.summary,
+      review_details: period.daily_breakdown.filter(entry => entry.review_reasons?.length).map(entry => ({
+        date: entry.date, employee_id: entry.employee_id, emp_code: entry.emp_code,
+        emp_name: entry.emp_name, reasons: entry.review_reasons,
+      })),
       raw_punch_log: period.raw_punch_log,
     });
   } catch (error) {
@@ -831,6 +833,7 @@ async function exportMonthlySummary(req, res) {
     let targetYear;
     let targetMonth;
 
+    if ((queryStartDate !== undefined || queryEndDate !== undefined) && (!queryStartDate || !queryEndDate)) return res.status(400).json({ error: 'Select both startDate and endDate.' });
     if (queryStartDate && queryEndDate) {
       startDate = queryStartDate;
       endDate = queryEndDate;
@@ -877,6 +880,7 @@ async function exportMonthlySummary(req, res) {
       'Total Check-Ins': row.total_check_ins,
       'Total Check-Outs': row.total_check_outs,
       'Attendance %': row.attendance_rate,
+      'Review Days': row.review_days,
     }));
 
     const dailyData = period.daily_breakdown.map((entry) => {
@@ -899,6 +903,8 @@ async function exportMonthlySummary(req, res) {
         'Regular Hours': row?.regular_hours != null ? Number(row.regular_hours).toFixed(2) + 'h' : '---',
         'OT Hours': row?.ot_hours != null ? Number(row.ot_hours).toFixed(2) + 'h' : '0.00h',
         'Total Hours': row?.working_hours != null ? Number(row.working_hours).toFixed(2) + 'h' : '---',
+        'Paired Regular Hours': row?.regular_evidence?.paired_seconds != null ? (row.regular_evidence.paired_seconds / 3600).toFixed(2) + 'h' : '---',
+        'Review Reasons': (entry.review_reasons || []).join(' '),
       };
     });
 
@@ -934,12 +940,13 @@ async function exportMonthlySummary(req, res) {
       'Days Present', 'Late Days', 'Half Days', 'Holiday (Paid)',
       'Unpaid Leave (Absence)', 'Sandwich Unpaid', 'Total Absent',
       'Late Hours', 'Owed Hours', 'Regular Hours', 'OT Hours', 'Total Hours',
-      'Total Check-Ins', 'Total Check-Outs', 'Attendance %',
+      'Total Check-Ins', 'Total Check-Outs', 'Attendance %', 'Review Days',
     ];
     const dailyHeaders = [
       'Date', 'Employee ID', 'Name', 'Department', 'Day', 'Status',
       'Check In', 'Check Out', 'Check In 2', 'Check Out 2',
       'OT Check In', 'OT Check Out', 'Regular Hours', 'OT Hours', 'Total Hours',
+      'Paired Regular Hours', 'Review Reasons',
     ];
     const rawHeaders = [
       'Date', 'Employee ID', 'Name', 'Department', 'Punch Time', 'Type',
@@ -965,7 +972,7 @@ async function exportMonthlySummary(req, res) {
       const summarySheet = workbook.addWorksheet('Monthly Summary', {
         pageSetup: { orientation: 'landscape', fitToPage: true },
       });
-      const summaryWidths = [13, 26, 20, 20, 14, 14, 12, 12, 14, 20, 16, 14, 12, 12, 14, 12, 14, 16, 16, 14];
+      const summaryWidths = [13, 26, 20, 20, 14, 14, 12, 12, 14, 20, 16, 14, 12, 12, 14, 12, 14, 16, 16, 14, 14];
       addStyleHeader(summarySheet, summaryHeaders, 1);
       setColWidths(summarySheet, summaryWidths);
       summaryData.forEach((row, index) => {
@@ -980,7 +987,7 @@ async function exportMonthlySummary(req, res) {
       const dailySheet = workbook.addWorksheet('Daily Breakdown', {
         pageSetup: { orientation: 'landscape', fitToPage: true },
       });
-      const dailyWidths = [15, 13, 26, 20, 8, 18, 14, 14, 14, 14, 14, 14, 12, 10, 12];
+      const dailyWidths = [15, 13, 26, 20, 8, 18, 14, 14, 14, 14, 14, 14, 12, 10, 12, 24, 64];
       addStyleHeader(dailySheet, dailyHeaders, 1);
       setColWidths(dailySheet, dailyWidths);
       dailyData.forEach((row, index) => {

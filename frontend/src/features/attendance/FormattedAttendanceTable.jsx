@@ -12,6 +12,8 @@ import { Input, Select, Textarea } from '../../components/ui/Input';
 import EmptyState from '../../components/ui/EmptyState';
 import { LoadingScreen } from '../../components/ui/Spinner';
 import { useToast } from '../../context/ToastContext';
+import { punchSnapshot } from '../../utils/editSnapshots';
+import { safeFullMonth } from '../../utils/calendarPreference';
 
 const SLOT_META = {
   check_in: { label: 'CHECK-IN', type: 'IN', optionKey: 'in' },
@@ -234,6 +236,7 @@ export default function FormattedAttendanceTable({
   refreshToken = 0,
 }) {
   const toast = useToast();
+  const { dateSystem } = useDateSystem();
   const [filters, setFilters] = useState({
     from: initialFrom || '',
     to: initialTo || '',
@@ -289,6 +292,7 @@ export default function FormattedAttendanceTable({
   }, [initialEmployeeId, initialDepartmentId]);
 
   const rangeError = attendanceRangeError(filters.from, filters.to, 93);
+  const selectedMonth = safeFullMonth(filters.from, dateSystem);
 
   function updateRange(boundary, value) {
     // Move the other endpoint when needed; every valid selection is applied immediately.
@@ -374,6 +378,7 @@ export default function FormattedAttendanceTable({
       await api.put('/attendance/formatted/selection', {
         employee_id: record.employee_id,
         date: record.date,
+        expected_selection_values: record.selection_values,
         check_in: values.check_in ?? -1,
         out1: values.out1 ?? -1,
         in2: values.in2 ?? -1,
@@ -441,6 +446,7 @@ export default function FormattedAttendanceTable({
       return;
     }
     setSavingPunch(true);
+    let punchCreated = false;
     try {
       const response = await api.post('/attendance', {
         employee_id: Number(addForm.employee_id),
@@ -451,6 +457,7 @@ export default function FormattedAttendanceTable({
         override_reason: addForm.override_reason,
       });
 
+      punchCreated = true;
       if (addModal.row && addModal.slot && response.data?.record?.id) {
         const values = {
           ...addModal.row.selection_values,
@@ -459,6 +466,7 @@ export default function FormattedAttendanceTable({
         await api.put('/attendance/formatted/selection', {
           employee_id: addModal.row.employee_id,
           date: addModal.row.date,
+          expected_selection_values: addModal.row.selection_values,
           check_in: values.check_in ?? -1,
           out1: values.out1 ?? -1,
           in2: values.in2 ?? -1,
@@ -472,7 +480,15 @@ export default function FormattedAttendanceTable({
       toast.success('Attendance punch added.');
       await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
     } catch (error) {
-      toast.error(error.response?.data?.error || 'Could not add attendance punch.');
+      if (punchCreated) {
+        setManageRow(null);
+        setEditingPunch(null);
+        setAddModal({ open: false, row: null, slot: null });
+        toast.warning('Punch saved, but slot mapping was not saved. Review the refreshed row before trying again.');
+        await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
+      } else {
+        toast.error(error.response?.data?.error || 'Could not add attendance punch.');
+      }
     } finally {
       setSavingPunch(false);
     }
@@ -500,9 +516,10 @@ export default function FormattedAttendanceTable({
     setSavingPunch(true);
     try {
       await api.put(`/attendance/${editingPunch.id}`, {
+        expected_record: punchSnapshot(editingPunch),
         check_time: `${editForm.date} ${editForm.time}:00`,
         check_type: editForm.check_type,
-        notes: editForm.notes || undefined,
+        notes: editForm.notes,
         is_overtime: false,
         override_reason: editReason.trim(),
       });
@@ -520,6 +537,10 @@ export default function FormattedAttendanceTable({
       setManageRow(fresh.data.records?.[0] || null);
     } catch (error) {
       toast.error(error.response?.data?.error || 'Could not update attendance punch.');
+      if (error.response?.data?.code === 'ATTENDANCE_RECORD_CONFLICT') {
+        setEditingPunch(null); setConfirmPunchDeletion(false); setManageRow(null);
+        await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
+      }
     } finally {
       setSavingPunch(false);
     }
@@ -530,7 +551,7 @@ export default function FormattedAttendanceTable({
     setSavingPunch(true);
     try {
       await api.delete(`/attendance/${editingPunch.id}`, {
-        data: { override_reason: deleteReason.trim() },
+        data: { expected_record: punchSnapshot(editingPunch), override_reason: deleteReason.trim() },
       });
       setEditingPunch(null);
       setConfirmPunchDeletion(false);
@@ -540,6 +561,10 @@ export default function FormattedAttendanceTable({
       setManageRow(null);
     } catch (error) {
       toast.error(error.response?.data?.error || 'Could not delete attendance punch.');
+      if (error.response?.data?.code === 'ATTENDANCE_RECORD_CONFLICT') {
+        setEditingPunch(null); setConfirmPunchDeletion(false); setManageRow(null);
+        await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
+      }
     } finally {
       setSavingPunch(false);
     }
@@ -625,6 +650,7 @@ export default function FormattedAttendanceTable({
             </select>
           </div>
         </div>
+        {selectedMonth && <div className="px-5 pb-3"><Button variant="secondary" size="sm" onClick={() => { setFilters(current => ({ ...current, ...selectedMonth })); onDateRangeChange?.(selectedMonth.from, selectedMonth.to); }}>Full month of From date ({dateSystem})</Button></div>}
         {rangeError && <p role="alert" className="border-t border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-800">{rangeError}</p>}
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5">
@@ -683,7 +709,7 @@ export default function FormattedAttendanceTable({
                   {employeesWithoutPunches.length > 0 && (
                     <> · <strong className="text-amber-800">{employeesWithoutPunches.length}</strong> employees without punches in this range</>
                   )}.
-                  Only days with actual punches appear in the editable table.
+                  Only days with actual punches appear in the editable table. Use Monthly Summary → Attendance coverage to review holidays, weekends and missing regular punches.
                 </p>
                 {hasEmployeeFilter && (
                   <button
@@ -820,6 +846,12 @@ export default function FormattedAttendanceTable({
                             }`}>
                               {record.selection_note}
                             </span>
+                            {record.regular_evidence && (
+                              <p className="mt-1 text-[10px] text-slate-600" title="Paired time from the original regular punches, before manual slot selection or policy adjustments. Uncertain sequences may only have partial paired time.">
+                                Raw paired: {record.regular_evidence.paired_seconds == null ? '—' : Math.floor(record.regular_evidence.paired_seconds / 3600) + 'h ' + String(Math.floor(record.regular_evidence.paired_seconds / 60) % 60).padStart(2, '0') + 'm'}
+                                {record.regular_evidence.state === 'needs_review' && <span className="block text-amber-700">Evidence needs review</span>}
+                              </p>
+                            )}
                           </td>
                           <td className="border-b border-r border-slate-200 px-3 py-3 text-center font-mono text-xs font-semibold text-slate-700">{record.date_bs}</td>
                           <td className="border-b border-r border-slate-200 px-3 py-3 text-center text-xs text-slate-600">{record.day}</td>

@@ -169,13 +169,14 @@ test('partial import error always carries preparedUsers summary so operators kno
   assert.match(service, /partial\.preparedUsers = users/);
 });
 
-test('invalid device timestamp warns and skips near-dedup rather than running a zero-width SQL range', () => {
+test('invalid device timestamp is staged for review before mapping or inserting attendance', () => {
   const sync = source('src/services/device/syncService.js');
-  // Guard: warn when checkTimestamp is NaN instead of silently using windowStart === sqliteDate.
-  assert.match(sync, /Number\.isFinite\(checkTimestamp\)/);
-  assert.match(sync, /near-duplicate check skipped/);
-  // The dedup query must be conditional on a valid windowStart (not unconditional).
-  assert.match(sync, /windowStart \? db\(\)/);
+  const guard = sync.match(/if \(normalized\.error\) \{([\s\S]*?)\n  \}/)?.[1];
+  assert.ok(guard, 'invalid timestamp guard exists');
+  assert.match(guard, /markStatus\(staged\.ingest_key, 'error'/);
+  assert.match(guard, /return \{ \.\.\.baseOutcome, status: 'error'/);
+  assert.ok(sync.indexOf('if (normalized.error)') < sync.indexOf('const punchType = validateDevicePunchType(record)'));
+  // Actual invalid timestamps and database rollback exercised by deviceIngestSafety.test.js.
 });
 
 test('device data export does not pull attendance from live K40 as a side effect', () => {
@@ -184,11 +185,12 @@ test('device data export does not pull attendance from live K40 as a side effect
   assert.doesNotMatch(service, /pullLogsFromDevice/);
 });
 
-test('database ROLLBACK does not trigger a disk save or mark data as dirty', () => {
+test('database ROLLBACK restores dirty state and returns before persistence', () => {
   const db = source('src/config/database.js');
-  // The isRollback branch must return before reaching _persistIfCommitted.
-  // Verifying by the absence of _persistIfCommitted within 300 chars of the isRollback guard.
-  assert.doesNotMatch(db, /isRollback\)[\s\S]{0,300}_persistIfCommitted/);
-  // And _dirty must not be set before the rollback guard (i.e. rollback returns early).
-  assert.match(db, /isRollback[\s\S]{0,300}return;/);
+  const branch = db.match(/if \(isRollback\) \{([\s\S]*?)\n\s*\}/)?.[1];
+  assert.ok(branch, 'ROLLBACK guard exists');
+  assert.doesNotMatch(branch, /_persistIfCommitted|\.save\(/);
+  assert.match(branch, /this\._dirty = this\._dirtyBeforeTransaction;/);
+  assert.match(branch, /return;/);
+  // Real SQLite transaction behavior is covered in databasePersistenceSafety.test.js.
 });

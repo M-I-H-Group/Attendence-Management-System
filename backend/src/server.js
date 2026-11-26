@@ -27,7 +27,7 @@ const settingsRoutes = require('./routes/settings');
 const deviceMappingRoutes = require('./routes/deviceMappings');
 const authRoutes = require('./routes/auth');
 const recordsTransferRoutes = require('./routes/recordsTransfer');
-const { initDatabase, getDb, testConnection } = require('./config/database');
+const { initDatabase, getDb, testConnection, isDatabaseAvailable } = require('./config/database');
 const { warmUpSettings } = require('./services/settings');
 const { setSocketIO, startAutoSync } = require('./services/device/syncService');
 const connectionManager = require('./services/device/connectionManager');
@@ -97,6 +97,12 @@ if (String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase() === 'bridge')
 
 // Public API routes.
 app.use('/api', healthRoutes);
+app.use('/api', (_req, res, next) => {
+  if (!isDatabaseAvailable()) {
+    return res.status(503).json({ code: 'AMS_DATABASE_UNAVAILABLE', error: 'Database unavailable. Stop editing and inspect the server before restarting.' });
+  }
+  next();
+});
 app.use('/api', authRoutes);
 
 // All normal AMS business APIs require a valid authenticated session. Mutating
@@ -235,7 +241,7 @@ async function startServer() {
     await bootstrapInitialUser();
     warmUpSettings();
   } else {
-    console.warn('Starting server without database connection');
+    throw new Error('Database unavailable; refusing to start AMS.');
   }
 
   if (isAcceptanceMode()) console.log('[AMS acceptance startup] binding 127.0.0.1 HTTP listener');

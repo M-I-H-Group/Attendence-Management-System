@@ -11,6 +11,7 @@ import { useDateSystem } from '../context/DateSystemContext';
 import { useToast } from '../context/ToastContext';
 import RemoteAccessSettings from '../features/devices/RemoteAccessSettings';
 import DateConverter from '../features/settings/DateConverter';
+import { settingsPatch } from '../utils/editSnapshots';
 
 const WEEKDAYS = [
   { label: 'Sun', value: 0 },
@@ -107,7 +108,7 @@ export default function Settings() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const { load: reloadDateSystem } = useDateSystem();
+  const { load: reloadDateSystem, organizationDefault, preference, setDisplayCalendar } = useDateSystem();
   const toast = useToast();
 
   useEffect(() => {
@@ -178,7 +179,7 @@ export default function Settings() {
     setError('');
 
     try {
-      const res = await api.put('/settings', settings);
+      const res = await api.put('/settings', settingsPatch(settings, savedSettings));
       const nextSettings = res.data.settings || settings;
       setSettings(nextSettings);
       setSavedSettings(nextSettings);
@@ -378,7 +379,17 @@ export default function Settings() {
             )}
           </Card>
 
-          {activeGroup === 'regional' && <DateConverter />}
+          {activeGroup === 'regional' && (
+            <>
+              <Card title="Display calendar" subtitle="The header switch affects this browser only. Organization Date System remains the default and report export setting.">
+                <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
+                  <span>{preference ? `This browser: ${preference}` : `Using organization default: ${organizationDefault}`}</span>
+                  <Button variant="secondary" size="sm" disabled={!preference} onClick={() => setDisplayCalendar(null)}>Use organization default</Button>
+                </div>
+              </Card>
+              <DateConverter />
+            </>
+          )}
 
           {activeGroup === 'work_schedule' && (
             <Card

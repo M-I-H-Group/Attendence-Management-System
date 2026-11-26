@@ -16,7 +16,7 @@ import { LoadingScreen } from '../components/ui/Spinner';
 export default function Leaves() {
   const [leaves, setLeaves] = useState([]);
   const [loading, setLoading] = useState(true);
-  const { isBs, fmtDateShortDisp } = useDateSystem();
+  const { fmtDateShortDisp } = useDateSystem();
 
   async function load() {
     try {
@@ -31,8 +31,7 @@ export default function Leaves() {
 
   function formatDate(d) {
     if (!d) return '---';
-    if (isBs) return fmtDateShortDisp(d);
-    return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    return fmtDateShortDisp(d);
   }
 
   function dayCount(l) {

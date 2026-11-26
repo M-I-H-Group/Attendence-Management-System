@@ -52,12 +52,13 @@ function assertAcceptanceIsolation() {
   }
 
   const children = fs.readdirSync(root);
-  if (children.some(name => !['ams.db', 'ams.db.bak', 'ams.db.tmp'].includes(name))) {
+  if (children.some(name => !['ams.db', 'ams.db.bak', 'ams.db.tmp', 'ams.db.writer.lock'].includes(name))) {
     throw new Error('AMS acceptance root contains unexpected files.');
   }
   for (const child of children) {
-    if (fs.lstatSync(path.join(root, child)).isSymbolicLink()) {
-      throw new Error('AMS acceptance database path must not be a symbolic link.');
+    const stat = fs.lstatSync(path.join(root, child));
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
+      throw new Error('AMS acceptance database paths must be regular single-link files.');
     }
   }
   return true;

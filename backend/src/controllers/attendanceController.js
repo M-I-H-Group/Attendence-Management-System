@@ -10,6 +10,7 @@ const { emitEvent } = require('../services/device/syncService');
 const { buildAttendanceSocketPayload } = require('../services/attendanceEventDto');
 const { syncEmployee } = require('../services/sandwichSync');
 const { parseId } = require('../utils/validate');
+const { assertPunchSnapshot, assertDaySnapshot, conflict } = require('../services/editPreconditions');
 const {
   isStrictDate,
   normalizeAttendanceCreatePayload,
@@ -82,13 +83,14 @@ async function putFormattedAttendanceSelection(req, res) {
         in2: req.body?.in2,
         out2: req.body?.out2,
       },
+      expectedValues: req.body?.expected_selection_values,
       actor: auditActor(req),
     });
 
     res.json({ message: 'Attendance mapping saved', record });
   } catch (error) {
-    console.error('Formatted attendance selection error:', error);
-    res.status(error.statusCode || 500).json({ error: error.message || 'Internal server error' });
+    if (error.statusCode !== 409) console.error('Formatted attendance selection error:', error);
+    res.status(error.statusCode || 500).json({ error: error.message || 'Internal server error', ...(error.code ? { code: error.code } : {}) });
   }
 }
 
@@ -259,6 +261,7 @@ async function setDayStatus(req, res) {
     if (!employee) return res.status(404).json({ error: 'Employee not found.' });
 
     const before = db().prepare('SELECT * FROM attendance_day_status WHERE employee_id = ? AND date = ?').get(employeeId, date) || null;
+    assertDaySnapshot(req.body.expected_day_status, before);
     if ((before?.status ?? null) === status && (before?.note ?? null) === (status ? note : null)) {
       return res.json({ message: 'Day status unchanged' });
     }
@@ -288,8 +291,8 @@ async function setDayStatus(req, res) {
     await resyncEmployee(employeeId, date, date);
     res.json({ message: status ? 'Day status set' : 'Day status correction cleared' });
   } catch (error) {
-    console.error('Set day status error:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    if (error.statusCode !== 409) console.error('Set day status error:', error);
+    res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Internal server error', ...(error.code ? { code: error.code } : {}) });
   }
 }
 
@@ -302,7 +305,7 @@ async function addAttendance(req, res) {
     const employee = employeeRepository.findById(value.employee_id);
     if (!employee) return res.status(404).json({ error: 'Employee not found.' });
 
-    if (attendanceRepository.findExactDuplicate(value.employee_id, value.check_time, value.check_type)) {
+    if (attendanceRepository.findExactDuplicate(value.employee_id, value.check_time, value.check_type, null, value.is_overtime)) {
       return res.status(409).json({ error: 'Duplicate attendance record.' });
     }
 
@@ -351,10 +354,11 @@ async function updateAttendance(req, res) {
     const existing = attendanceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Record not found.' });
 
+    assertPunchSnapshot(req.body.expected_record, existing);
     const nextCheckTime = check_time || existing.check_time;
     const nextCheckType = check_type || existing.check_type;
 
-    if (attendanceRepository.findExactDuplicate(existing.employee_id, nextCheckTime, nextCheckType, id)) {
+    if (attendanceRepository.findExactDuplicate(existing.employee_id, nextCheckTime, nextCheckType, id, is_overtime !== undefined ? is_overtime : existing.is_overtime)) {
       return res.status(409).json({ error: 'Duplicate record.' });
     }
 
@@ -380,7 +384,7 @@ async function updateAttendance(req, res) {
       });
       const oldDay = String(existing.check_time).split(' ')[0].split('T')[0];
       const newDay = String(nextCheckTime).split(' ')[0].split('T')[0];
-      if (oldDay !== newDay || existing.check_type !== nextCheckType) {
+      if (oldDay !== newDay || existing.check_type !== nextCheckType || (is_overtime !== undefined && Number(!!is_overtime) !== Number(existing.is_overtime))) {
         releaseAttendanceRecordSelection(id, auditActor(req));
       }
       db().exec('COMMIT');
@@ -397,8 +401,8 @@ async function updateAttendance(req, res) {
     ]);
     res.json({ message: 'Attendance updated', record: updated });
   } catch (error) {
-    console.error('Update attendance error:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    if (error.statusCode !== 409) console.error('Update attendance error:', error);
+    res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Internal server error', ...(error.code ? { code: error.code } : {}) });
   }
 }
 
@@ -411,6 +415,7 @@ async function deleteAttendance(req, res) {
     const existing = attendanceRepository.findById(id);
     if (!existing) return res.status(404).json({ error: 'Record not found.' });
 
+    assertPunchSnapshot(req.body?.expected_record, existing);
     db().exec('BEGIN');
     try {
       attendanceAuditRepository.recordMutation({
@@ -435,8 +440,8 @@ async function deleteAttendance(req, res) {
     await resyncEmployee(existing.employee_id, day, day);
     res.json({ message: 'Record deleted' });
   } catch (error) {
-    console.error('Delete attendance error:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    if (error.statusCode !== 409) console.error('Delete attendance error:', error);
+    res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Internal server error', ...(error.code ? { code: error.code } : {}) });
   }
 }
 
@@ -500,6 +505,17 @@ async function bulkDeleteAttendance(req, res) {
     }
 
     const uniqueRecords = Array.from(new Map(recordsToDelete.map((record) => [Number(record.id), record])).values());
+    if (req.body.expected_records !== undefined) {
+      const expected = req.body.expected_records;
+      if (parsed.value.mode !== 'ids' || !Array.isArray(expected) || expected.length !== parsed.value.ids.length ||
+          expected.some(row => !row || !Number.isSafeInteger(row.id)) || new Set(expected.map(row => row.id)).size !== expected.length ||
+          parsed.value.ids.some(id => !expected.some(row => row.id === id))) {
+        return res.status(400).json({ error: 'Expected snapshots must match all selected record IDs.' });
+      }
+      if (uniqueRecords.length !== expected.length) throw conflict('A selected punch no longer exists. Refresh before deleting.', 'ATTENDANCE_RECORD_CONFLICT');
+      const byId = new Map(expected.map(row => [row.id, row]));
+      for (const record of uniqueRecords) assertPunchSnapshot(byId.get(Number(record.id)), record);
+    }
 
     db().exec('BEGIN');
     try {
@@ -536,8 +552,8 @@ async function bulkDeleteAttendance(req, res) {
       affected_days: affected.size,
     });
   } catch (error) {
-    console.error('Bulk delete attendance error:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    if (error.statusCode !== 409) console.error('Bulk delete attendance error:', error);
+    res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Internal server error', ...(error.code ? { code: error.code } : {}) });
   }
 }
 

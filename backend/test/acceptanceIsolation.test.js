@@ -43,6 +43,19 @@ test('acceptance mode requires a unique temporary SQLite folder and localhost or
     withEnvironment(variables, () => {
       assert.equal(isAcceptanceMode(), true);
       assert.equal(assertAcceptanceIsolation(), true);
+      const { acquireDatabaseWriter } = require('../src/config/databaseWriter');
+      const writer = acquireDatabaseWriter(variables.AMS_DB_PATH);
+      try {
+        assert.equal(assertAcceptanceIsolation(), true);
+        const { createConnector } = require('../src/services/device/connectors/registry');
+        assert.equal(createConnector({ model: 'ZKTeco K40', ip_address: '192.0.2.123', port: 4370 }).constructor.name, 'MockZktecoAdapter');
+        fs.writeFileSync(path.join(root, 'unexpected.txt'), 'test');
+        assert.throws(() => assertAcceptanceIsolation(), /unexpected files/);
+        fs.unlinkSync(path.join(root, 'unexpected.txt'));
+      } finally { writer.release(); }
+      fs.mkdirSync(path.join(root, 'ams.db.writer.lock'));
+      assert.throws(() => assertAcceptanceIsolation(), /regular single-link files/);
+      fs.rmdirSync(path.join(root, 'ams.db.writer.lock'));
     });
     withEnvironment({ ...variables, AMS_DB_PATH: path.join(root, '..', 'ams.db') }, () => {
       assert.throws(() => assertAcceptanceIsolation(), /Unsafe AMS acceptance paths/);

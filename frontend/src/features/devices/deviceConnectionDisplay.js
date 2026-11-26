@@ -29,3 +29,39 @@ export function deviceConnectionDisplay(device, options = {}) {
     canDisconnect: online,
   };
 }
+
+const CONNECTION_STATES = new Set(['connected','connecting','reconnecting','offline','disconnected']);
+const SYNC_STATES = new Set(['realtime','polling','syncing','error','idle','inactive']);
+
+// A sync failure can occur on an otherwise healthy socket. Conversely,
+// a sync-progress message cannot establish that a socket is connected.
+export function applyDeviceStatusEvent(device, event) {
+  if (!device || Number(device.id) !== Number(event?.deviceId)) return device;
+  const status = event.status;
+  const previous = device.sync_status || {};
+  if (CONNECTION_STATES.has(status)) {
+    return {
+      ...device,
+      is_online: status === 'connected',
+      connection_status: status,
+      sync_status: {
+        ...previous,
+        status: status === 'connected' ? 'idle' : status,
+        realtime: false,
+        lastError: event.error || null,
+      },
+    };
+  }
+  if (!SYNC_STATES.has(status)) return device;
+  return {
+    ...device,
+    sync_status: {
+      ...previous,
+      status: status === 'realtime' && !device.is_online ? 'offline' : status,
+      realtime: status === 'realtime' && !!device.is_online,
+      lastSyncAt: event.lastSyncAt ?? previous.lastSyncAt,
+      lastSyncCount: event.lastSyncCount ?? previous.lastSyncCount ?? 0,
+      lastError: event.error || null,
+    },
+  };
+}

@@ -272,3 +272,40 @@ test('sql.js persistence keeps a recoverable previous database image', () => {
   assert.equal(recovered.status, 0, recovered.stderr);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('interrupted temporary image blocks startup and preserves all recovery evidence', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-interrupted-save-'));
+  const dbPath = path.join(dir, 'ams.db');
+  try {
+    const seeded = runIsolated(`
+      const { initDatabase } = require('./src/config/database');
+      (async () => {
+        const db = await initDatabase();
+        db.exec('CREATE TABLE example (value INTEGER)');
+        db.prepare('INSERT INTO example VALUES (?)').run(1);
+      })().catch(error => { console.error(error); process.exitCode = 1; });
+    `, dbPath);
+    assert.equal(seeded.status, 0, seeded.stderr);
+    const before = fs.readFileSync(dbPath);
+    const backup = fs.readFileSync(dbPath + '.bak');
+    const temp = Buffer.from('injected incomplete write');
+    fs.writeFileSync(dbPath + '.tmp', temp, { flag: 'wx' });
+    const start = () => runIsolated(`
+      require('./src/config/database').initDatabase().catch(error => {
+        console.error(error.message); process.exitCode = 1;
+      });
+    `, dbPath);
+    const blocked = start();
+    assert.equal(blocked.status, 1, blocked.stderr);
+    assert.match(blocked.stderr, /interrupted temporary database exists/);
+    assert.deepEqual(fs.readFileSync(dbPath), before);
+    assert.deepEqual(fs.readFileSync(dbPath + '.bak'), backup);
+    assert.deepEqual(fs.readFileSync(dbPath + '.tmp'), temp);
+    fs.renameSync(dbPath, dbPath + '.primary-test');
+    const blockedWithoutPrimary = start();
+    assert.equal(blockedWithoutPrimary.status, 1, blockedWithoutPrimary.stderr);
+    assert.equal(fs.existsSync(dbPath), false);
+    assert.deepEqual(fs.readFileSync(dbPath + '.bak'), backup);
+    assert.deepEqual(fs.readFileSync(dbPath + '.tmp'), temp);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
