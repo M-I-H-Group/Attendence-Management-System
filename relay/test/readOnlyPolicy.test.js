@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const protocol = require('../../shared/gatewayProtocol');
+const protocol = require('../src/protocol');
 const { RelayServer } = require('../src/server');
 const fs = require('node:fs');
 const os = require('node:os');

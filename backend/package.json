@@ -3,6 +3,14 @@
   "version": "1.0.0",
   "description": "Backend API for MIH Group Pvt Ltd Attendance Management System",
   "main": "src/server.js",
+  "exports": {
+    ".": "./src/server.js",
+    "./api-router": "./src/routes/apiRouter.js",
+    "./desktop-api": "./src/services/desktopApi.js",
+    "./bridge-runtime": "./src/services/device/bridgeRuntime.js",
+    "./remote-commands": "./src/services/device/remoteCommandService.js",
+    "./attendance-export": "./src/services/device/attendanceExportService.js"
+  },
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",

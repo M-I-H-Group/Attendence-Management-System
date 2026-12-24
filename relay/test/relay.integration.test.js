@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const WebSocket = require('ws');
 const { RelayServer } = require('../src/server');
-const protocol = require('../../shared/gatewayProtocol');
+const protocol = require('../src/protocol');
 
 function tempRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'ams-relay-test-'));

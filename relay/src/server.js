@@ -3,7 +3,7 @@ const http = require('node:http');
 const path = require('node:path');
 const { WebSocketServer, WebSocket } = require('ws');
 const { RelayStore } = require('./store');
-const protocol = require('../../shared/gatewayProtocol');
+const protocol = require('./protocol');
 
 const PAIRING_TTL_MS = 10 * 60 * 1000;
 const MAX_PAIRING_FAILURES = 5;
