@@ -28,6 +28,7 @@ const { frontendFallback } = require('./utils/frontendFallback');
 const { authenticate, authenticateSocket, enforceTrustedOrigin } = require('./middlewares/auth');
 const { bootstrapInitialUser } = require('./services/authService');
 const { runMigrations } = require('./services/migrations');
+const { logger } = require('./utils/logger');
 if (isAcceptanceMode()) console.log('[AMS acceptance startup] backend dependencies loaded');
 
 const app = express();
@@ -158,25 +159,25 @@ function autoConnectDevices() {
       connectionManager
         .connect(d.id)
         .then(() => startAutoSync(d.id))
-        .catch(err => console.warn(`Auto-connect device=${d.id} failed:`, err.message));
+        .catch(err => logger.warn(`Auto-connect device=${d.id} failed:`, err.message));
     }
   } catch (err) {
-    console.error('Auto-connect devices error:', err.message);
+    logger.error('Auto-connect devices error:', err.message);
   }
 }
 
 async function shutdown(signal) {
-  console.log(`\nReceived ${signal}, shutting down gracefully...`);
+  logger.info(`Received ${signal}, shutting down gracefully...`);
   try {
     await connectionManager.shutdown();
     if (String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase() === 'bridge') {
       await bridgeHub.shutdown();
     }
   } catch (err) {
-    console.error('Shutdown error:', err.message);
+    logger.error('Shutdown error:', err.message);
   }
   server.close(() => {
-    console.log('HTTP server closed');
+    logger.info('HTTP server closed');
     process.exit(0);
   });
   setTimeout(() => process.exit(1), 10000).unref();
@@ -229,9 +230,9 @@ async function startServer() {
   if (isAcceptanceMode()) console.log('[AMS acceptance startup] binding 127.0.0.1 HTTP listener');
   await listenHttpServer();
 
-  console.log(`Server running on http://localhost:${PORT}`);
-  console.log(`Health check: http://localhost:${PORT}/api/health`);
-  console.log('Company: MIH Group Pvt Ltd');
+  logger.info(`Server running on http://localhost:${PORT}`);
+  logger.info(`Health check: http://localhost:${PORT}/api/health`);
+  logger.info('Company: MIH Group Pvt Ltd');
 
   if (isAcceptanceMode()) console.log('ISOLATED ACCEPTANCE: loopback only, disposable SQLite, simulated K40; no live hardware');
   else if (dbConnected) startDailySandwichSync();
@@ -247,9 +248,9 @@ function startDailySandwichSync() {
     sandwichSyncRunning = true;
     try {
       await syncOrg();
-      if (firstRun) console.log('Sandwich leave data backfilled');
+      if (firstRun) logger.info('Sandwich leave data backfilled');
     } catch (err) {
-      console.warn('Periodic sandwich sync failed:', err.message);
+      logger.warn('Periodic sandwich sync failed:', err.message);
     } finally {
       sandwichSyncRunning = false;
       firstRun = false;
@@ -269,7 +270,7 @@ if (process.env.AMS_ACCEPTANCE_EMBEDDED === 'true') {
   }
 } else {
   startServer().catch((error) => {
-    console.error('Server startup failed:', error.message);
+    logger.error('Server startup failed:', error.message);
     process.exitCode = 1;
   });
 }
