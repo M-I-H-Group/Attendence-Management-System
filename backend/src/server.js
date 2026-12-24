@@ -16,17 +16,8 @@ const express = require('express');
 const { Server } = require('socket.io');
 const configureCors = require('./config/cors');
 const healthRoutes = require('./routes/health');
-const departmentRoutes = require('./routes/departments');
-const employeeRoutes = require('./routes/employees');
-const attendanceRoutes = require('./routes/attendance');
-const holidayRoutes = require('./routes/holidays');
-const leaveRoutes = require('./routes/leaves');
-const deviceRoutes = require('./routes/devices');
-const reportRoutes = require('./routes/reports');
-const settingsRoutes = require('./routes/settings');
-const deviceMappingRoutes = require('./routes/deviceMappings');
 const authRoutes = require('./routes/auth');
-const recordsTransferRoutes = require('./routes/recordsTransfer');
+const { createApiRouter } = require('./routes/apiRouter');
 const { initDatabase, getDb, testConnection, isDatabaseAvailable } = require('./config/database');
 const { warmUpSettings } = require('./services/settings');
 const { setSocketIO, startAutoSync } = require('./services/device/syncService');
@@ -111,16 +102,7 @@ app.use('/api', authenticate, enforceTrustedOrigin, (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   next();
 });
-app.use('/api', departmentRoutes);
-app.use('/api', employeeRoutes);
-app.use('/api', attendanceRoutes);
-app.use('/api', recordsTransferRoutes);
-app.use('/api', holidayRoutes);
-app.use('/api', leaveRoutes);
-app.use('/api', deviceRoutes);
-app.use('/api', reportRoutes);
-app.use('/api', settingsRoutes);
-app.use('/api', deviceMappingRoutes);
+app.use('/api', createApiRouter());
 
 function mountFrontend() {
   if (String(process.env.SERVE_FRONTEND || 'false').toLowerCase() !== 'true') {

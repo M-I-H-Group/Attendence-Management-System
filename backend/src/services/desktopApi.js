@@ -1,13 +1,9 @@
-const attendanceController = require('../controllers/attendanceController');
-const recordsTransferController = require('../controllers/recordsTransferController');
-const departmentController = require('../controllers/departmentController');
-const employeeController = require('../controllers/employeeController');
-const holidayController = require('../controllers/holidayController');
-const leaveController = require('../controllers/leaveController');
-const reportController = require('../controllers/reportController');
-const deviceController = require('../controllers/deviceController');
-const deviceMappingController = require('../controllers/deviceMappingController');
-const settingsController = require('../controllers/settingsController');
+'use strict';
+
+const http = require('http');
+const { Readable } = require('stream');
+const express = require('express');
+const { createApiRouter } = require('../routes/apiRouter');
 const {
   PASSWORD_MAX_LENGTH,
   normalizeUsername,
@@ -35,24 +31,168 @@ function desktopLimiterConfig() {
 function response(status = 200, data = null, headers = {}) {
   return { status, data, headers };
 }
-function matchPath(path, pattern) {
-  const pathParts = String(path || '').split('/').filter(Boolean);
-  const patternParts = String(pattern || '').split('/').filter(Boolean);
-  if (pathParts.length !== patternParts.length) return null;
 
-  const params = {};
-  for (let index = 0; index < patternParts.length; index += 1) {
-    const expected = patternParts[index];
-    const actual = pathParts[index];
-    if (expected.startsWith(':')) {
-      params[expected.slice(1)] = decodeURIComponent(actual);
-      continue;
-    }
-    if (expected !== actual) return null;
-  }
-  return params;
+function createDesktopExpressApp() {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use('/api', createApiRouter());
+  app.use((err, _req, res, _next) => {
+    if (res.headersSent) return;
+    res.status(err.statusCode || 500).json({
+      error: err.message || 'Internal desktop API error',
+    });
+  });
+  return app;
 }
 
+const desktopExpressApp = createDesktopExpressApp();
+
+function buildQueryString(params) {
+  if (!params || typeof params !== 'object') return '';
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item !== undefined && item !== null) search.append(key, String(item));
+      }
+    } else {
+      search.append(key, String(value));
+    }
+  }
+  const qs = search.toString();
+  return qs ? `?${qs}` : '';
+}
+
+function normalizeBody(data) {
+  if (data === undefined || data === null) return {};
+  if (data instanceof Uint8Array && !Buffer.isBuffer(data)) return Buffer.from(data);
+  return data;
+}
+
+/**
+ * Dispatches an authenticated Desktop IPC request directly through the shared Express
+ * router without binding a TCP port. Preserves all route paths, params, and 405 guards.
+ */
+function dispatchExpress({ method, path, params, body, user, auth }) {
+  return new Promise((resolve) => {
+    const queryString = buildQueryString(params);
+    const req = new Readable({ read() { this.push(null); } });
+    Object.setPrototypeOf(req, http.IncomingMessage.prototype);
+
+    req.method = method;
+    req.url = `/api${path}${queryString}`;
+    req.originalUrl = req.url;
+    req.headers = { 'user-agent': 'AMS Desktop' };
+    req.socket = { remoteAddress: 'desktop', encrypted: false };
+    req.connection = req.socket;
+    req.body = normalizeBody(body);
+    // Mark body already parsed so express.raw/json middleware does not wait on the empty stream.
+    req._body = true;
+    req.user = user;
+    req.auth = auth;
+
+    const headers = {};
+    const chunks = [];
+    let settled = false;
+    let headersSent = false;
+    let writableEnded = false;
+
+    const finish = (explicitBody) => {
+      if (settled) return;
+      settled = true;
+      headersSent = true;
+      writableEnded = true;
+      let payload = null;
+      if (explicitBody !== undefined) {
+        payload = Buffer.isBuffer(explicitBody) ? new Uint8Array(explicitBody) : explicitBody;
+      } else if (chunks.length > 0) {
+        const merged = Buffer.concat(chunks);
+        const contentType = String(headers['content-type'] || '').toLowerCase();
+        if (contentType.includes('application/json')) {
+          try {
+            payload = JSON.parse(merged.toString('utf8'));
+          } catch {
+            payload = merged.toString('utf8');
+          }
+        } else if (contentType.startsWith('text/')) {
+          payload = merged.toString('utf8');
+        } else {
+          payload = new Uint8Array(merged);
+        }
+      }
+      resolve(response(res.statusCode || 200, payload, headers));
+    };
+
+    const res = Object.create(http.ServerResponse.prototype);
+    res.statusCode = 200;
+    Object.defineProperty(res, 'headersSent', { get: () => headersSent, configurable: true });
+    Object.defineProperty(res, 'writableEnded', { get: () => writableEnded, configurable: true });
+    res.locals = Object.create(null);
+    res.req = req;
+    res.setHeader = (name, value) => {
+      headers[String(name).toLowerCase()] = value;
+      return res;
+    };
+    res.getHeader = (name) => headers[String(name).toLowerCase()];
+    res.getHeaders = () => ({ ...headers });
+    res.hasHeader = (name) => Object.prototype.hasOwnProperty.call(headers, String(name).toLowerCase());
+    res.removeHeader = (name) => {
+      delete headers[String(name).toLowerCase()];
+    };
+    res.writeHead = (code, reasonOrHeaders, maybeHeaders) => {
+      res.statusCode = Number(code) || res.statusCode;
+      const hdrs = typeof reasonOrHeaders === 'object' && reasonOrHeaders !== null
+        ? reasonOrHeaders
+        : maybeHeaders;
+      if (hdrs && typeof hdrs === 'object') {
+        for (const [k, v] of Object.entries(hdrs)) res.setHeader(k, v);
+      }
+      return res;
+    };
+    res.write = (chunk) => {
+      if (chunk !== undefined && chunk !== null) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      return true;
+    };
+    res.end = (chunk) => {
+      if (chunk !== undefined && chunk !== null) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      finish();
+      return res;
+    };
+    res.status = (code) => {
+      res.statusCode = Number(code) || 200;
+      return res;
+    };
+    res.json = (data) => {
+      if (!res.hasHeader('content-type')) res.setHeader('content-type', 'application/json; charset=utf-8');
+      finish(data);
+      return res;
+    };
+    res.send = (data) => {
+      finish(data);
+      return res;
+    };
+
+    desktopExpressApp.handle(req, res, (err) => {
+      if (err) {
+        resolve(response(err.statusCode || 500, {
+          error: err.message || 'Internal desktop API error',
+        }));
+        return;
+      }
+      resolve(response(404, {
+        error: 'AMS API route not found.',
+        code: 'DESKTOP_API_NOT_FOUND',
+        method,
+        path,
+      }));
+    });
+  });
+}
 
 function makeControllerResponse(resolve) {
   let statusCode = 200;
@@ -235,7 +375,8 @@ class DesktopApi {
 
   async request({ method = 'GET', url = '', params = {}, data = {} } = {}) {
     const verb = String(method || 'GET').toUpperCase();
-    const path = String(url || '').split('?')[0];
+    const rawPath = String(url || '').split('?')[0];
+    const path = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
 
     if (verb === 'GET' && path === '/desktop/setup-status') {
       return response(200, { required: authUserCount() === 0 });
@@ -281,312 +422,16 @@ class DesktopApi {
       return response(401, { error: 'Authentication required.', code: 'AUTH_REQUIRED' });
     }
 
-    const context = {
-      query: params || {},
-      body: data || {},
+    return dispatchExpress({
+      method: verb,
+      path,
+      params,
+      body: data,
       user: session.user,
       auth: {
         sessionId: session.sessionId,
         expiresAt: session.expiresAt,
       },
-    };
-
-    // Secure AMS Records transfer. The same controller, session actor and
-    // password re-confirmation are used in both Web and Desktop.
-    if (path === '/records-transfer/export' && verb === 'POST') {
-      return invokeController(recordsTransferController.exportRecords, context);
-    }
-    if (path === '/records-transfer/preview' && verb === 'POST') {
-      return invokeController(recordsTransferController.preview, context);
-    }
-    if (path === '/records-transfer/trust' && verb === 'POST') {
-      return invokeController(recordsTransferController.trustSource, context);
-    }
-    if (path === '/records-transfer/import' && verb === 'POST') {
-      return invokeController(recordsTransferController.importRecords, context);
-    }
-    if (path === '/records-transfer/imports' && verb === 'GET') {
-      return invokeController(recordsTransferController.listImports, context);
-    }
-
-    // Departments
-    if (verb === 'GET' && path === '/departments') {
-      return invokeController(departmentController.listDepartments, context);
-    }
-    let routeParams = matchPath(path, '/departments/:id');
-    if (routeParams) {
-      const routed = { ...context, params: routeParams };
-      if (verb === 'GET') return invokeController(departmentController.getDepartment, routed);
-      if (verb === 'PUT') return invokeController(departmentController.updateDepartment, routed);
-      if (verb === 'DELETE') return invokeController(departmentController.deleteDepartment, routed);
-    }
-    if (verb === 'POST' && path === '/departments') {
-      return invokeController(departmentController.createDepartment, context);
-    }
-
-    // Employees
-    if (verb === 'GET' && path === '/employees') {
-      return invokeController(employeeController.listEmployees, context);
-    }
-    if (verb === 'POST' && path === '/employees') {
-      return invokeController(employeeController.createEmployee, context);
-    }
-    routeParams = matchPath(path, '/employees/:id/push-to-devices');
-    if (routeParams && verb === 'POST') {
-      return invokeController(employeeController.pushEmployeeToDevices, { ...context, params: routeParams });
-    }
-    routeParams = matchPath(path, '/employees/:id');
-    if (routeParams) {
-      const routed = { ...context, params: routeParams };
-      if (verb === 'GET') return invokeController(employeeController.getEmployee, routed);
-      if (verb === 'PUT') return invokeController(employeeController.updateEmployee, routed);
-      if (verb === 'DELETE') return invokeController(employeeController.deleteEmployee, routed);
-    }
-
-    // Holidays
-    if (verb === 'GET' && path === '/holidays') {
-      return invokeController(holidayController.listHolidays, context);
-    }
-    if (verb === 'POST' && path === '/holidays') {
-      return invokeController(holidayController.createHoliday, context);
-    }
-    routeParams = matchPath(path, '/holidays/:id');
-    if (routeParams) {
-      const routed = { ...context, params: routeParams };
-      if (verb === 'PUT') return invokeController(holidayController.updateHoliday, routed);
-      if (verb === 'DELETE') return invokeController(holidayController.deleteHoliday, routed);
-    }
-
-    // Attendance-driven leave views
-    if (verb === 'GET' && path === '/leaves') {
-      return invokeController(leaveController.listLeaves, context);
-    }
-    if (verb === 'GET' && path === '/leaves/sandwich-details') {
-      return invokeController(leaveController.sandwichDetails, context);
-    }
-
-    // Reports and exports. Export controllers return text or Uint8Array over IPC.
-    if (verb === 'GET' && path === '/reports/monthly-summary') {
-      return invokeController(reportController.getMonthlySummary, context);
-    }
-    if (verb === 'GET' && path === '/reports/export-attendance') {
-      return invokeController(reportController.exportAttendance, context);
-    }
-    if (verb === 'GET' && path === '/reports/export-formatted-attendance') {
-      return invokeController(reportController.exportFormattedAttendance, context);
-    }
-    if (verb === 'GET' && path === '/reports/export-monthly') {
-      return invokeController(reportController.exportMonthlySummary, context);
-    }
-
-    // Settings writes are needed by the formatted Records table.
-    if (verb === 'PUT' && path === '/settings') {
-      return invokeController(settingsController.updateSettings, context);
-    }
-
-    // Immutable record history is available through Desktop's same auth context.
-    routeParams = matchPath(path, '/attendance/history/record/:id');
-    if (routeParams && verb === 'GET') {
-      return invokeController(attendanceController.getAttendanceRecordHistory,
-        { ...context, params: routeParams });
-    }
-    routeParams = matchPath(path, '/attendance/history/employee/:employee_id/:date');
-    if (routeParams && verb === 'GET') {
-      return invokeController(attendanceController.getAttendanceEmployeeDayHistory,
-        { ...context, params: routeParams });
-    }
-
-    // Attendance / Records
-    if (verb === 'GET' && path === '/attendance/formatted') {
-      return invokeController(attendanceController.getFormattedAttendanceTable, context);
-    }
-    if (verb === 'PUT' && path === '/attendance/formatted/selection') {
-      return invokeController(attendanceController.putFormattedAttendanceSelection, context);
-    }
-    if (verb === 'GET' && path === '/attendance/day-status') {
-      return invokeController(attendanceController.listDayStatuses, context);
-    }
-    if (verb === 'PUT' && path === '/attendance/day-status') {
-      return invokeController(attendanceController.setDayStatus, context);
-    }
-    if (verb === 'GET' && path === '/attendance/punctuality-summary') {
-      return invokeController(attendanceController.getPunctualitySummary, context);
-    }
-    if (verb === 'POST' && path === '/attendance') {
-      return invokeController(attendanceController.addAttendance, context);
-    }
-    if (verb === 'POST' && path === '/attendance/bulk-mark') {
-      return invokeController(attendanceController.bulkMarkAttendance, context);
-    }
-    if (verb === 'POST' && path === '/attendance/bulk-delete') {
-      return invokeController(attendanceController.bulkDeleteAttendance, context);
-    }
-    routeParams = matchPath(path, '/attendance/:id');
-    if (routeParams) {
-      const routed = { ...context, params: routeParams };
-      if (verb === 'PUT') return invokeController(attendanceController.updateAttendance, routed);
-      if (verb === 'DELETE') return invokeController(attendanceController.deleteAttendance, routed);
-    }
-
-    if (verb === 'GET' && path === '/attendance/stats') {
-      return invokeController(attendanceController.getDailyStats, context);
-    }
-    if (verb === 'GET' && path === '/attendance/summary') {
-      return invokeController(attendanceController.getDailySummary, context);
-    }
-    if (verb === 'GET' && path === '/attendance') {
-      return invokeController(attendanceController.listAttendance, context);
-    }
-    if (verb === 'GET' && path === '/settings') {
-      return invokeController(settingsController.getSettings, context);
-    }
-    // Device users, mappings and reconciliation.
-    routeParams = matchPath(path, '/devices/:deviceId/mappings');
-    if (routeParams) {
-      const routed = { ...context, params: routeParams };
-      if (verb === 'GET') return invokeController(deviceMappingController.listMappings, routed);
-      if (verb === 'POST') return invokeController(deviceMappingController.createMapping, routed);
-    }
-
-    routeParams = matchPath(path, '/devices/:deviceId/mappings/:mappingId');
-    if (routeParams && verb === 'PUT') {
-      return invokeController(deviceMappingController.updateMapping, { ...context, params: routeParams });
-    }
-
-    routeParams = matchPath(path, '/device-mappings/:id');
-    if (routeParams && verb === 'DELETE') {
-      return invokeController(deviceMappingController.deleteMapping, { ...context, params: routeParams });
-    }
-
-    routeParams = matchPath(path, '/devices/:deviceId/unmapped-employees');
-    if (routeParams && verb === 'GET') {
-      return invokeController(deviceMappingController.getUnmappedEmployees, { ...context, params: routeParams });
-    }
-
-    routeParams = matchPath(path, '/devices/:deviceId/device-users');
-    if (routeParams && verb === 'GET') {
-      return invokeController(deviceMappingController.getDeviceUsers, { ...context, params: routeParams });
-    }
-
-    routeParams = matchPath(path, '/devices/:deviceId/reconciliation');
-    if (routeParams && verb === 'GET') {
-      return invokeController(deviceMappingController.reconcileDeviceUsers, { ...context, params: routeParams });
-    }
-
-    routeParams = matchPath(path, '/devices/:deviceId/users/:deviceUserId/link');
-    if (routeParams) {
-      const routed = { ...context, params: routeParams };
-      if (verb === 'POST') return invokeController(deviceMappingController.linkDeviceUser, routed);
-      if (verb === 'DELETE') return invokeController(deviceMappingController.unlinkDeviceUser, routed);
-    }
-
-    routeParams = matchPath(path, '/devices/:deviceId/users/:deviceUserId/import');
-    if (routeParams && verb === 'POST') {
-      return invokeController(deviceMappingController.importSingleDeviceUser, { ...context, params: routeParams });
-    }
-
-    routeParams = matchPath(path, '/devices/:deviceId/users/:deviceUserId');
-    if (routeParams) {
-      const routed = { ...context, params: routeParams };
-      if (verb === 'PUT') return invokeController(deviceMappingController.updateDeviceUser, routed);
-      if (verb === 'DELETE') return invokeController(deviceMappingController.deleteDeviceUser, routed);
-    }
-
-    routeParams = matchPath(path, '/devices/:deviceId/users');
-    if (routeParams && verb === 'POST') {
-      return invokeController(deviceMappingController.createDeviceUser, { ...context, params: routeParams });
-    }
-
-    routeParams = matchPath(path, '/devices/:deviceId/import-users');
-    if (routeParams && verb === 'POST') {
-      return invokeController(deviceMappingController.importDeviceUsers, { ...context, params: routeParams });
-    }
-
-    routeParams = matchPath(path, '/devices/:deviceId/sync-employee/:employeeId');
-    if (routeParams && verb === 'POST') {
-      return invokeController(deviceMappingController.syncEmployee, { ...context, params: routeParams });
-    }
-
-    routeParams = matchPath(path, '/devices/:deviceId/sync-all-employees');
-    if (routeParams && verb === 'POST') {
-      return invokeController(deviceMappingController.syncAllEmployees, { ...context, params: routeParams });
-    }
-
-    // Device management. These remain local/direct in Desktop.
-    if (verb === 'GET' && path === '/devices') {
-      return invokeController(deviceController.listDevices, context);
-    }
-    if (verb === 'POST' && path === '/device-data-transfer/preview') {
-      return invokeController(deviceController.previewDeviceData, context);
-    }
-    if (verb === 'POST' && path === '/device-data-transfer/import') {
-      return invokeController(deviceController.importDeviceData, context);
-    }
-    if (verb === 'GET' && path === '/device-data-transfer/imports') {
-      return invokeController(deviceController.listDeviceDataImports, context);
-    }
-    if (verb === 'GET' && path === '/devices/bridge/status') {
-      return invokeController(deviceController.bridgeStatus, context);
-    }
-    if (verb === 'POST' && path === '/devices/test-connection') {
-      return invokeController(deviceController.testDeviceConnection, context);
-    }
-    if (verb === 'POST' && path === '/devices') {
-      return invokeController(deviceController.createDevice, context);
-    }
-
-    routeParams = matchPath(path, '/devices/:id/test-connection');
-    if (routeParams && verb === 'POST') {
-      return invokeController(deviceController.testSavedDeviceConnection, { ...context, params: routeParams });
-    }
-    routeParams = matchPath(path, '/devices/:id/connect');
-    if (routeParams && verb === 'POST') {
-      return invokeController(deviceController.connectDevice, { ...context, params: routeParams });
-    }
-    routeParams = matchPath(path, '/devices/:id/disconnect');
-    if (routeParams && verb === 'POST') {
-      return invokeController(deviceController.disconnectDevice, { ...context, params: routeParams });
-    }
-    routeParams = matchPath(path, '/devices/:id/pull-logs');
-    if (routeParams && verb === 'GET') {
-      return invokeController(deviceController.pullLogsFromDevice, { ...context, params: routeParams });
-    }
-    routeParams = matchPath(path, '/devices/:id/data-transfer/export');
-    if (routeParams && verb === 'POST') {
-      return invokeController(deviceController.exportDeviceData, { ...context, params: routeParams });
-    }
-    routeParams = matchPath(path, '/devices/:id/status');
-    if (routeParams && verb === 'GET') {
-      return invokeController(deviceController.deviceStatus, { ...context, params: routeParams });
-    }
-    routeParams = matchPath(path, '/devices/:id/info');
-    if (routeParams && verb === 'GET') {
-      return invokeController(deviceController.deviceInfo, { ...context, params: routeParams });
-    }
-    routeParams = matchPath(path, '/devices/:id/sync-to-db');
-    if (routeParams && verb === 'POST') {
-      return invokeController(deviceController.syncLogsToDatabase, { ...context, params: routeParams });
-    }
-    routeParams = matchPath(path, '/devices/:id/sync-status');
-    if (routeParams && verb === 'GET') {
-      return invokeController(deviceController.getAutoSyncStatus, { ...context, params: routeParams });
-    }
-    routeParams = matchPath(path, '/devices/:id/auto-sync');
-    if (routeParams && verb === 'POST') {
-      return invokeController(deviceController.toggleAutoSync, { ...context, params: routeParams });
-    }
-    routeParams = matchPath(path, '/devices/:id');
-    if (routeParams) {
-      const routed = { ...context, params: routeParams };
-      if (verb === 'PUT') return invokeController(deviceController.updateDevice, routed);
-      if (verb === 'DELETE') return invokeController(deviceController.deleteDevice, routed);
-    }
-
-    return response(501, {
-      error: 'This AMS feature has not been migrated to the portless Desktop transport yet.',
-      code: 'DESKTOP_API_NOT_IMPLEMENTED',
-      method: verb,
-      path,
     });
   }
 }
@@ -594,5 +439,5 @@ class DesktopApi {
 module.exports = {
   DesktopApi,
   invokeController,
-  matchPath,
+  createDesktopExpressApp,
 };
