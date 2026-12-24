@@ -91,7 +91,7 @@ Device-user management distinguishes **AMS-local** actions from **explicit physi
 
 **Available by default in updated source:** No `AMS_ENABLE_K40_USER_WRITES` setting or backend restart is needed to show Add/Edit or enable the confirmed workflow. Clicking Save opens a separate warning; Cancel performs no physical write, and Confirm sends the backend an explicit `confirm_device_write=true` acknowledgment that is validated again at the device connector (including office Bridge). The K40 must be online, active, and reachable, and the server refuses duplicate/stale IDs or edits that cannot preserve credential fields. **Real hardware safety remains unverified:** a successful roster re-read does not prove fingerprint templates survived a firmware `setUser` call. Test only on a sacrificial backed-up user/terminal first, never an irreplaceable real enrollment. The existing installed Desktop `.exe` has not been updated automatically.
 
-**Still prohibited:** physical K40 Delete User, clear attendance, reset/restart, legacy Push to Device or automatic employee sync. Old employee/device hard DELETE endpoints return 405. Device Deactivate/Reactivate is AMS-only and preserves mappings/history. See [emergency safety phases](docs/SAFETY_REMEDIATION_PHASES_2026-10-13.md).
+**Still prohibited:** physical K40 Delete User, clear attendance, reset/restart, legacy Push to Device or automatic employee sync. Old employee/device hard DELETE endpoints return 405. Device Deactivate/Reactivate is AMS-only and preserves mappings/history. See [emergency safety phases](docs/archive/SAFETY_REMEDIATION_PHASES_2026-10-13.md).
 
 Device passwords are not returned to the browser.
 
@@ -151,6 +151,11 @@ The database path above is **only an example for the isolated Windows demo**; po
 cloudflared tunnel --url http://localhost:5001
 ```
 
+> **Note:** If this PC already has a named-tunnel config at `~/.cloudflared/config.yml` (which ends with `http_status:404`), pass an empty config file so Quick Tunnel routes to `http://localhost:5001` instead:
+> ```powershell
+> cloudflared tunnel --config empty.yml --url http://localhost:5001
+> ```
+
 **PowerShell window 2 — start the AMS backend from your Windows test checkout:**
 
 ```powershell
@@ -181,7 +186,7 @@ Attendance, Punch Details, Monthly Summary and Formatted Attendance Table now of
 
 On the connected office Desktop, **Devices → Device Users → Bulk import to AMS** previews terminal users, lets you select eligible people, and creates local AMS employees and mappings. It may reconcile **previously staged unmatched AMS attendance**, but never changes the physical K40 roster. Attendance still on the terminal requires a separate operator-initiated **Pull K40 attendance into Records** action.
 
-**Emergency device safety (2026-10-13):** Physical K40 Add/Edit/Delete User, terminal restart, and clear-log implementations have been **removed from the direct and bridge connectors**. AMS employee Delete/Archive and device hard-delete were removed as normal UI actions; legacy DELETE requests return 405. **Device Deactivate/Reactivate** preserves mappings and history. Employee and mapping edits remain AMS-only and do not silently push to K40. Existing older AMS installations are NOT protected until upgraded. Use authorized terminal administration for K40 biometric enrollment, not AMS. [Safety remediation phases](docs/SAFETY_REMEDIATION_PHASES_2026-10-13.md).
+**Device safety status:** Physical K40 **Delete User**, terminal restart, clear-log, and legacy bulk biometric sync remain **disabled/removed** (legacy DELETE endpoints return `405`). Explicitly confirmed physical K40 **Add User** and **Name-Edit** writes remain available via `confirm_device_write=true` (see *Biometric devices* above), and **Device Deactivate/Reactivate** preserves mappings and history. Employee and mapping edits remain AMS-only and do not silently push to K40. Older installed AMS builds are not updated automatically. See [safety remediation phases](docs/archive/SAFETY_REMEDIATION_PHASES_2026-10-13.md).
 
 For what remains planned (hardware capabilities, historical transfer limits, Node22 packaging and real pilot), see [IoT device feature phases](docs/IOT_DEVICE_FEATURE_PHASES.md). Before any release, stop the old AMS backend, then run `powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\verify-safety-release.ps1` in the updated Windows checkout. This uses an isolated temporary SQLite database. Latest CI runners have intermittently failed before executing steps; no post-remediation green release gate is established.
 
