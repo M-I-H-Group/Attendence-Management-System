@@ -1002,10 +1002,48 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
       await withDeviceLock(deviceId, async () => {
         if (syncState.cancelled || syncStateMap.get(deviceId) !== syncState) return;
         if (!ownsStream(deviceId, syncState, connector)) return;
+
+        // Phase C: fast size-check reconciliation before downloading the full buffer.
+        let sizeCheck = { skip: false, reason: 'skipped_check', bufferResetDetected: false, remoteSize: null };
+        if (typeof connector.getAttendanceSize === 'function') {
+          try {
+            const rawSize = await connector.getAttendanceSize();
+            const count = typeof rawSize === 'number' ? rawSize : rawSize?.logCounts ?? rawSize?.size ?? null;
+            sizeCheck = shouldSkipFullPull({
+              remoteSize: count,
+              lastLogCount: deviceConfig.last_log_count,
+              forceFull: false,
+            });
+          } catch (error) {
+            console.warn(`[SyncService] Periodic getAttendanceSize unavailable device=${deviceId}: ${error.message}`);
+          }
+        }
+
+        if (sizeCheck.skip) {
+          const now = new Date();
+          syncState.lastPollTime = now;
+          syncState.lastDiagnostics = {
+            skipped: true,
+            reason: sizeCheck.reason,
+            log_count: sizeCheck.remoteSize,
+          };
+          syncState.status = syncState.realtime ? 'realtime' : 'idle';
+          emitEvent('device:status', {
+            deviceId,
+            deviceName: deviceConfig.name,
+            status: syncState.status,
+            lastSyncAt: syncState.lastSyncAt,
+          });
+          return;
+        }
+
         const logs = await connector.pullAttendanceLogsFresh();
         if (!ownsStream(deviceId, syncState, connector)) return;
+        const watermarked = filterLogsByWatermark(logs, deviceConfig.last_punch_time, {
+          forceFull: sizeCheck.bufferResetDetected,
+        });
         const settings2 = getCachedSettings();
-        const processed = await processDeviceLogs(logs, deviceConfig, settings2);
+        const processed = await processDeviceLogs(watermarked.candidates, deviceConfig, settings2);
 
         if (processed.importedRecords.length > 0) {
           try {
@@ -1016,12 +1054,32 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
         }
 
         const now = new Date();
+        const nowSql = now.toISOString().slice(0, 19).replace('T', ' ');
+        const nextLogCount = sizeCheck.remoteSize !== null ? sizeCheck.remoteSize : logs.length;
+        const nextFullReconcile = watermarked.applied
+          ? (deviceConfig.last_full_reconcile_at || null)
+          : nowSql;
+
         syncState.lastSyncAt = now;
         syncState.lastSyncCount = processed.sync.imported;
         syncState.lastPollTime = now;
-        syncState.lastDiagnostics = processed.sync;
-        db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?')
-          .run(now.toISOString().slice(0, 19).replace('T', ' '), deviceId);
+        syncState.lastDiagnostics = {
+          ...processed.sync,
+          sync_mode: watermarked.applied ? 'incremental_watermark' : 'full',
+          total_fetched: logs.length,
+          candidates_processed: watermarked.candidates.length,
+          skipped_by_watermark: watermarked.skippedCount,
+          log_count: nextLogCount,
+          buffer_reset_detected: sizeCheck.bufferResetDetected,
+        };
+        db().prepare(
+          `UPDATE device_configs
+              SET last_sync_at = ?,
+                  last_log_count = ?,
+                  last_punch_time = ?,
+                  last_full_reconcile_at = ?
+            WHERE id = ?`
+        ).run(nowSql, nextLogCount, watermarked.newestPunchTime, nextFullReconcile, deviceId);
         saveDatabase();
 
         emitEvent('device:synced', {

@@ -192,6 +192,24 @@ class DatabaseWrapper {
     this.assertAvailable();
     return this._db.getRowsModified();
   }
+
+  /**
+   * Executes fn inside a single SQLite transaction so sql.js persists to disk
+   * at most once on COMMIT (and rolls back cleanly on error). Matches the
+   * better-sqlite3 transaction() contract for future engine migration.
+   */
+  transaction(fn) {
+    this.assertAvailable();
+    this.exec('BEGIN');
+    try {
+      const result = fn();
+      this.exec('COMMIT');
+      return result;
+    } catch (error) {
+      try { this.exec('ROLLBACK'); } catch (_) {}
+      throw error;
+    }
+  }
 }
 
 let wrapper = null;
