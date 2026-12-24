@@ -523,7 +523,12 @@ async function reprocessUnmatchedEventsForDeviceUser(deviceId, deviceUserId, {
   };
 }
 
-async function pullLogsFromDevice(deviceId) {
+const {
+  shouldSkipFullPull,
+  filterLogsByWatermark,
+} = require('./syncWatermark');
+
+async function pullLogsFromDevice(deviceId, { forceFull = false } = {}) {
   const deviceConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
   if (!deviceConfig) return { success: false, error: 'Device not found' };
   if (Number(deviceConfig.is_active) !== 1) {
@@ -593,17 +598,59 @@ async function pullLogsFromDevice(deviceId) {
       timings.prepare_ms = Date.now() - prepareStartedAt;
 
       const readStartedAt = Date.now();
+      const { createConnector } = require('./connectors/registry');
+      const commandConnector = createConnector(deviceConfig);
+
+      // Fast no-op count check before paying for a full K40 buffer transfer.
+      let sizeCheck = { skip: false, reason: 'skipped_check', bufferResetDetected: false, remoteSize: null };
+      if (typeof commandConnector.getAttendanceSize === 'function') {
+        try {
+          const rawSize = await commandConnector.getAttendanceSize();
+          const count = typeof rawSize === 'number' ? rawSize : rawSize?.logCounts ?? rawSize?.size ?? null;
+          sizeCheck = shouldSkipFullPull({
+            remoteSize: count,
+            lastLogCount: deviceConfig.last_log_count,
+            forceFull,
+          });
+        } catch (error) {
+          console.warn(`[SyncService] getAttendanceSize unavailable device=${deviceId}: ${error.message}`);
+        }
+      }
+
+      if (sizeCheck.skip) {
+        const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+        db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?').run(now, deviceId);
+        saveDatabase();
+        timings.read_ms = Date.now() - readStartedAt;
+        timings.total_ms = Date.now() - requestStartedAt;
+        responsePayload = {
+          success: true,
+          skipped: true,
+          reason: sizeCheck.reason,
+          sync_mode: 'skipped_no_new_logs',
+          log_count: sizeCheck.remoteSize,
+          total_fetched: 0,
+          candidates_processed: 0,
+          skipped_by_watermark: 0,
+          buffer_reset_detected: false,
+          records: [],
+          records_total: 0,
+          records_truncated: false,
+          summary: { total: 0, inserted: 0, duplicates: 0, unmapped: 0 },
+          timings,
+        };
+        return responsePayload;
+      }
+
       publishOperation(deviceId, {
         stage: 'reading',
         message: 'Reading attendance logs from the device...',
         fetched: 0,
-        total: null,
+        total: sizeCheck.remoteSize,
       });
 
       // Use a fresh short-lived command connector. Never reuse the managed
       // realtime connector after it has been disconnected/removed.
-      const { createConnector } = require('./connectors/registry');
-      const commandConnector = createConnector(deviceConfig);
       logs = await commandConnector.pullAttendanceLogsFresh((progress = {}) => {
         publishOperation(deviceId, {
           stage: 'reading',
@@ -618,16 +665,24 @@ async function pullLogsFromDevice(deviceId) {
         throw Object.assign(new Error('Device endpoint or activation changed during the read. No fetched logs were imported; review before retrying.'), { statusCode: 409, code: 'DEVICE_OPERATION_CANCELLED' });
       }
 
+      const watermarked = filterLogsByWatermark(logs, deviceConfig.last_punch_time, {
+        forceFull: forceFull || sizeCheck.bufferResetDetected,
+      });
+      const candidateLogs = watermarked.candidates;
+      const syncMode = watermarked.applied ? 'incremental_watermark' : 'full';
+
       const processStartedAt = Date.now();
       publishOperation(deviceId, {
         stage: 'processing',
-        message: 'Processing attendance logs locally...',
+        message: watermarked.applied
+          ? `Processing ${candidateLogs.length} new log(s) (${watermarked.skippedCount} older skipped)...`
+          : 'Processing attendance logs locally...',
         fetched: logs.length,
-        total: logs.length,
+        total: candidateLogs.length,
         processed: 0,
       });
 
-      const processed = await processDeviceLogs(logs, deviceConfig, settings, {
+      const processed = await processDeviceLogs(candidateLogs, deviceConfig, settings, {
         onProgress(progress) {
           publishOperation(deviceId, {
             stage: 'processing',
@@ -648,7 +703,16 @@ async function pullLogsFromDevice(deviceId) {
       }
 
       const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
-      db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?').run(now, deviceId);
+      const nextLogCount = sizeCheck.remoteSize !== null ? sizeCheck.remoteSize : logs.length;
+      const nextFullReconcile = syncMode === 'full' ? now : (deviceConfig.last_full_reconcile_at || null);
+      db().prepare(
+        `UPDATE device_configs
+            SET last_sync_at = ?,
+                last_log_count = ?,
+                last_punch_time = ?,
+                last_full_reconcile_at = ?
+          WHERE id = ?`
+      ).run(now, nextLogCount, watermarked.newestPunchTime, nextFullReconcile, deviceId);
       saveDatabase();
       timings.process_ms = Date.now() - processStartedAt;
 
@@ -660,6 +724,13 @@ async function pullLogsFromDevice(deviceId) {
 
       responsePayload = {
         success: true,
+        skipped: false,
+        sync_mode: syncMode,
+        log_count: nextLogCount,
+        total_fetched: logs.length,
+        candidates_processed: candidateLogs.length,
+        skipped_by_watermark: watermarked.skippedCount,
+        buffer_reset_detected: sizeCheck.bufferResetDetected,
         records: responseRecords,
         records_total: processed.records.length,
         records_truncated: processed.records.length > responseRecords.length,
@@ -744,8 +815,8 @@ async function pullLogsFromDevice(deviceId) {
   });
 }
 
-async function syncLogsToDatabase(deviceId) {
-  return pullLogsFromDevice(deviceId);
+async function syncLogsToDatabase(deviceId, options = {}) {
+  return pullLogsFromDevice(deviceId, options);
 }
 
 async function importAttendanceFromDevice(deviceId, { startDate, endDate } = {}) {

@@ -383,6 +383,10 @@ function runMigrations() {
   ensureColumn('device_configs', 'auto_sync_enabled', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn('device_configs', 'connection_mode', "TEXT NOT NULL DEFAULT 'local'");
   ensureColumn('device_configs', 'transfer_key', 'TEXT');
+  // Incremental sync watermark state (non-destructive; NULL means full pull).
+  ensureColumn('device_configs', 'last_log_count', 'INTEGER');
+  ensureColumn('device_configs', 'last_punch_time', 'TEXT');
+  ensureColumn('device_configs', 'last_full_reconcile_at', 'TEXT');
   ensureColumn('attendance_records', 'device_id', 'INTEGER');
   ensureColumn('attendance_records', 'device_model', 'TEXT');
   ensureColumn('attendance_records', 'device_serial', 'TEXT');

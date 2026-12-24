@@ -273,8 +273,11 @@ async function pullLogsFromDevice(req, res) {
     if (Number(existing.is_active) !== 1) {
       return res.status(409).json({ error: 'Device is deactivated. Reactivate before pulling logs.' });
     }
+    const forceFull = String(req.query?.full || '').toLowerCase() === '1'
+      || String(req.query?.full || '').toLowerCase() === 'true'
+      || req.body?.full === true;
     const { pullLogsFromDevice } = require('../services/device/syncService');
-    const result = await pullLogsFromDevice(id);
+    const result = await pullLogsFromDevice(id, { forceFull });
     res.json({ message: 'Logs pulled from device', ...result, result });
   } catch (error) {
     console.error('Pull logs error:', error);
@@ -291,8 +294,11 @@ async function syncLogsToDatabase(req, res) {
     if (Number(existing.is_active) !== 1) {
       return res.status(409).json({ error: 'Device is deactivated. Reactivate before syncing logs.' });
     }
+    const forceFull = String(req.query?.full || '').toLowerCase() === '1'
+      || String(req.query?.full || '').toLowerCase() === 'true'
+      || req.body?.full === true;
     const { syncLogsToDatabase } = require('../services/device/syncService');
-    const result = await syncLogsToDatabase(id);
+    const result = await syncLogsToDatabase(id, { forceFull });
     res.json({ message: 'Logs synced to database', ...result, result });
   } catch (error) {
     console.error('Sync logs error:', error);
