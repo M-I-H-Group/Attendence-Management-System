@@ -78,6 +78,7 @@ class BridgeRuntime extends EventEmitter {
     metadata = {},
     allowedDeviceIps = process.env.AMS_BRIDGE_ALLOWED_DEVICE_IPS || '',
     allowedDevicePorts = process.env.AMS_BRIDGE_ALLOWED_DEVICE_PORTS || '4370',
+    allowDeviceWrites = String(process.env.AMS_BRIDGE_ALLOW_DEVICE_WRITES || '').toLowerCase() === 'true',
   } = {}) {
     super();
     this.url = String(url || '').trim();
@@ -86,6 +87,7 @@ class BridgeRuntime extends EventEmitter {
     this.DeviceClass = DeviceClass;
     this.allowedDeviceIps = String(allowedDeviceIps || '');
     this.allowedDevicePorts = String(allowedDevicePorts || '4370');
+    this.allowDeviceWrites = allowDeviceWrites === true;
     this.logger = logger;
     this.metadata = {
       appVersion: metadata?.appVersion ? String(metadata.appVersion).slice(0, 64) : null,
@@ -99,6 +101,7 @@ class BridgeRuntime extends EventEmitter {
     this.reconnectTimer = null;
     this.reconnectAttempt = 0;
     this.shuttingDown = false;
+    this.reconnectSuppressed = false;
     this.state = 'idle';
     this.lastConnectedAt = null;
     this.lastActivityAt = null;
@@ -128,7 +131,7 @@ class BridgeRuntime extends EventEmitter {
       lastActivityAt: this.lastActivityAt,
       lastError: this.lastError,
       localDeviceSessions: this.devices.size,
-      deviceWritesAllowed: false,
+      deviceWritesAllowed: this.allowDeviceWrites,
       deviceIpAllowlistConfigured: !!this.allowedDeviceIps.trim(),
     };
   }
@@ -142,7 +145,9 @@ class BridgeRuntime extends EventEmitter {
   }
 
   _log(level, message, meta = {}) {
-    const safeMessage = String(message || '').replace(this.token, '[REDACTED]');
+    let safeMessage = String(message || '');
+    if (this.token) safeMessage = safeMessage.replaceAll(this.token, '[REDACTED]');
+    safeMessage = safeMessage.replace(/Bearer\s+[^\s]+/gi, 'Bearer [REDACTED]');
     const entry = {
       at: new Date().toISOString(),
       level,
@@ -157,6 +162,7 @@ class BridgeRuntime extends EventEmitter {
   async start() {
     this.validateConfiguration();
     this.shuttingDown = false;
+    this.reconnectSuppressed = false;
     this._clearReconnectTimer();
     await this._disconnectDevices();
     await this._disconnectSocket();
@@ -167,6 +173,7 @@ class BridgeRuntime extends EventEmitter {
 
   async reconnect() {
     this.shuttingDown = false;
+    this.reconnectSuppressed = false;
     this._clearReconnectTimer();
     await this._disconnectDevices();
     await this._disconnectSocket();
@@ -246,12 +253,17 @@ class BridgeRuntime extends EventEmitter {
     const restored = new this.DeviceClass(config.ip_address, Number(config.port || 4370));
     try {
       await restored.connect(8000, 1);
+      if (this.shuttingDown) {
+        try { await restored.disconnect(); } catch (_) {}
+        return;
+      }
       this.devices.set(key, restored);
       if (wasStreaming) {
         await restored.startRealTimeLogs((event) => this._sendAttendanceEvent(config, event));
       }
     } catch (error) {
       this.devices.delete(key);
+      try { await restored.disconnect(); } catch (_) {}
       this._log('warn', `[Bridge] unable to restore device ${key}: ${redactError(error)}`);
     }
   }
@@ -282,11 +294,16 @@ class BridgeRuntime extends EventEmitter {
 
   _sendAttendanceEvent(config, event) {
     if (!this.ws || this.ws.readyState !== this.WebSocketImpl.OPEN) return;
-    this.ws.send(JSON.stringify({
-      type: 'attendance',
-      deviceId: config?.id ?? deviceKey(config),
-      event,
-    }));
+    try {
+      this.ws.send(JSON.stringify({
+        type: 'attendance',
+        deviceId: config?.id ?? deviceKey(config),
+        event,
+      }));
+    } catch (error) {
+      this._log('warn', `[Bridge] failed to send attendance event: ${redactError(error)}`);
+      return;
+    }
     this.lastActivityAt = new Date().toISOString();
     this.emit('status', this.getStatus());
   }
@@ -338,10 +355,28 @@ class BridgeRuntime extends EventEmitter {
         }
         case 'ping': {
           const device = this.devices.get(deviceKey(config));
-          return !!device?.connected;
+          if (!device?.connected) return false;
+          if (typeof device.ping === 'function' && !device.realTimeActive) {
+            try {
+              await device.ping();
+              return true;
+            } catch (_) {
+              return false;
+            }
+          }
+          return true;
         }
         case 'getAttendanceSize': {
           return this._withIsolatedDeviceCommand(config, async (device) => {
+            if (typeof device.getAttendanceSize === 'function') {
+              try {
+                const raw = await device.getAttendanceSize();
+                const parsed = typeof raw === 'number'
+                  ? raw
+                  : raw?.logCounts ?? raw?.logCount ?? raw?.attendanceCount ?? raw?.size ?? null;
+                if (parsed !== null) return parsed;
+              } catch (_) {}
+            }
             const capacity = await safeCall(device.zk, 'getInfo');
             return capacity?.logCounts ?? capacity?.logCount ?? capacity?.attendanceCount ?? null;
           });
@@ -355,9 +390,18 @@ class BridgeRuntime extends EventEmitter {
           );
         case 'getDeviceUsers':
           return this._withIsolatedDeviceCommand(config, (device) => device.zk.getUsers());
-        case 'setDeviceUser':
+        case 'setDeviceUser': {
+          if (!this.allowDeviceWrites) {
+            const error = new Error(
+              'Physical K40 writes are disabled on this office Bridge. Set AMS_BRIDGE_ALLOW_DEVICE_WRITES=true on the office PC to opt in.'
+            );
+            error.code = 'BRIDGE_DEVICE_WRITES_DISABLED';
+            error.statusCode = 403;
+            throw error;
+          }
           // Office-side independent opt-in and input validation also run here.
           return this._withIsolatedDeviceCommand(config, (device) => performDeviceRosterWrite(device.zk, payload));
+        }
         case 'startRealTimeLogs': {
           const device = await this._ensureConnected(config);
           device.stopRealTimeLogs();
@@ -401,14 +445,18 @@ class BridgeRuntime extends EventEmitter {
 
   _sendResponse(requestId, ok, result, error) {
     if (!this.ws || this.ws.readyState !== this.WebSocketImpl.OPEN) return;
-    this.ws.send(JSON.stringify({
-      type: 'response',
-      requestId,
-      ok,
-      result: ok ? result : undefined,
-      error: ok ? undefined : redactError(error),
-      code: ok ? undefined : error?.code || 'BRIDGE_AGENT_ERROR',
-    }));
+    try {
+      this.ws.send(JSON.stringify({
+        type: 'response',
+        requestId,
+        ok,
+        result: ok ? result : undefined,
+        error: ok ? undefined : redactError(error),
+        code: ok ? undefined : error?.code || 'BRIDGE_AGENT_ERROR',
+      }));
+    } catch (sendError) {
+      this._log('warn', `[Bridge] failed to send command response: ${redactError(sendError)}`);
+    }
   }
 
   async _disconnectDevices() {
@@ -426,7 +474,7 @@ class BridgeRuntime extends EventEmitter {
   }
 
   _scheduleReconnect() {
-    if (this.shuttingDown) return;
+    if (this.shuttingDown || this.reconnectSuppressed) return;
     this.reconnectAttempt += 1;
     const delay = Math.min(
       RECONNECT_MIN_MS * Math.pow(2, this.reconnectAttempt - 1),
@@ -517,7 +565,7 @@ class BridgeRuntime extends EventEmitter {
       const statusCode = Number(response?.statusCode || 0);
       if (statusCode === 401 || statusCode === 403) {
         this.lastError = 'Bridge authorization failed. Check the bridge key.';
-        this.shuttingDown = true;
+        this.reconnectSuppressed = true;
         this._setState('authorization_error', { lastError: this.lastError });
         this._log('error', `[Bridge] ${this.lastError}`);
         try { socket.close(); } catch (_) {}
@@ -528,7 +576,7 @@ class BridgeRuntime extends EventEmitter {
       if (this.ws !== socket) return;
       this.ws = null;
       await this._disconnectDevices();
-      if (!this.shuttingDown) this._scheduleReconnect();
+      if (!this.shuttingDown && !this.reconnectSuppressed) this._scheduleReconnect();
     });
 
     socket.on('error', (error) => {

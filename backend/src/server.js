@@ -20,7 +20,7 @@ const authRoutes = require('./routes/auth');
 const { createApiRouter } = require('./routes/apiRouter');
 const { initDatabase, getDb, testConnection, isDatabaseAvailable } = require('./config/database');
 const { warmUpSettings } = require('./services/settings');
-const { setSocketIO, startAutoSync } = require('./services/device/syncService');
+const { setSocketIO, startAutoSync, shutdown: shutdownSync } = require('./services/device/syncService');
 const connectionManager = require('./services/device/connectionManager');
 const bridgeHub = require('./services/device/bridgeHub');
 const securityHeaders = require('./middlewares/securityHeaders');
@@ -82,9 +82,12 @@ connectionManager.setSocketIO(io);
 
 if (String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase() === 'bridge') {
   bridgeHub.attach(server);
-  console.log(`Device transport: bridge (${process.env.BRIDGE_PATH || '/device-bridge'})`);
+  bridgeHub.on('connected', () => {
+    if (!isAcceptanceMode()) autoConnectDevices();
+  });
+  logger.info(`Device transport: bridge (${process.env.BRIDGE_PATH || '/device-bridge'})`);
 } else {
-  console.log('Device transport: direct');
+  logger.info('Device transport: direct');
 }
 
 // Public API routes.
@@ -146,6 +149,18 @@ function mountFrontend() {
 
 mountFrontend();
 
+// Final Express error handler so CORS rejections and unhandled route errors
+// always return structured JSON instead of default HTML pages.
+app.use((err, _req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = Number(err?.statusCode || err?.status) || 500;
+  logger.error('Unhandled HTTP error:', err?.message || err);
+  res.status(status).json({
+    error: status >= 500 ? 'Internal server error.' : (err?.message || 'Request failed.'),
+    ...(err?.code ? { code: err.code } : {}),
+  });
+});
+
 
 function autoConnectDevices() {
   try {
@@ -166,13 +181,18 @@ function autoConnectDevices() {
   }
 }
 
+let shuttingDown = false;
 async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   logger.info(`Received ${signal}, shutting down gracefully...`);
   try {
+    await shutdownSync();
     await connectionManager.shutdown();
     if (String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase() === 'bridge') {
       await bridgeHub.shutdown();
     }
+    await new Promise((resolve) => io.close(() => resolve()));
   } catch (err) {
     logger.error('Shutdown error:', err.message);
   }

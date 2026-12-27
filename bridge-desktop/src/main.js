@@ -128,12 +128,15 @@ function normalizeServerUrl(value) {
 }
 
 function bridgeUrlFor(serverUrl) {
-  const parsed = new URL(normalizeServerUrl(serverUrl));
-  parsed.protocol = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
-  parsed.pathname = '/device-bridge';
-  parsed.search = '';
-  parsed.hash = '';
-  return parsed.toString();
+  const parsed = new URL(String(serverUrl || '').trim());
+  const origin = normalizeServerUrl(serverUrl);
+  const wsUrl = new URL(origin);
+  wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+  const customPath = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname.replace(/\/+$/, '') : '';
+  wsUrl.pathname = customPath || '/device-bridge';
+  wsUrl.search = '';
+  wsUrl.hash = '';
+  return wsUrl.toString();
 }
 
 function applyLoginStartup(enabled) {
@@ -199,7 +202,14 @@ function recordLog(entry) {
 
   try {
     ensureRuntimeDirectories();
-    fs.appendFileSync(logPath(), JSON.stringify(safe) + '\n', 'utf8');
+    const targetLog = logPath();
+    try {
+      const stat = fs.statSync(targetLog);
+      if (stat.size >= 2 * 1024 * 1024) {
+        fs.renameSync(targetLog, `${targetLog}.1`);
+      }
+    } catch (_) {}
+    fs.appendFileSync(targetLog, JSON.stringify(safe) + '\n', 'utf8');
   } catch (_) {}
 
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -339,7 +349,6 @@ function updateTrayMenu(status = runtime?.getStatus()) {
       type: 'checkbox',
       checked: settingsCache?.startWithWindows === true,
       click: (item) => {
-        const current = publicSettings();
         const raw = readSettingsFile();
         raw.startWithWindows = item.checked;
         fs.writeFileSync(configPath(), JSON.stringify(raw, null, 2), 'utf8');

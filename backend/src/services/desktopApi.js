@@ -4,6 +4,7 @@ const http = require('http');
 const { Readable } = require('stream');
 const express = require('express');
 const { createApiRouter } = require('../routes/apiRouter');
+const { isDatabaseAvailable } = require('../config/database');
 const {
   PASSWORD_MAX_LENGTH,
   normalizeUsername,
@@ -375,8 +376,22 @@ class DesktopApi {
 
   async request({ method = 'GET', url = '', params = {}, data = {} } = {}) {
     const verb = String(method || 'GET').toUpperCase();
-    const rawPath = String(url || '').split('?')[0];
+    const urlStr = String(url || '');
+    const qIndex = urlStr.indexOf('?');
+    const rawPath = qIndex >= 0 ? urlStr.slice(0, qIndex) : urlStr;
+    const inlineQuery = qIndex >= 0 ? Object.fromEntries(new URLSearchParams(urlStr.slice(qIndex + 1))) : {};
+    const mergedParams = { ...inlineQuery, ...(params || {}) };
     const path = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+
+    if (verb === 'GET' && path === '/health') {
+      return response(200, { status: 'ok', runtime: 'desktop-portless' });
+    }
+    if (!isDatabaseAvailable()) {
+      return response(503, {
+        code: 'AMS_DATABASE_UNAVAILABLE',
+        error: 'Database unavailable. Stop editing and inspect the server before restarting.',
+      });
+    }
 
     if (verb === 'GET' && path === '/desktop/setup-status') {
       return response(200, { required: authUserCount() === 0 });
@@ -412,9 +427,6 @@ class DesktopApi {
     if (verb === 'POST' && path === '/auth/login') return this.login(data);
     if (verb === 'GET' && path === '/auth/me') return this.me();
     if (verb === 'POST' && path === '/auth/logout') return this.logout();
-    if (verb === 'GET' && path === '/health') {
-      return response(200, { status: 'ok', runtime: 'desktop-portless' });
-    }
 
     const session = this.currentSession();
     if (!session) {
@@ -425,7 +437,7 @@ class DesktopApi {
     return dispatchExpress({
       method: verb,
       path,
-      params,
+      params: mergedParams,
       body: data,
       user: session.user,
       auth: {

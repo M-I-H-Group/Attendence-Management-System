@@ -1,9 +1,11 @@
 const crypto = require('crypto');
+const { EventEmitter } = require('node:events');
 const { WebSocketServer, WebSocket } = require('ws');
 
 const DEFAULT_PATH = '/device-bridge';
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_BRIDGE_PAYLOAD_BYTES = 32 * 1024 * 1024;
+const HEARTBEAT_INTERVAL_MS = 30000;
 
 function safeEqual(left, right) {
   const a = Buffer.from(String(left || ''));
@@ -12,10 +14,12 @@ function safeEqual(left, right) {
   return crypto.timingSafeEqual(a, b);
 }
 
-class BridgeHub {
+class BridgeHub extends EventEmitter {
   constructor() {
+    super();
     this.wss = null;
     this.socket = null;
+    this.heartbeatTimer = null;
     this.pending = new Map();
     this.attendanceListeners = new Map();
     this.path = process.env.BRIDGE_PATH || DEFAULT_PATH;
@@ -64,12 +68,20 @@ class BridgeHub {
         try { this.socket.close(4001, 'Replaced by newer bridge connection'); } catch (_) {}
       }
       this.socket = ws;
+      ws.isAlive = true;
       this.connectedAt = new Date().toISOString();
       this.lastSeenAt = this.connectedAt;
       this.bridgeInfo = null;
+      this._startHeartbeat();
       console.info('[BridgeHub] Office device bridge connected');
+      this.emit('connected');
 
+      ws.on('pong', () => {
+        ws.isAlive = true;
+        this.lastSeenAt = new Date().toISOString();
+      });
       ws.on('message', (raw) => {
+        ws.isAlive = true;
         this.lastSeenAt = new Date().toISOString();
         this._handleMessage(raw);
       });
@@ -77,8 +89,9 @@ class BridgeHub {
         if (this.socket === ws) {
           this.socket = null;
           this.lastDisconnectedAt = new Date().toISOString();
+          this._stopHeartbeat();
+          this._rejectPending(new Error('Office device bridge disconnected'));
         }
-        this._rejectPending(new Error('Office device bridge disconnected'));
         console.warn('[BridgeHub] Office device bridge disconnected');
       });
       ws.on('error', (error) => {
@@ -228,7 +241,34 @@ class BridgeHub {
     }
   }
 
+  _startHeartbeat() {
+    this._stopHeartbeat();
+    this.heartbeatTimer = setInterval(() => {
+      const ws = this.socket;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        this._stopHeartbeat();
+        return;
+      }
+      if (ws.isAlive === false) {
+        console.warn('[BridgeHub] Bridge heartbeat timed out; terminating stale socket');
+        try { ws.terminate(); } catch (_) {}
+        return;
+      }
+      ws.isAlive = false;
+      try { ws.ping(); } catch (_) {}
+    }, HEARTBEAT_INTERVAL_MS);
+    this.heartbeatTimer.unref?.();
+  }
+
+  _stopHeartbeat() {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
   async shutdown() {
+    this._stopHeartbeat();
     this._rejectPending(new Error('Bridge hub shutting down'));
     this.attendanceListeners.clear();
     if (this.socket) {

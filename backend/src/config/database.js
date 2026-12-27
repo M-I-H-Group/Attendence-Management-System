@@ -62,7 +62,7 @@ class DatabaseWrapper {
     this._persist = persist;
     this._dirty = false;
     this._transactionDepth = 0;
-    this._dirtyBeforeTransaction = false;
+    this._dirtyStack = [];
     this._persistenceFailed = false;
   }
 
@@ -138,19 +138,34 @@ class DatabaseWrapper {
     const statement = String(sql || '').trim();
     const isBegin = /^BEGIN(?:\s|;|$)/i.test(statement);
     const isCommit = /^COMMIT(?:\s|;|$)/i.test(statement);
-    const isRollback = /^ROLLBACK(?:\s|;|$)/i.test(statement);
+    const isRollback = /^ROLLBACK(?:\s|;|$)/i.test(statement) && !/^ROLLBACK\s+TO\b/i.test(statement);
+    // Strip comments and CREATE TRIGGER ... END blocks so trigger-internal
+    // BEGIN ... END keywords are not mistaken for transaction control.
+    const strippedForTxCheck = statement
+      .replace(/--[^\r\n]*/g, '')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\bCREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b[\s\S]*?\bEND\s*;/gi, '');
+    const statements = strippedForTxCheck
+      .split(';')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const hasTxStatement = statements.some((s) => /^(?:BEGIN|COMMIT|ROLLBACK)(?:\s|$)/i.test(s));
+
+    if (statements.length > 1 && hasTxStatement) {
+      throw new Error('Multi-statement exec() with transaction control is not allowed; use transaction(fn) instead.');
+    }
 
     this._db.run(sql);
 
     if (isBegin) {
-      this._dirtyBeforeTransaction = this._dirty;
+      this._dirtyStack.push(this._dirty);
       this._transactionDepth += 1;
       return;
     }
 
     if (isRollback) {
       this._transactionDepth = Math.max(0, this._transactionDepth - 1);
-      this._dirty = this._dirtyBeforeTransaction;
+      this._dirty = this._dirtyStack.length > 0 ? this._dirtyStack.pop() : false;
       return;
     }
 
@@ -158,6 +173,7 @@ class DatabaseWrapper {
 
     if (isCommit) {
       this._transactionDepth = Math.max(0, this._transactionDepth - 1);
+      if (this._dirtyStack.length > 0) this._dirtyStack.pop();
       this._persistIfCommitted();
       return;
     }
@@ -169,7 +185,9 @@ class DatabaseWrapper {
     this.assertAvailable();
     try {
       this._db.run(`PRAGMA ${str}`);
-    } catch (_) {}
+    } catch (error) {
+      console.warn(`SQLite PRAGMA "${str}" failed:`, error.message);
+    }
   }
 
   save() {

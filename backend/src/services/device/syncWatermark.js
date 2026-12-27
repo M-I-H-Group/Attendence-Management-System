@@ -1,6 +1,15 @@
 'use strict';
 
 const DEFAULT_OVERLAP_MS = 5 * 60 * 1000;
+const DEFAULT_MAX_FUTURE_SKEW_MS = 60 * 60 * 1000;
+
+function extractAttendanceCount(rawSize) {
+  if (typeof rawSize === 'number') return parseCount(rawSize);
+  if (!rawSize || typeof rawSize !== 'object') return null;
+  return parseCount(
+    rawSize.logCounts ?? rawSize.logCount ?? rawSize.attendanceCount ?? rawSize.size ?? null
+  );
+}
 
 function parseCount(value) {
   if (value === null || value === undefined || value === '') return null;
@@ -68,13 +77,22 @@ function shouldSkipFullPull({ remoteSize, lastLogCount, forceFull = false } = {}
   };
 }
 
-function newestPunchTimeFromLogs(logs, fallback = null) {
-  let bestMs = parseTimestampMs(fallback);
+function newestPunchTimeFromLogs(logs, fallback = null, {
+  nowMs = Date.now(),
+  maxFutureSkewMs = DEFAULT_MAX_FUTURE_SKEW_MS,
+  resetFallback = false,
+} = {}) {
+  const maxAllowedMs = Number.isFinite(nowMs) && Number.isFinite(maxFutureSkewMs)
+    ? nowMs + maxFutureSkewMs
+    : Infinity;
+  let bestMs = resetFallback ? null : parseTimestampMs(fallback);
+  if (bestMs !== null && bestMs > maxAllowedMs) bestMs = null;
   let bestIso = bestMs !== null ? new Date(bestMs).toISOString() : null;
 
   for (const log of logs || []) {
-    const ms = parseTimestampMs(log?.checkTime);
-    if (ms !== null && (bestMs === null || ms > bestMs)) {
+    const ms = parseTimestampMs(log?.checkTime ?? log?.check_time);
+    if (ms === null || ms > maxAllowedMs) continue;
+    if (bestMs === null || ms > bestMs) {
       bestMs = ms;
       bestIso = new Date(ms).toISOString();
     }
@@ -90,9 +108,15 @@ function newestPunchTimeFromLogs(logs, fallback = null) {
 function filterLogsByWatermark(logs, lastPunchTime, {
   overlapMs = DEFAULT_OVERLAP_MS,
   forceFull = false,
+  nowMs = Date.now(),
+  maxFutureSkewMs = DEFAULT_MAX_FUTURE_SKEW_MS,
 } = {}) {
   const all = Array.isArray(logs) ? logs : [];
-  const newestPunchTime = newestPunchTimeFromLogs(all, lastPunchTime);
+  const newestPunchTime = newestPunchTimeFromLogs(all, lastPunchTime, {
+    nowMs,
+    maxFutureSkewMs,
+    resetFallback: forceFull,
+  });
   const watermarkMs = parseTimestampMs(lastPunchTime);
 
   if (forceFull || watermarkMs === null) {
@@ -130,6 +154,8 @@ function filterLogsByWatermark(logs, lastPunchTime, {
 
 module.exports = {
   DEFAULT_OVERLAP_MS,
+  DEFAULT_MAX_FUTURE_SKEW_MS,
+  extractAttendanceCount,
   shouldSkipFullPull,
   filterLogsByWatermark,
   newestPunchTimeFromLogs,

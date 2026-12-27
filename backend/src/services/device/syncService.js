@@ -524,8 +524,10 @@ async function reprocessUnmatchedEventsForDeviceUser(deviceId, deviceUserId, {
 }
 
 const {
+  extractAttendanceCount,
   shouldSkipFullPull,
   filterLogsByWatermark,
+  newestPunchTimeFromLogs,
 } = require('./syncWatermark');
 
 async function pullLogsFromDevice(deviceId, { forceFull = false } = {}) {
@@ -606,7 +608,7 @@ async function pullLogsFromDevice(deviceId, { forceFull = false } = {}) {
       if (typeof commandConnector.getAttendanceSize === 'function') {
         try {
           const rawSize = await commandConnector.getAttendanceSize();
-          const count = typeof rawSize === 'number' ? rawSize : rawSize?.logCounts ?? rawSize?.size ?? null;
+          const count = extractAttendanceCount(rawSize);
           sizeCheck = shouldSkipFullPull({
             remoteSize: count,
             lastLogCount: deviceConfig.last_log_count,
@@ -618,9 +620,6 @@ async function pullLogsFromDevice(deviceId, { forceFull = false } = {}) {
       }
 
       if (sizeCheck.skip) {
-        const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
-        db().prepare('UPDATE device_configs SET last_sync_at = ? WHERE id = ?').run(now, deviceId);
-        saveDatabase();
         timings.read_ms = Date.now() - readStartedAt;
         timings.total_ms = Date.now() - requestStartedAt;
         responsePayload = {
@@ -636,7 +635,17 @@ async function pullLogsFromDevice(deviceId, { forceFull = false } = {}) {
           records: [],
           records_total: 0,
           records_truncated: false,
-          summary: { total: 0, inserted: 0, duplicates: 0, unmapped: 0 },
+          summary: buildLogSummary([]),
+          employeeSummary: [],
+          sync: {
+            fetched: 0,
+            imported: 0,
+            duplicate: 0,
+            skipped: 0,
+            unmatched: 0,
+            unknown_state: 0,
+            errors: 0,
+          },
           timings,
         };
         return responsePayload;
@@ -703,8 +712,18 @@ async function pullLogsFromDevice(deviceId, { forceFull = false } = {}) {
       }
 
       const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
-      const nextLogCount = sizeCheck.remoteSize !== null ? sizeCheck.remoteSize : logs.length;
-      const nextFullReconcile = syncMode === 'full' ? now : (deviceConfig.last_full_reconcile_at || null);
+      const hadProcessingErrors = Number(processed.sync?.errors || 0) > 0;
+      const nextLogCount = hadProcessingErrors
+        ? deviceConfig.last_log_count
+        : (sizeCheck.remoteSize !== null ? sizeCheck.remoteSize : logs.length);
+      const validPunchTime = hadProcessingErrors
+        ? deviceConfig.last_punch_time
+        : newestPunchTimeFromLogs(processed.records, deviceConfig.last_punch_time, {
+            resetFallback: forceFull || sizeCheck.bufferResetDetected,
+          });
+      const nextFullReconcile = !hadProcessingErrors && syncMode === 'full'
+        ? now
+        : (deviceConfig.last_full_reconcile_at || null);
       db().prepare(
         `UPDATE device_configs
             SET last_sync_at = ?,
@@ -712,7 +731,7 @@ async function pullLogsFromDevice(deviceId, { forceFull = false } = {}) {
                 last_punch_time = ?,
                 last_full_reconcile_at = ?
           WHERE id = ?`
-      ).run(now, nextLogCount, watermarked.newestPunchTime, nextFullReconcile, deviceId);
+      ).run(now, nextLogCount, validPunchTime, nextFullReconcile, deviceId);
       saveDatabase();
       timings.process_ms = Date.now() - processStartedAt;
 
@@ -1003,15 +1022,24 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
         if (syncState.cancelled || syncStateMap.get(deviceId) !== syncState) return;
         if (!ownsStream(deviceId, syncState, connector)) return;
 
+        // Re-read device config inside the lock so we never evaluate or overwrite
+        // watermarks using a stale pre-lock snapshot.
+        const freshConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
+        if (!freshConfig || Number(freshConfig.is_active) !== 1 || Number(freshConfig.auto_sync_enabled) !== 1) {
+          stopAutoSync(deviceId);
+          return;
+        }
+        Object.assign(deviceConfig, freshConfig);
+
         // Phase C: fast size-check reconciliation before downloading the full buffer.
         let sizeCheck = { skip: false, reason: 'skipped_check', bufferResetDetected: false, remoteSize: null };
         if (typeof connector.getAttendanceSize === 'function') {
           try {
             const rawSize = await connector.getAttendanceSize();
-            const count = typeof rawSize === 'number' ? rawSize : rawSize?.logCounts ?? rawSize?.size ?? null;
+            const count = extractAttendanceCount(rawSize);
             sizeCheck = shouldSkipFullPull({
               remoteSize: count,
-              lastLogCount: deviceConfig.last_log_count,
+              lastLogCount: freshConfig.last_log_count,
               forceFull: false,
             });
           } catch (error) {
@@ -1030,7 +1058,7 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
           syncState.status = syncState.realtime ? 'realtime' : 'idle';
           emitEvent('device:status', {
             deviceId,
-            deviceName: deviceConfig.name,
+            deviceName: freshConfig.name,
             status: syncState.status,
             lastSyncAt: syncState.lastSyncAt,
           });
@@ -1039,11 +1067,17 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
 
         const logs = await connector.pullAttendanceLogsFresh();
         if (!ownsStream(deviceId, syncState, connector)) return;
-        const watermarked = filterLogsByWatermark(logs, deviceConfig.last_punch_time, {
+        const afterReadConfig = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
+        if (!afterReadConfig || Number(afterReadConfig.is_active) !== 1 || afterReadConfig.ip_address !== freshConfig.ip_address || Number(afterReadConfig.port) !== Number(freshConfig.port) || afterReadConfig.model !== freshConfig.model) {
+          console.warn(`[SyncService] Device settings changed during periodic read device=${deviceId}; discarding fetched logs.`);
+          return;
+        }
+
+        const watermarked = filterLogsByWatermark(logs, afterReadConfig.last_punch_time, {
           forceFull: sizeCheck.bufferResetDetected,
         });
         const settings2 = getCachedSettings();
-        const processed = await processDeviceLogs(watermarked.candidates, deviceConfig, settings2);
+        const processed = await processDeviceLogs(watermarked.candidates, afterReadConfig, settings2);
 
         if (processed.importedRecords.length > 0) {
           try {
@@ -1055,10 +1089,18 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
 
         const now = new Date();
         const nowSql = now.toISOString().slice(0, 19).replace('T', ' ');
-        const nextLogCount = sizeCheck.remoteSize !== null ? sizeCheck.remoteSize : logs.length;
-        const nextFullReconcile = watermarked.applied
-          ? (deviceConfig.last_full_reconcile_at || null)
-          : nowSql;
+        const hadProcessingErrors = Number(processed.sync?.errors || 0) > 0;
+        const nextLogCount = hadProcessingErrors
+          ? afterReadConfig.last_log_count
+          : (sizeCheck.remoteSize !== null ? sizeCheck.remoteSize : logs.length);
+        const validPunchTime = hadProcessingErrors
+          ? afterReadConfig.last_punch_time
+          : newestPunchTimeFromLogs(processed.records, afterReadConfig.last_punch_time, {
+              resetFallback: sizeCheck.bufferResetDetected,
+            });
+        const nextFullReconcile = !hadProcessingErrors && !watermarked.applied
+          ? nowSql
+          : (afterReadConfig.last_full_reconcile_at || null);
 
         syncState.lastSyncAt = now;
         syncState.lastSyncCount = processed.sync.imported;
@@ -1079,12 +1121,12 @@ async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
                   last_punch_time = ?,
                   last_full_reconcile_at = ?
             WHERE id = ?`
-        ).run(nowSql, nextLogCount, watermarked.newestPunchTime, nextFullReconcile, deviceId);
+        ).run(nowSql, nextLogCount, validPunchTime, nextFullReconcile, deviceId);
         saveDatabase();
 
         emitEvent('device:synced', {
           deviceId,
-          deviceName: deviceConfig.name,
+          deviceName: afterReadConfig.name,
           importedRecords: processed.sync.imported,
           sync: processed.sync,
           lastSyncAt: now,

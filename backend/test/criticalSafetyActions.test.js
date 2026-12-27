@@ -190,7 +190,7 @@ test('database ROLLBACK restores dirty state and returns before persistence', ()
   const branch = db.match(/if \(isRollback\) \{([\s\S]*?)\n\s*\}/)?.[1];
   assert.ok(branch, 'ROLLBACK guard exists');
   assert.doesNotMatch(branch, /_persistIfCommitted|\.save\(/);
-  assert.match(branch, /this\._dirty = this\._dirtyBeforeTransaction;/);
+  assert.match(branch, /this\._dirty = this\._dirtyStack\.length > 0 \? this\._dirtyStack\.pop\(\) : false;/);
   assert.match(branch, /return;/);
   // Real SQLite transaction behavior is covered in databasePersistenceSafety.test.js.
 });

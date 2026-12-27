@@ -17,6 +17,21 @@ function isJsonFormat() {
   return String(process.env.LOG_FORMAT || '').toLowerCase() === 'json';
 }
 
+function safeSerialize(value) {
+  const seen = new WeakSet();
+  return JSON.stringify(value, (_key, val) => {
+    if (typeof val === 'bigint') return val.toString();
+    if (val instanceof Error) {
+      return { name: val.name, message: val.message, stack: val.stack };
+    }
+    if (val && typeof val === 'object') {
+      if (seen.has(val)) return '[Circular]';
+      seen.add(val);
+    }
+    return val;
+  });
+}
+
 function emit(level, message, meta) {
   if (LEVELS[level] < currentLevelValue()) return;
 
@@ -32,7 +47,11 @@ function emit(level, message, meta) {
       message: String(message),
     };
     if (meta !== undefined) entry.meta = meta;
-    sink(JSON.stringify(entry));
+    try {
+      sink(safeSerialize(entry));
+    } catch (_) {
+      sink(JSON.stringify({ timestamp: entry.timestamp, level, message: entry.message }));
+    }
     return;
   }
 
