@@ -30,7 +30,8 @@ if ($nodeVersion -notmatch '^v22\.') {
   Write-Warning "Release builder is running on $nodeVersion. Production cPanel must use Node >=22.12.0 and <23."
 }
 
-$branch = (git branch --show-current).Trim()
+$branch = ((git branch --show-current) | Out-String).Trim()
+if (-not $branch) { $branch = '(detached HEAD)' }
 $commit = (git rev-parse --short HEAD).Trim()
 Write-Host "Git branch: $branch"
 Write-Host "Git commit: $commit"

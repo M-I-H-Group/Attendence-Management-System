@@ -1,15 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  matchPath,
+  createDesktopExpressApp,
   invokeController,
 } = require('../src/services/desktopApi');
 
-test('desktop route matcher extracts only exact dynamic routes', () => {
-  assert.deepEqual(matchPath('/employees/42', '/employees/:id'), { id: '42' });
-  assert.deepEqual(matchPath('/devices/7/pull-logs', '/devices/:id/pull-logs'), { id: '7' });
-  assert.equal(matchPath('/devices/7/pull-logs/extra', '/devices/:id/pull-logs'), null);
-  assert.equal(matchPath('/attendance/stats', '/devices/:id'), null);
+test('desktop Express app factory exposes a routable app instance', () => {
+  const app = createDesktopExpressApp();
+  assert.equal(typeof app.handle, 'function');
+  assert.ok(app._router && Array.isArray(app._router.stack));
 });
 
 test('desktop controller adapter forwards request context and status', async () => {
