@@ -1,8 +1,10 @@
 const {
   PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
   normalizeUsername,
   findUserByUsername,
   verifyPassword,
+  resetUserPassword,
   publicUser,
   createSession,
   destroySession,
@@ -155,10 +157,54 @@ function logout(req, res, next) {
   }
 }
 
+async function changePassword(req, res, next) {
+  noStore(res);
+  const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+  const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+  const minLen = Number(PASSWORD_MIN_LENGTH) || 8;
+
+  if (!currentPassword || !newPassword) {
+    return res.status(400).json({ error: 'Current password and new password are required.' });
+  }
+  if (newPassword.length < minLen || newPassword.length > PASSWORD_MAX_LENGTH) {
+    return res.status(400).json({
+      error: `New password must be between ${minLen} and ${PASSWORD_MAX_LENGTH} characters.`,
+    });
+  }
+  if (currentPassword === newPassword) {
+    return res.status(400).json({ error: 'New password must be different from your current password.' });
+  }
+
+  try {
+    const user = findUserByUsername(req.user?.username);
+    const ok = await verifyPassword(currentPassword, user?.password_hash || '');
+    if (!user || !ok) {
+      return res.status(403).json({
+        error: 'Current password is incorrect.',
+        code: 'INVALID_CURRENT_PASSWORD',
+      });
+    }
+
+    await resetUserPassword(user.username, newPassword);
+    const session = createSession(user.id, {
+      ipAddress: req.ip || req.socket?.remoteAddress || '',
+      userAgent: req.get('user-agent') || '',
+    });
+    res.setHeader('Set-Cookie', buildSessionCookie(session.token));
+    return res.status(200).json({
+      message: 'Password updated successfully.',
+      session: { expires_at: session.expiresAt },
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
 module.exports = {
   login,
   me,
   logout,
+  changePassword,
   _limiterConfig: limiterConfig,
   _blockedForMs: blockedForMs,
   _recordFailure: recordFailure,

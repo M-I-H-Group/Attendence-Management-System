@@ -14,6 +14,7 @@ import { LoadingScreen } from '../../components/ui/Spinner';
 import { useToast } from '../../context/ToastContext';
 import { punchSnapshot } from '../../utils/editSnapshots';
 import { safeFullMonth } from '../../utils/calendarPreference';
+import DayPunchTimelineDrawer from './DayPunchTimelineDrawer';
 
 const SLOT_META = {
   check_in: { label: 'CHECK-IN', type: 'IN', optionKey: 'in' },
@@ -255,6 +256,7 @@ export default function FormattedAttendanceTable({
   const [refreshing, setRefreshing] = useState(false);
   const [addModal, setAddModal] = useState({ open: false, row: null, slot: null });
   const [manageRow, setManageRow] = useState(null);
+  const [timelineRow, setTimelineRow] = useState(null);
   const [editingPunch, setEditingPunch] = useState(null);
   const [savingPunch, setSavingPunch] = useState(false);
   const [editReason, setEditReason] = useState('');
@@ -852,6 +854,17 @@ export default function FormattedAttendanceTable({
                                 {record.regular_evidence.state === 'needs_review' && <span className="block text-amber-700">Evidence needs review</span>}
                               </p>
                             )}
+                            {(Number(record.punch_count || 0) > 4 || (record.anomalies || []).length > 0) && (
+                              <button
+                                type="button"
+                                onClick={() => setTimelineRow(record)}
+                                className="mt-1 inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 hover:bg-amber-100"
+                              >
+                                {Number(record.punch_count || 0) > 4
+                                  ? `${record.punch_count} punches (+${record.punch_count - 4})`
+                                  : record.anomalies[0]?.label}
+                              </button>
+                            )}
                           </td>
                           <td className="border-b border-r border-slate-200 px-3 py-3 text-center font-mono text-xs font-semibold text-slate-700">{record.date_bs}</td>
                           <td className="border-b border-r border-slate-200 px-3 py-3 text-center text-xs text-slate-600">{record.day}</td>
@@ -1059,6 +1072,19 @@ export default function FormattedAttendanceTable({
           </div>
         )}
       </Modal>
+
+      <DayPunchTimelineDrawer
+        record={timelineRow}
+        onClose={() => setTimelineRow(null)}
+        onAddPunch={(row) => {
+          setTimelineRow(null);
+          openAddPunch(row, null);
+        }}
+        onEditPunch={(punch, row) => {
+          setTimelineRow(null);
+          startPunchEdit(punch, row);
+        }}
+      />
 
       <ConfirmDialog
         open={confirmPunchDeletion}

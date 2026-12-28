@@ -86,8 +86,23 @@ function buildExportEventSummary({ checkIns = [], checkOuts = [], otCheckIns = [
   };
 }
 
+function formatAllPunchesText(records = []) {
+  const sorted = [...(Array.isArray(records) ? records : [])]
+    .filter((r) => r && r.check_time)
+    .sort((a, b) => String(a.check_time).localeCompare(String(b.check_time)));
+
+  return sorted
+    .map((r) => {
+      const timePart = String(r.check_time).split(/[ T]/)[1]?.slice(0, 8) || String(r.check_time);
+      const dir = r.check_type === 'check_out' ? 'OUT' : 'IN';
+      const ot = Number(r.is_overtime) ? ' (OT)' : '';
+      return `${timePart} ${dir}${ot}`;
+    })
+    .join(' | ');
+}
+
 function buildExportSessionColumns({ checkIns = [], checkOuts = [], otCheckIns = [], otCheckOuts = [], maxSessions = 1 } = {}) {
-  const safeMax = Math.max(1, Math.min(4, parseInt(maxSessions, 10) || 1));
+  const safeMax = Math.max(1, Math.min(12, parseInt(maxSessions, 10) || 1));
   const headers = [];
   const values = {};
 
@@ -129,4 +144,4 @@ function collectExportSessionHeaders(rows = []) {
   });
 }
 
-module.exports = { buildExportEventSummary, buildExportSessionColumns, collectExportSessionHeaders, buildDisplayPunchColumns, sequencePunches, dedupePunches };
+module.exports = { buildExportEventSummary, buildExportSessionColumns, collectExportSessionHeaders, buildDisplayPunchColumns, sequencePunches, dedupePunches, formatAllPunchesText };

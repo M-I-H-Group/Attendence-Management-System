@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useDateSystem } from '../../context/DateSystemContext';
 import { useAuth } from '../../context/AuthContext';
 import { getSocket } from '../../services/socket';
@@ -24,6 +24,15 @@ export default function Topbar({ onToggleSidebar }) {
   const { user, logout } = useAuth();
   const location = useLocation();
   const [devices, setDevices] = useState({});
+  const [bridgeStatus, setBridgeStatus] = useState(null);
+
+  useEffect(() => {
+    let mounted = true;
+    api.get('/devices/bridge/status').then(({ data }) => {
+      if (mounted) setBridgeStatus(data || null);
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, [location.pathname]);
 
   useEffect(() => {
     let mounted = true;
@@ -83,6 +92,20 @@ export default function Topbar({ onToggleSidebar }) {
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3">
+        {bridgeStatus?.required && (
+          <Link
+            to="/devices"
+            className={`hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold sm:inline-flex ${
+              bridgeStatus.connected
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+            }`}
+            title={bridgeStatus.connected ? 'Office Bridge is connected' : 'Office Bridge is offline — live K40 sync paused'}
+          >
+            <span className={`h-2 w-2 rounded-full ${bridgeStatus.connected ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+            {bridgeStatus.connected ? 'Bridge online' : 'Bridge offline'}
+          </Link>
+        )}
         {total > 0 && (
           <div className="hidden items-center rounded-lg border border-slate-200 bg-white px-3 py-2 sm:flex">
             <StatusPulse

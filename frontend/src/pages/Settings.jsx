@@ -10,6 +10,7 @@ import { LoadingScreen } from '../components/ui/Spinner';
 import { useDateSystem } from '../context/DateSystemContext';
 import { useToast } from '../context/ToastContext';
 import RemoteAccessSettings from '../features/devices/RemoteAccessSettings';
+import ChangePasswordCard from '../components/settings/ChangePasswordCard';
 import DateConverter from '../features/settings/DateConverter';
 import { settingsPatch } from '../utils/editSnapshots';
 
@@ -487,6 +488,7 @@ export default function Settings() {
               <RemoteAccessSettings />
             </>
           )}
+          <ChangePasswordCard />
         </div>
       </div>
 

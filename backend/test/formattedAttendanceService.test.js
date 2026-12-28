@@ -352,6 +352,8 @@ test('formatted export projection matches the values displayed by the attendance
     'Working Hour (Excl. Lunch)': '—',
     'Total Working Hour (Incl. Lunch)': '—',
     'Total Diff': '—',
+    'Punch Count': 0,
+    'All Punches': '',
   });
 });
 

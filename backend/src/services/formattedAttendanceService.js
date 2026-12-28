@@ -2,6 +2,8 @@ const { getDb } = require('../config/database');
 const changeRepository = require('../repositories/attendanceChangeRepository');
 const { getCachedSettings, todayInTimezone, getDuplicatePunchGapMs } = require('./settings');
 const { assessRegularPunches } = require('./attendanceEvidence');
+const { calculateDailyWorkingSummary } = require('./punchSession');
+const { formatAllPunchesText } = require('./exportFormatter');
 const { adToBs, weekdayName, addDays } = require('../utils/bikramSambat');
 const { daySpan } = require('./pagination');
 
@@ -530,6 +532,10 @@ function buildFormattedRecord(records, selection, settings) {
     _working_hour_excl_min: calc.working_hour_excl_min,
     _working_hour_incl_min: calc.working_hour_incl_min,
     _total_diff_min: calc.total_diff_min,
+    ...calculateDailyWorkingSummary(records, {
+      mode: settings?.attendance_hours_mode || 'every_valid_pair',
+      minGapMs: getDuplicatePunchGapMs(settings),
+    }),
     exceptions,
   };
 }
@@ -553,6 +559,8 @@ const FORMATTED_EXPORT_HEADERS = [
   'Working Hour (Excl. Lunch)',
   'Total Working Hour (Incl. Lunch)',
   'Total Diff',
+  'Punch Count',
+  'All Punches',
 ];
 
 function formatAdDisplay(date) {
@@ -586,6 +594,8 @@ function projectFormattedAttendanceRow(record) {
     'Working Hour (Excl. Lunch)': record.incomplete ? '—' : (record.working_hour_excl || '—'),
     'Total Working Hour (Incl. Lunch)': record.incomplete ? '—' : (record.working_hour_incl || '—'),
     'Total Diff': record.incomplete ? '—' : (record.total_diff || '—'),
+    'Punch Count': Number(record.punch_count || 0),
+    'All Punches': formatAllPunchesText(record.all_punches || []),
   };
 }
 

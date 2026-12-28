@@ -145,4 +145,99 @@ function shiftEndCutoff(time, parsedEnd) {
   return cutoff;
 }
 
-module.exports = { pairPunchSessions, dedupePunches, normalizePunchSequence };
+function calculateDailyWorkingSummary(records = [], {
+  mode = 'every_valid_pair',
+  minGapMs = 0,
+} = {}) {
+  const safeMode = mode === 'first_in_last_out' ? 'first_in_last_out' : 'every_valid_pair';
+  const sorted = [...(Array.isArray(records) ? records : [])]
+    .filter((r) => r && r.check_time)
+    .sort((a, b) => String(a.check_time).localeCompare(String(b.check_time)) || Number(a.id || 0) - Number(b.id || 0));
+
+  const regular = sorted.filter((r) => !Number(r.is_overtime));
+  const checkInTimes = [];
+  const checkOutTimes = [];
+  for (const r of regular) {
+    const dt = new Date(String(r.check_time).replace(' ', 'T'));
+    if (!Number.isFinite(dt.getTime())) continue;
+    if (r.check_type === 'check_in') checkInTimes.push(dt);
+    else if (r.check_type === 'check_out') checkOutTimes.push(dt);
+  }
+
+  const paired = pairPunchSessions(checkInTimes, checkOutTimes, minGapMs);
+  const session_pairs = paired.map((s, idx) => ({
+    session: idx + 1,
+    in_time: s.in ? s.in.toISOString() : null,
+    out_time: s.out ? s.out.toISOString() : null,
+    duration_seconds: s.in && s.out && s.out > s.in ? Math.round((s.out.getTime() - s.in.getTime()) / 1000) : null,
+    status: s.out ? 'complete' : 'open',
+  }));
+
+  const pairedSeconds = session_pairs.reduce((sum, s) => sum + Number(s.duration_seconds || 0), 0);
+
+  let calculatedWorkSeconds = pairedSeconds;
+  if (safeMode === 'first_in_last_out') {
+    const allRegularTimes = [...checkInTimes, ...checkOutTimes].sort((a, b) => a - b);
+    if (allRegularTimes.length >= 2) {
+      const span = Math.round((allRegularTimes[allRegularTimes.length - 1].getTime() - allRegularTimes[0].getTime()) / 1000);
+      calculatedWorkSeconds = span > 0 ? span : 0;
+    } else {
+      calculatedWorkSeconds = 0;
+    }
+  }
+
+  const anomalies = [];
+  if (regular.length > 4) {
+    anomalies.push({
+      code: 'extra_punches',
+      label: `${regular.length} punches (+${regular.length - 4})`,
+    });
+  }
+
+  const normalized = normalizePunchSequence({
+    checkIns: checkInTimes,
+    checkOuts: checkOutTimes,
+    minGapMs,
+  });
+  for (const r of normalized.repairs || []) {
+    if (r.reason?.includes('Orphan Check Out')) {
+      anomalies.push({ code: 'orphan_out', label: 'Orphan OUT', time: r.time?.toISOString?.() || null });
+    } else if (r.reason?.includes('Repeated check_in')) {
+      anomalies.push({ code: 'repeated_in', label: 'Repeated IN', time: r.time?.toISOString?.() || null });
+    } else if (r.reason?.includes('Repeated check_out')) {
+      anomalies.push({ code: 'repeated_out', label: 'Repeated OUT', time: r.time?.toISOString?.() || null });
+    }
+  }
+  if (session_pairs.some((s) => s.status === 'open')) {
+    anomalies.push({ code: 'missing_out', label: 'Missing OUT' });
+  }
+
+  // Deduplicate repeated anomaly codes while preserving first-seen order.
+  const seenCodes = new Set();
+  const uniqueAnomalies = anomalies.filter((item) => {
+    if (seenCodes.has(item.code)) return false;
+    seenCodes.add(item.code);
+    return true;
+  });
+
+  return {
+    hours_mode: safeMode,
+    punch_count: sorted.length,
+    regular_punch_count: regular.length,
+    overflow_punches: regular.slice(4),
+    session_pairs,
+    calculated_work_seconds: calculatedWorkSeconds,
+    anomalies: uniqueAnomalies,
+    all_punches: sorted.map((r) => ({
+      id: Number(r.id),
+      check_time: r.check_time,
+      check_type: r.check_type,
+      is_overtime: Number(r.is_overtime) ? 1 : 0,
+      device_raw_state: r.device_raw_state ?? null,
+      source: r.source || null,
+      notes: r.notes || null,
+    })),
+  };
+}
+
+module.exports = { pairPunchSessions, dedupePunches, normalizePunchSequence, calculateDailyWorkingSummary };
