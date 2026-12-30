@@ -5,6 +5,7 @@ const deviceEventRepository = require('../../repositories/deviceEventRepository'
 const attendanceRepository = require('../../repositories/attendanceRepository');
 const { getCachedSettings } = require('../settings');
 const { normalizeDeviceTimestamp } = require('./deviceTimestamp');
+const { notifyInvalidPunchSequence } = require('../attendanceNotificationService');
 const { buildAttendanceEventDto } = require('../attendanceEventDto');
 const { resyncPunchedEmployees } = require('../sandwichSync');
 const { validateDevicePunchType } = require('./punchState');
@@ -343,6 +344,12 @@ function ingestRecordInTransaction(record, deviceConfig, timezone, settings) {
     checkType: incomingType, isOvertime: incomingOvertime,
   });
   const stored = attendanceRepository.findById(insertResult.lastInsertRowid);
+  if (!incomingOvertime) {
+    const attendanceDate = String(sqliteDate).slice(0, 10);
+    void notifyInvalidPunchSequence(emp.id, attendanceDate).catch((error) => {
+      console.error('Attendance punch notification failed:', error.message);
+    });
+  }
   return {
     ...baseOutcome, status: 'imported', employee: emp,
     record: buildAttendanceEventDto(stored, deviceInfoPayload(deviceConfig)),
