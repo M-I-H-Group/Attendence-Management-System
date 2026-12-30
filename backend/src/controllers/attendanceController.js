@@ -748,6 +748,21 @@ async function bulkDeleteAttendance(req, res) {
     }
 
     const uniqueRecords = Array.from(new Map(recordsToDelete.map((record) => [Number(record.id), record])).values());
+    const deletedIds = new Set(uniqueRecords.map((record) => Number(record.id)));
+    const affectedRegularDays = new Map();
+    for (const record of uniqueRecords) {
+      if (Number(record.is_overtime)) continue;
+      const date = String(record.check_time).split(' ')[0].split('T')[0];
+      const key = Number(record.employee_id) + '|' + date;
+      if (!affectedRegularDays.has(key)) {
+        affectedRegularDays.set(key, { employeeId: Number(record.employee_id), date });
+      }
+    }
+    for (const { employeeId, date } of affectedRegularDays.values()) {
+      const before = regularPunchesForDay(employeeId, date);
+      const after = before.filter((record) => !deletedIds.has(Number(record.id)));
+      assertNoNewSequenceIssues(before, after, date);
+    }
     if (req.body.expected_records !== undefined) {
       const expected = req.body.expected_records;
       if (parsed.value.mode !== 'ids' || !Array.isArray(expected) || expected.length !== parsed.value.ids.length ||
