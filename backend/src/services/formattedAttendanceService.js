@@ -450,7 +450,7 @@ function buildFormattedRecord(records, selection, settings, dayStatus = null, bu
 
   const calendar = calendarFields(date);
   const exceptions = (workday.errors || []).map((reason) => {
-    const timeMatch = String(reason).match(/at (\\d{2}:\\d{2})/);
+    const timeMatch = String(reason).match(/at (\d{2}:\d{2})/);
     const relatedPunch = timeMatch
       ? records.find((record) => timeLabel(record.check_time) === timeMatch[1])
       : null;
