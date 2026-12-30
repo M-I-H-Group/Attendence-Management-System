@@ -94,33 +94,35 @@ const cors=(origin:string)=>({...(origin&&allowedOrigin(origin)?{"Access-Control
 async function session(req:Request){
  const token=cookies(req.headers.get("cookie"))[COOKIE_NAME];if(!token)return null;
  const hash=await sha256(token);
- const s=result(await db.from("ams_auth_sessions").select("id,user_id,expires_at").eq("token_hash",bytea(hash)).maybeSingle());
+ const s=result(await db.from("auth_sessions").select("id,user_id,expires_at").eq("token_hash",hash).maybeSingle());
  if(!s)return null;
- if(Date.parse(s.expires_at)<=Date.now()){await db.from("ams_auth_sessions").delete().eq("id",s.id);return null;}
- const u=result(await db.from("ams_auth_users").select("id,username,is_active").eq("id",s.user_id).maybeSingle());
- if(!u||u.is_active!==true)return null;
- await db.from("ams_auth_sessions").update({last_seen_at:new Date().toISOString()}).eq("id",s.id);
- return {token,sessionId:s.id,expiresAt:s.expires_at,user:{id:Number(u.id),username:u.username}};
+ if(Date.parse(s.expires_at)<=Date.now()){await db.from("auth_sessions").delete().eq("id",s.id);return null;}
+ const u=result(await db.from("auth_users").select("id,username,is_active,must_change_password").eq("id",s.user_id).maybeSingle());
+ if(!u||Number(u.is_active)!==1)return null;
+ await db.from("auth_sessions").update({last_seen_at:new Date().toISOString()}).eq("id",s.id);
+ return {token,sessionId:Number(s.id),expiresAt:s.expires_at,user:{id:Number(u.id),username:u.username,must_change_password:!!u.must_change_password}};
 }
 async function login(req:Request,body:any):Promise<Response>{
  const username=String(body?.username||"").trim().toLowerCase(),password=typeof body?.password==="string"?body.password:"";
  if(!username||!password||username.length>100||password.length>256)return json(400,{error:"Username and password are required."});
  const client=ip(req),now=Date.now();
- const attempt=result(await db.from("ams_auth_login_attempts").select("*").eq("client_key",client).maybeSingle());
- const blocked=attempt?.blocked_until?Date.parse(attempt.blocked_until):0;
- if(blocked>now){const seconds=Math.ceil((blocked-now)/1000);return json(429,{error:"Too many failed sign-in attempts. Try again later.",code:"AUTH_RATE_LIMITED",retry_after_seconds:seconds},{"Retry-After":String(seconds)});}
- const user=result(await db.from("ams_auth_users").select("*").eq("username",username).maybeSingle());
- const valid=!!user&&user.is_active===true&&await verifyPassword(password,user.password_hash);
+ const attempt=result(await db.from("auth_login_attempts").select("*").eq("client_key",client).maybeSingle());
+ const blocked=Number(attempt?.blocked_until||0);
+ if(blocked>now){const seconds=Math.max(1,Math.ceil((blocked-now)/1000));return json(429,{error:"Too many failed sign-in attempts. Try again later.",code:"AUTH_RATE_LIMITED",retry_after_seconds:seconds},{"Retry-After":String(seconds)});}
+ const user=result(await db.from("auth_users").select("*").eq("username",username).maybeSingle());
+ const valid=!!user&&Number(user.is_active)===1&&await verifyPassword(password,user.password_hash);
  if(!valid){
-   const failures=attempt&&now-Date.parse(attempt.started_at)<900000?Number(attempt.failures||0)+1:1;
-   await db.from("ams_auth_login_attempts").upsert({client_key:client,failures,started_at:new Date(attempt&&now-Date.parse(attempt.started_at)<900000?Date.parse(attempt.started_at):now).toISOString(),blocked_until:failures>=5?new Date(now+900000).toISOString():null,updated_at:new Date().toISOString()},{onConflict:"client_key"});
-   return json(401,{error:"Invalid username or password.",code:"INVALID_CREDENTIALS"});
+  const started=Number(attempt?.started_at||0);
+  const recent=!!attempt&&Number.isFinite(started)&&now-started<900000;
+  const failures=recent?Number(attempt.failures||0)+1:1;
+  await db.from("auth_login_attempts").upsert({client_key:client,failures,started_at:recent?started:now,blocked_until:failures>=5?now+900000:0,updated_at:new Date().toISOString()},{onConflict:"client_key"});
+  return json(401,{error:"Invalid username or password.",code:"INVALID_CREDENTIALS"});
  }
- await db.from("ams_auth_login_attempts").delete().eq("client_key",client);
- await db.from("ams_auth_users").update({last_login_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",user.id);
+ await db.from("auth_login_attempts").delete().eq("client_key",client);
+ await db.from("auth_users").update({last_login_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",user.id);
  const token=b64e(crypto.getRandomValues(new Uint8Array(32))),tokenHash=await sha256(token),expiry=new Date(now+SESSION_HOURS*3600000).toISOString();
- result(await db.from("ams_auth_sessions").insert({user_id:user.id,token_hash:bytea(tokenHash),expires_at:expiry,last_seen_at:new Date().toISOString(),ip_address:client,user_agent:(req.headers.get("user-agent")||"").slice(0,500)}));
- return json(200,{user:{id:Number(user.id),username:user.username},session:{expires_at:expiry}},{"Set-Cookie":cookie(token)});
+ result(await db.from("auth_sessions").insert({user_id:user.id,token_hash:tokenHash,expires_at:expiry,last_seen_at:new Date().toISOString(),ip_address:client,user_agent:(req.headers.get("user-agent")||"").slice(0,500)}));
+ return json(200,{user:{id:Number(user.id),username:user.username,must_change_password:!!user.must_change_password},session:{expires_at:expiry}},{"Set-Cookie":cookie(token)});
 }
 async function settings(){
  let rows=result(await db.from("system_settings").select("setting_key,setting_value"));
@@ -442,7 +444,7 @@ async function ingestAdmsAttendance(device:any,serial:string,rawLine:string,requ
   enroll_id:pin,device_record_id:workcode,raw_state:stateRaw,verify_mode:verifyMode,
   raw_check_time:timestamp,normalized_check_time:normalized,check_type:checkType,
   is_overtime:0,ingest_status:ingestStatus,employee_id:employee?Number(employee.id):null,
-  raw_payload:{serial,pin,timestamp,state:stateRaw,verify_mode:verifyMode,workcode,raw_line:rawLine}
+  raw_payload:JSON.stringify({serial,pin,timestamp,state:stateRaw,verify_mode:verifyMode,workcode,raw_line:rawLine})
  };
  const inserted=await db.from("raw_device_events").insert(rawEvent).select("id").single();
  if(inserted.error){
@@ -609,7 +611,7 @@ async function business(req:Request,path:string,url:URL,actor:any):Promise<Respo
  if(root==="devices"&&method==="GET"&&parts[1]==="bridge"&&parts[2]==="status"){
   return json(200,{bridge:{required:false,connected:null,status:"not_required",transport:"adms-push",message:"The K40 sends attendance data directly to the hosted AMS API. No desktop Bridge is required when ADMS is enabled on the terminal."}});
  }
- if(root==="devices"&&method==="POST"&&parts[1]==="test-connection"&&parts.length===2){return json(503,{error:"The office Bridge is offline. Live ZKTeco connectivity can only be tested from the office network.",code:"DEVICE_BRIDGE_OFFLINE"});}
+ if(root==="devices"&&method==="POST"&&parts[1]==="test-connection"&&parts.length===2){return json(200,{message:"The hosted API uses direct ADMS push. It cannot open a TCP session to a private 192.168.x.x address; check the K40 ADMS heartbeat instead.",result:{reachable:false,handshake:false,transport:"adms-push"}});}
  if(root==="devices"&&method==="POST"&&parts.length===1){
   const name=String(body.name||"").trim(),address=String(body.ip_address||"").trim(),serial=String(body.device_serial||"").trim().toUpperCase();
   if(!name||!address)return json(400,{error:"Device name and LAN IP address are required."});
@@ -652,29 +654,98 @@ async function business(req:Request,path:string,url:URL,actor:any):Promise<Respo
   if(method==="GET"&&parts[2]==="sync-status")return json(200,{status:{status:admsOnline?"realtime":"inactive",lastSyncAt:device.adms_last_attendance_at||null,lastSyncCount:Number(device.adms_last_event_count||0)}});
   if(method==="POST"&&parts[2]==="auto-sync"){if(typeof body.enable!=="boolean")return json(400,{error:"Auto-sync enable must be true or false."});const r=result(await db.from("device_configs").update({auto_sync_enabled:body.enable?1:0,updated_at:new Date().toISOString()}).eq("id",did).select("*").single());return json(200,{message:body.enable?"Auto-sync enabled. Bridge sync is pending office connection.":"Auto-sync disabled",auto_sync_enabled:!!r.auto_sync_enabled,sync_starting:false});}
   if(method==="GET"&&parts[2]==="info")return json(200,{device:{...device,adms_online:admsOnline,connection_status:admsOnline?"connected":"waiting_for_device"},message:"Device metadata is available after the K40 reports through ADMS. The hosted server does not open TCP connections to private LAN addresses."});
-  if(method==="GET"&&parts[2]==="reconciliation")return json(200,{reconciliation:{device_id:did,transport:"adms-push",device_online:admsOnline,users:[],message:"ADMS attendance push does not expose the full biometric user roster. Link employee IDs using the K40 PIN shown on the terminal."}});
-  if(method==="POST"&&parts[2]==="import-users")return json(503,{error:"The office device bridge is offline. Device-user import can only run through the office Bridge.",code:"DEVICE_BRIDGE_OFFLINE"});
+  if(method==="GET"&&parts[2]==="reconciliation"){
+   const [mappingRows,eventRows]=await Promise.all([
+    db.from("device_user_mapping").select("id,device_user_id,device_user_name,employee_id,employees(id,employee_id,first_name,last_name)").eq("device_id",did),
+    db.from("raw_device_events").select("enroll_id,ingest_status").eq("device_id",did).not("enroll_id","is",null).limit(5000)
+   ]);
+   const mappings=result(mappingRows)||[],events=result(eventRows)||[];
+   const mapByPin=new Map(mappings.map((x:any)=>[String(x.device_user_id),x]));
+   const counts=new Map<string,{events:number;unmatched:number}>();
+   for(const event of events){const pin=String(event.enroll_id||"");if(!pin)continue;const item=counts.get(pin)||{events:0,unmatched:0};item.events++;if(event.ingest_status==="unmatched")item.unmatched++;counts.set(pin,item);}
+   const pinSet=new Set([...counts.keys(),...mappings.map((x:any)=>String(x.device_user_id))]);
+   const users=Array.from(pinSet).map((pin)=>{
+    const mapping:any=mapByPin.get(pin),summary=counts.get(pin)||{events:0,unmatched:0},employee=mapping?.employees||null;
+    const employeeName=employee?((employee.first_name||"")+" "+(employee.last_name||"")).trim():null;
+    const mapped=!!mapping&&!!employee;
+    return {
+     device_user_id:Number(pin),uid:Number(pin),name:mapping?.device_user_name||employeeName||"K40 PIN "+pin,
+     privilege_label:"ADMS attendance PIN",card_no:null,
+     mapping_status:mapped?"mapped":"device_only",
+     mapping:mapped?{id:Number(mapping.id),employee_id:Number(mapping.employee_id),employee_code:employee.employee_id,employee_name:employeeName,sync_status:mapping.sync_status||"pending"}:null,
+     employee_id:mapping?.employee_id||null,employee_name,
+     is_mapped:mapped,source:"adms-attendance-events",attendance_events:summary.events,unmatched_events:summary.unmatched
+    };
+   }).sort((a:any,b:any)=>a.device_user_id-b.device_user_id);
+   const mappedCount=users.filter((x:any)=>x.mapping_status==="mapped").length;
+   return json(200,{users,summary:{total:users.length,mapped:mappedCount,device_only:users.length-mappedCount,ams_only:0,name_mismatch:0,total_users:users.length,unmapped:users.length-mappedCount,source:"ADMS attendance PINs and AMS mappings",device_online:admsOnline},message:"The ADMS stream exposes attendance PINs rather than a guaranteed full biometric roster. PINs appear here after a K40 attendance upload and can be linked to AMS employees."});
+  }
+  if(method==="POST"&&parts[2]==="import-users")return json(405,{error:"ADMS does not expose the full biometric roster. Use PINs learned from attendance uploads and link them to AMS employees.",code:"DEVICE_ROSTER_READ_ONLY"});
   if(parts[2]==="users"&&parts[3]&&parts[4]==="link"&&method==="POST"){
    const employeeId=Number(body.employee_id),deviceUserId=Number(parts[3]);
    if(!Number.isSafeInteger(employeeId)||employeeId<=0||!Number.isSafeInteger(deviceUserId)||deviceUserId<0)return json(400,{error:"A valid employee and device user ID are required."});
-   const employee=result(await db.from("employees").select("id").eq("id",employeeId).maybeSingle());if(!employee)return json(404,{error:"Employee not found."});
+   const employee=result(await db.from("employees").select("id,employee_id,is_active").eq("id",employeeId).maybeSingle());
+   if(!employee)return json(404,{error:"Employee not found."});
+   if(Number(employee.is_active)!==1)return json(409,{error:"Reactivate the employee before linking this device PIN."});
    const mapping=result(await db.from("device_user_mapping").upsert({device_id:did,employee_id:employeeId,device_user_id:deviceUserId,device_user_name:body.device_user_name||null,direction:Number(body.direction||0),sync_status:"pending",updated_at:new Date().toISOString()},{onConflict:"device_id,device_user_id"}).select("*").single());
-   return json(200,{message:"Employee linked to device identity in AMS. The biometric terminal was not modified.",mapping});
+   const pending=result(await db.from("raw_device_events").select("*").eq("device_id",did).eq("enroll_id",String(deviceUserId)).eq("ingest_status","unmatched").limit(5000))||[];
+   let imported=0,duplicates=0,failed=0;
+   for(const event of pending){
+    if(!event.check_type||!event.normalized_check_time)continue;
+    const saved=await db.from("attendance_records").insert({
+     employee_id:employeeId,check_time:event.normalized_check_time,check_type:event.check_type,
+     is_overtime:Number(event.is_overtime||0),device_id:did,device_ip:event.device_ip||null,
+     device_model:device.model||"ZKTeco K40 Pro",device_serial:device.device_serial,device_sn:device.device_serial,
+     ingest_key:event.ingest_key,source:"device",notes:"Previously unmatched K40 ADMS punch; imported after employee PIN was linked."
+    }).select("id").single();
+    if(saved.error?.code==="23505"){await db.from("raw_device_events").update({ingest_status:"duplicate"}).eq("id",event.id);duplicates++;continue;}
+    if(saved.error){await db.from("raw_device_events").update({ingest_status:"error",error_message:saved.error.message}).eq("id",event.id);failed++;continue;}
+    await db.from("raw_device_events").update({ingest_status:"imported",employee_id:employeeId,attendance_record_id:Number(saved.data.id),error_message:null}).eq("id",event.id);
+    imported++;
+   }
+   return json(200,{message:"Employee linked to the K40 PIN in AMS. The terminal was not modified.",mapping,backfill:{matched_events:pending.length,imported,duplicates,failed}});
   }
   if(parts[2]==="users"&&parts[3]&&parts[4]==="link"&&method==="DELETE"){
    const r=await db.from("device_user_mapping").delete().eq("device_id",did).eq("device_user_id",Number(parts[3]));if(r.error)throw r.error;return json(200,{message:"Device-user mapping removed from AMS. The biometric terminal was not modified."});
   }
-  if(parts[2]==="users"&&parts[3]&&parts[4]==="import"&&method==="POST")return json(503,{error:"The office device bridge is offline. Physical device-user import needs the office LAN connection.",code:"DEVICE_BRIDGE_OFFLINE"});
-  if(parts[2]==="users"&&method==="POST")return json(503,{error:"Physical biometric-user writes are disabled until the office Bridge is connected and hardware safeguards are verified.",code:"DEVICE_USER_WRITES_DISABLED"});
-  if(parts[2]==="users"&&parts[3]&&method==="PUT")return json(503,{error:"Physical biometric-user writes are disabled until the office Bridge is connected and hardware safeguards are verified.",code:"DEVICE_USER_WRITES_DISABLED"});
-  if(method==="POST"&&["connect","disconnect","pull-logs","sync-to-db","test-connection","data-transfer"].includes(parts[2]))return json(503,{error:"Device configuration is saved, but the office Bridge is offline. Start the office Bridge before running hardware commands.",code:"DEVICE_BRIDGE_OFFLINE"});
+  if(parts[2]==="users"&&parts[3]&&parts[4]==="import"&&method==="POST"){
+   const pin=Number(parts[3]),first=String(body.first_name||"").trim(),last=String(body.last_name||"").trim();
+   if(!Number.isSafeInteger(pin)||pin<0||!first||!last)return json(400,{error:"A valid K40 PIN, first name, and last name are required."});
+   let employeeCode=String(body.employee_id||"").trim();
+   if(!employeeCode){
+    const existing=result(await db.from("employees").select("employee_id").limit(5000))||[];
+    const next=existing.reduce((maximum:number,row:any)=>{
+     const match=String(row.employee_id||"").match(/^EMP-(\d+)$/i);
+     return match?Math.max(maximum,Number(match[1])):maximum;
+    },0)+1;
+    employeeCode="EMP-"+String(next).padStart(4,"0");
+   }
+   if(employeeCode.length>80)return json(400,{error:"Employee ID is too long."});
+   const created=await db.from("employees").insert({employee_id:employeeCode,first_name:first,last_name:last,email:body.email||null,phone:body.phone||null,department_id:body.department_id?Number(body.department_id):null,designation:body.designation||null,device_enroll_id:String(pin),device_display_name:"K40 PIN "+pin,is_active:1}).select("*").single();
+   if(created.error?.code==="23505")return json(409,{error:"This employee ID already exists. Enter a different employee ID.",code:"EMPLOYEE_ID_EXISTS"});
+   const employee=result(created);
+   const mapping=result(await db.from("device_user_mapping").upsert({device_id:did,employee_id:Number(employee.id),device_user_id:pin,device_user_name:first+" "+last,direction:Number(body.direction||0),sync_status:"pending",updated_at:new Date().toISOString()},{onConflict:"device_id,device_user_id"}).select("*").single());
+   const pending=result(await db.from("raw_device_events").select("*").eq("device_id",did).eq("enroll_id",String(pin)).eq("ingest_status","unmatched").limit(5000))||[];
+   let imported=0,duplicates=0,failed=0;
+   for(const event of pending){
+    if(!event.check_type||!event.normalized_check_time)continue;
+    const saved=await db.from("attendance_records").insert({employee_id:Number(employee.id),check_time:event.normalized_check_time,check_type:event.check_type,is_overtime:Number(event.is_overtime||0),device_id:did,device_ip:event.device_ip||null,device_model:device.model||"ZKTeco K40 Pro",device_serial:device.device_serial,device_sn:device.device_serial,ingest_key:event.ingest_key,source:"device",notes:"Previously unmatched K40 ADMS punch; imported after employee PIN was linked."}).select("id").single();
+    if(saved.error?.code==="23505"){await db.from("raw_device_events").update({ingest_status:"duplicate"}).eq("id",event.id);duplicates++;continue;}
+    if(saved.error){await db.from("raw_device_events").update({ingest_status:"error",error_message:saved.error.message}).eq("id",event.id);failed++;continue;}
+    await db.from("raw_device_events").update({ingest_status:"imported",employee_id:Number(employee.id),attendance_record_id:Number(saved.data.id),error_message:null}).eq("id",event.id);imported++;
+   }
+   return json(201,{message:"K40 PIN imported as a new AMS employee. The physical K40 user was not modified.",employee,mapping,backfill:{matched_events:pending.length,imported,duplicates,failed}});
+  }
+  if(parts[2]==="users"&&method==="POST")return json(405,{error:"The hosted ADMS connection is attendance-push only. Create employees in AMS and link discovered PINs; physical K40 user writes are not exposed by this cloud API.",code:"DEVICE_ROSTER_READ_ONLY"});
+  if(parts[2]==="users"&&parts[3]&&method==="PUT")return json(405,{error:"ADMS push does not support editing physical biometric users. Manage employee information and PIN mapping in AMS.",code:"DEVICE_ROSTER_READ_ONLY"});
+  if(method==="POST"&&["disconnect","pull-logs","sync-to-db","data-transfer"].includes(parts[2]))return json(405,{error:"This K40 is configured for device-initiated ADMS push. Attendance uploads automatically; the hosted AMS server cannot pull logs from a private LAN address.",code:"DEVICE_ADMS_PUSH_ONLY"});
   if(method==="GET"&&parts[2]==="mappings"){const rows=result(await db.from("device_user_mapping").select("*,employees(employee_id,first_name,last_name)").eq("device_id",did).order("created_at",{ascending:false}))||[];return json(200,{mappings:rows});}
   if(method==="POST"&&parts[2]==="mappings"){const row=result(await db.from("device_user_mapping").insert({device_id:did,employee_id:Number(body.employee_id),device_user_id:Number(body.device_user_id),device_user_name:body.device_user_name||null,direction:Number(body.direction||0)}).select("*").single());return json(201,{message:"Device mapping created",mapping:row});}
   if(method==="GET"&&parts[2]==="unmapped-employees"){const links=result(await db.from("device_user_mapping").select("employee_id").eq("device_id",did))||[],linked=new Set(links.map((x:any)=>Number(x.employee_id)));const rows=result(await db.from("employees").select("*").eq("is_active",1))||[];return json(200,{employees:rows.filter((e:any)=>!linked.has(Number(e.id)))});}
   if(method==="GET"&&["device-users","reconciliation","import-users"].includes(parts[2]))return json(503,{error:"The office device bridge is offline. Device user inventory must be read on the office LAN.",code:"DEVICE_BRIDGE_OFFLINE"});
  }
  if(root==="device-mappings"&&method==="DELETE"&&parts[1]){const r=await db.from("device_user_mapping").delete().eq("id",Number(parts[1]));if(r.error)throw r.error;return json(200,{message:"Device mapping deleted"});}
- if(root==="devices"&&parts[1]&&parts[2]==="users"&&["POST","PUT","DELETE"].includes(method))return json(503,{error:"Physical biometric-user writes are disabled until the office Bridge is connected and hardware safeguards are verified.",code:"DEVICE_USER_WRITES_DISABLED"});
+ if(root==="devices"&&parts[1]&&parts[2]==="users"&&["POST","PUT","DELETE"].includes(method))return json(405,{error:"The hosted K40 ADMS integration is attendance-push only. Manage employee records and discovered PIN mappings in AMS; it does not write to the physical K40 roster.",code:"DEVICE_ROSTER_READ_ONLY"});
 
  if(root==="attendance"&&method==="GET"&&parts[1]==="stats"){const date=url.searchParams.get("date")||today(),day=await dayData(date,url.searchParams.get("department_id"));const present=day.summary.filter((x:any)=>["present","partial","half_day","official_duty","work_from_home","training","business_trip"].includes(x.status));const absent=day.summary.filter((x:any)=>["absent","leave"].includes(x.status));return json(200,{date,totalEmployees:day.summary.length,presentCount:present.length,absentCount:day.is_weekend||day.is_holiday?0:absent.length,lateCount:day.summary.filter((x:any)=>x.is_late).length,is_weekend:day.is_weekend,is_holiday:day.is_holiday});}
  if(root==="attendance"&&method==="GET"&&parts[1]==="summary"){const date=url.searchParams.get("date")||today(),day=await dayData(date,url.searchParams.get("department_id"));return json(200,{date,is_weekend:day.is_weekend,is_holiday:day.is_holiday,summary:day.summary});}
@@ -721,7 +792,7 @@ async function business(req:Request,path:string,url:URL,actor:any):Promise<Respo
  }
  if(root==="attendance"&&method==="GET"&&parts[1]==="formatted")return json(200,await formattedAttendance(url));
  if(root==="attendance"&&method==="PUT"&&parts[1]==="formatted"&&parts[2]==="selection"){const row=result(await db.from("attendance_slot_selections").upsert({employee_id:Number(body.employee_id),date:String(body.date),check_in_record_id:Number(body.check_in||-1),out1_record_id:Number(body.out1||-1),in2_record_id:Number(body.in2||-1),out2_record_id:Number(body.out2||-1),updated_at:new Date().toISOString()},{onConflict:"employee_id,date"}).select("*").single());return json(200,{message:"Attendance mapping saved",record:row});}
- if(root==="attendance"&&method==="POST"&&parts[1]==="sync")return json(503,{error:"The office Bridge is offline. Attendance cannot be pulled from the biometric device until the Bridge is online.",code:"DEVICE_BRIDGE_OFFLINE"});
+ if(root==="attendance"&&method==="POST"&&parts[1]==="sync")return json(405,{error:"This K40 uses ADMS push. Attendance uploads automatically from the terminal; hosted AMS cannot pull logs from its private LAN address.",code:"DEVICE_ADMS_PUSH_ONLY"});
  if(root==="attendance"&&method==="PUT"&&parts[1]==="day-correction")return json(501,{error:"Bulk day correction is not enabled in the hosted API yet.",code:"ATTENDANCE_DAY_CORRECTION_NOT_IMPLEMENTED"});
  if(root==="attendance"&&method==="GET"&&parts.length===1)return json(200,await attendanceRows(url));
  if(root==="attendance"&&method==="POST"&&parts.length===1){
@@ -802,8 +873,8 @@ Deno.serve(async (req:Request)=>{
   if(path==="/api/auth/login"&&req.method==="POST"){const response=await login(req,await req.json().catch(()=>({})));const headers=new Headers(response.headers);for(const [k,v] of Object.entries(h))headers.set(k,v);return new Response(response.body,{status:response.status,headers});}
   if(path==="/api/auth/login"&&req.method==="POST"){const response=await login(req,await req.json().catch(()=>({})));const headers=new Headers(response.headers);for(const [k,v] of Object.entries(h))headers.set(k,v);return new Response(response.body,{status:response.status,headers});}
   if(path==="/api/auth/me"&&req.method==="GET"){const s=await session(req);return s?json(200,{user:s.user,session:{expires_at:s.expiresAt}},h):json(401,{error:"Authentication required.",code:"AUTH_REQUIRED"},h);}
-  if(path==="/api/auth/logout"&&req.method==="POST"){const s=await session(req);if(s)await db.from("ams_auth_sessions").delete().eq("id",s.sessionId);return json(204,null,{"Set-Cookie":clearCookie(),...h});}
-  if(path==="/api/auth/change-password"&&req.method==="POST"){const s=await session(req);if(!s)return json(401,{error:"Authentication required.",code:"AUTH_REQUIRED"},h);const b=await req.json().catch(()=>({}));const u=result(await db.from("ams_auth_users").select("id,password_hash").eq("id",s.user.id).single());if(!await verifyPassword(String(b.currentPassword||""),u.password_hash))return json(403,{error:"Current password is incorrect.",code:"INVALID_CURRENT_PASSWORD"},h);const next=await hashPassword(String(b.newPassword||""));result(await db.from("ams_auth_users").update({password_hash:next,updated_at:new Date().toISOString()}).eq("id",u.id));await db.from("ams_auth_sessions").delete().eq("user_id",u.id);return json(200,{message:"Password updated successfully."},{"Set-Cookie":clearCookie(),...h});}
+  if(path==="/api/auth/logout"&&req.method==="POST"){const s=await session(req);if(s)await db.from("auth_sessions").delete().eq("id",s.sessionId);return json(204,null,{"Set-Cookie":clearCookie(),...h});}
+  if(path==="/api/auth/change-password"&&req.method==="POST"){const s=await session(req);if(!s)return json(401,{error:"Authentication required.",code:"AUTH_REQUIRED"},h);const b=await req.json().catch(()=>({}));const u=result(await db.from("auth_users").select("id,password_hash").eq("id",s.user.id).single());if(!await verifyPassword(String(b.currentPassword||""),u.password_hash))return json(403,{error:"Current password is incorrect.",code:"INVALID_CURRENT_PASSWORD"},h);const next=await hashPassword(String(b.newPassword||""));result(await db.from("auth_users").update({password_hash:next,must_change_password:false,updated_at:new Date().toISOString()}).eq("id",u.id));await db.from("auth_sessions").delete().eq("user_id",u.id);return json(200,{message:"Password updated successfully."},{"Set-Cookie":clearCookie(),...h});}
   const s=await session(req);if(!s)return json(401,{error:"Authentication required.",code:"AUTH_REQUIRED"},h);
   const response=await business(req,path,incoming,s);const headers=new Headers(response.headers);for(const [k,v] of Object.entries(h))headers.set(k,v);return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
  }catch(error){
