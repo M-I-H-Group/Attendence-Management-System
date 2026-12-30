@@ -310,6 +310,28 @@ test('formatted attendance totals ignore incomplete rows and sum complete calcul
   assert.equal(totals.total_diff, '0h 00m');
 });
 
+test('checkout after 18:00 is displayed at the cutoff while the original punch time is retained', () => {
+  const { buildFormattedRecord } = require('../src/services/formattedAttendanceService');
+  const records = [
+    { ...punch(41, '2026-12-29 10:00:00', 'check_in'), employee_id: 1, emp_code: 'E041', emp_name: 'Test Employee' },
+    { ...punch(42, '2026-12-29 18:30:00', 'check_out'), employee_id: 1, emp_code: 'E041', emp_name: 'Test Employee' },
+  ];
+  const row = buildFormattedRecord(records, null, {
+    timezone: 'Asia/Kathmandu',
+    shift_start: '10:00',
+    shift_end: '18:00',
+    standard_lunch_minutes: '30',
+    working_hours_full_day: '7.5',
+    working_hours_half_day: '3.75',
+    automatic_half_day_enabled: 'true',
+  }, null, '2026-12-30');
+  assert.equal(row.punches[1].time, '18:30');
+  assert.equal(row.punches[1].display_time, '18:00');
+  assert.equal(row.punches[1].display_time_capped, true);
+  assert.equal(row.workday.workedMinutes, 450);
+  assert.equal(row.workday.differenceMinutes, 0);
+});
+
 test('formatted export projection uses canonical hours and includes all punches', () => {
   const row = projectFormattedAttendanceRow({
     employee_name: 'Test Employee',
