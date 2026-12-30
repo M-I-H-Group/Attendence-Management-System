@@ -3,6 +3,7 @@ const changeRepository = require('../repositories/attendanceChangeRepository');
 const { getCachedSettings, todayInTimezone, getDuplicatePunchGapMs } = require('./settings');
 const { assessRegularPunches } = require('./attendanceEvidence');
 const { calculateDailyWorkingSummary } = require('./punchSession');
+const { calculateWorkday, formatMinutes } = require('./workdayCalculator');
 const { formatAllPunchesText } = require('./exportFormatter');
 const { adToBs, weekdayName, addDays } = require('../utils/bikramSambat');
 const { daySpan } = require('./pagination');
@@ -362,111 +363,109 @@ function validateResolvedSlots(selectedRecords) {
   return errors;
 }
 
-function buildFormattedRecord(records, selection, settings) {
+function buildFormattedRecord(records, selection, settings, dayStatus = null, businessToday = null) {
   if (!records.length) return null;
   const first = records[0];
   const date = String(first.check_time).slice(0, 10);
-  const standardCheckIn = settings.formatted_standard_check_in || '10:00';
-  const standardCheckOut = settings.formatted_standard_check_out || '18:00';
-  const correctionWindow = Math.max(0, Number(settings.formatted_correction_window_minutes || 10));
+  const standardCheckIn = settings.shift_start || settings.formatted_standard_check_in || '10:00';
+  const standardCheckOut = settings.shift_end || settings.formatted_standard_check_out || '18:00';
   const standardLunch = Math.max(0, Number(settings.standard_lunch_minutes || 30));
-  const autoResult = cleanPunches(records, correctionWindow);
-  const autoSlots = autoResult.slots;
-  const manual = !!selection;
-  const selectionValues = {};
-  const selectedSlots = {};
-  const selectedRecords = {};
-  const selectionExceptions = [];
+  const manualDayType = dayStatus && dayStatus.status ? String(dayStatus.status) : null;
 
-  for (const [slot, expectedType] of SLOT_DEFS) {
-    const choice = manual ? coerceSelection(selection[slot + '_record_id']) : -1;
-    selectionValues[slot] = choice;
+  const workday = calculateWorkday(records, {
+    date,
+    businessDate: businessToday || todayInTimezone(settings.timezone),
+    timezone: settings.timezone || 'Asia/Kathmandu',
+    shiftStart: standardCheckIn,
+    shiftEnd: standardCheckOut,
+    halfDayStart: settings.half_day_start_time || '14:00',
+    halfDayCutoff: settings.half_day_cutoff_time || '13:00',
+    fullDayMinutes: Math.round((Number(settings.working_hours_full_day) || 7.5) * 60),
+    halfDayMinutes: Math.round((Number(settings.working_hours_half_day) || 3.75) * 60),
+    lunchAllowanceMinutes: standardLunch,
+    halfDayLunchAllowanceMinutes: Math.min(15, standardLunch),
+    manualDayType,
+  });
 
-    let selected = null;
-    if (choice === -1) {
-      selected = autoSlots[slot] || null;
-    } else if (choice === 0) {
-      selected = null;
-    } else {
-      selected = records.find((record) => Number(record.id) === choice) || null;
-      if (!selected) {
-        selectionExceptions.push({
-          timestamp: null,
-          type: 'selection',
-          reason: `Selected attendance record #${choice} was not found for this day`,
-          slot,
-        });
-      } else if (selected.check_type !== expectedType) {
-        selectionExceptions.push({
-          timestamp: selected.check_time,
-          type: 'selection',
-          reason: `Selected record #${choice} is ${selected.check_type}, expected ${expectedType}`,
-          slot,
-        });
-        selected = null;
-      }
-    }
+  const punches = records.map((record, index) => {
+    const time = timeLabel(record.check_time);
+    const type = record.check_type === 'check_in' ? 'IN' : 'OUT';
+    return {
+      id: Number(record.id),
+      check_time: record.check_time,
+      time,
+      check_type: record.check_type,
+      source: record.source || 'device',
+      notes: record.notes || '',
+      verification_type: verificationLabel(record),
+      device_raw_state: record.device_raw_state == null ? null : record.device_raw_state,
+      sequence: index + 1,
+      label: (time || '—') + ' · ' + type,
+    };
+  });
 
-    selectedRecords[slot] = selected;
-    selectedSlots[slot] = selected ? Number(selected.id) : 0;
-  }
+  // Keep legacy display fields for old consumers only. All calculations use
+  // the unlimited punch list and the canonical workday result above.
+  const firstIn = punches.find((punch) => punch.check_type === 'check_in');
+  const firstOutAfterIn = firstIn
+    ? punches.find((punch) => punch.check_type === 'check_out' && punch.check_time > firstIn.check_time)
+    : null;
+  const secondIn = firstOutAfterIn
+    ? punches.find((punch) => punch.check_type === 'check_in' && punch.check_time > firstOutAfterIn.check_time)
+    : null;
+  const secondOut = secondIn
+    ? punches.find((punch) => punch.check_type === 'check_out' && punch.check_time > secondIn.check_time)
+    : null;
 
-  selectionExceptions.push(...validateResolvedSlots(selectedRecords));
+  const incomplete = workday.state !== 'ok';
+  const counted = Boolean(workday.counted && !incomplete);
+  const workMinutes = counted ? Number(workday.workedMinutes || 0) : null;
+  const requiredMinutes = counted ? Number(workday.requiredMinutes || 0) : null;
+  const differenceMinutes = counted ? Number(workday.differenceMinutes || 0) : null;
+  const lateMinutes = counted ? Number(workday.lateMinutes || 0) : 0;
+  const excessAwayMinutes = counted ? Number(workday.excessAwayMinutes || 0) : 0;
+  const earlyMinutes = counted ? Number(workday.earlyMinutes || 0) : 0;
+  const freeLunchMinutes = counted ? Number(workday.freeLunchMinutes || 0) : 0;
 
-  const checkIn = selectedRecords.check_in?.check_time || null;
-  const out1 = selectedRecords.out1?.check_time || null;
-  const in2 = selectedRecords.in2?.check_time || null;
-  const out2 = selectedRecords.out2?.check_time || null;
+  const calc = counted ? {
+    d1_min: -lateMinutes,
+    d2_min: -excessAwayMinutes,
+    d3_min: -earlyMinutes,
+    e_min: 0,
+    total_diff_min: differenceMinutes,
+    working_hour_excl_min: workMinutes,
+    working_hour_incl_min: workMinutes + freeLunchMinutes,
+    d1: formatMinutes(-lateMinutes),
+    d2: formatMinutes(-excessAwayMinutes),
+    d3: formatMinutes(-earlyMinutes),
+    e: '0h 00m',
+    total_diff: formatMinutes(differenceMinutes),
+    working_hour_excl: formatMinutes(workMinutes),
+    working_hour_incl: formatMinutes(workMinutes + freeLunchMinutes),
+  } : emptyCalc();
 
-  const allZero = manual && SLOT_DEFS.every(([slot]) => selectionValues[slot] === 0);
-  const halfDayIn2 = manual && selectionValues.check_in === 0 && selectionValues.out1 === 0 && in2 && out2;
-  const halfDayIn1 = manual && selectionValues.in2 === 0 && selectionValues.out2 === 0 && checkIn && out1;
-
-  let attendanceMode = 'incomplete';
-  let attendanceFraction = 0;
-  let calc = emptyCalc();
-  let incomplete = true;
-
-  if (selectionExceptions.length) {
-    // Existing invalid mappings remain visible and editable, but never count
-    // as completed or contribute to working-hour totals.
-  } else if (allZero) {
-    attendanceMode = 'absent';
-    incomplete = false;
-    calc = { ...emptyCalc(), working_hour_excl: fmtDuration(0), working_hour_incl: fmtDuration(0) };
-  } else if (halfDayIn2) {
-    attendanceMode = 'half_day_in2';
-    attendanceFraction = 0.5;
-    incomplete = false;
-    calc = halfDayCalc(in2, out2, standardCheckIn, standardCheckOut, standardLunch);
-  } else if (halfDayIn1) {
-    attendanceMode = 'half_day_in1';
-    attendanceFraction = 0.5;
-    incomplete = false;
-    calc = halfDayCalc(checkIn, out1, standardCheckIn, standardCheckOut, standardLunch);
-  } else if (checkIn && out1 && in2 && out2) {
-    attendanceMode = 'full_day';
-    attendanceFraction = 1;
-    incomplete = false;
-    calc = calculateDiffs({
-      checkIn,
-      out1,
-      in2,
-      out2,
-      shiftStart: standardCheckIn,
-      shiftEnd: standardCheckOut,
-      standardLunchMinutes: standardLunch,
-    }) || emptyCalc();
-  }
-
-  const { date_bs: bsDate, day } = calendarFields(date);
-  const exceptions = [...autoResult.exceptions, ...selectionExceptions].map((exception) => ({
-    ...exception,
+  const calendar = calendarFields(date);
+  const exceptions = (workday.errors || []).map((reason) => ({
+    timestamp: null,
+    type: 'validation',
+    reason,
+    slot: null,
     employee_id: Number(first.employee_id),
     emp_code: first.emp_code,
     employee_name: first.emp_name,
     date,
-    date_bs: bsDate,
+    date_bs: calendar.date_bs,
+  }));
+
+  const dayType = workday.dayType || 'full_day';
+  const attendanceFraction = !counted ? 0 : dayType === 'half_day' ? 0.5 : 1;
+  const sessionPairs = (workday.sessions || []).map((session, index) => ({
+    session: index + 1,
+    in_time: session.in_time,
+    out_time: session.out_time,
+    duration_seconds: Number(session.durationMinutes || 0) * 60,
+    status: 'complete',
+    credited_minutes: Number(session.creditedMinutes || 0),
   }));
 
   return {
@@ -475,49 +474,52 @@ function buildFormattedRecord(records, selection, settings) {
     employee_name: first.emp_name,
     department_name: first.department_name || '',
     date,
-    date_bs: bsDate,
-    day,
+    date_bs: calendar.date_bs,
+    day: calendar.day,
     shift_start: standardCheckIn,
     shift_end: standardCheckOut,
     standard_lunch_minutes: standardLunch,
-    // Raw paired time is deliberately independent of the selected four-slot
-    // mapping and the D1/D2/D3/E policy-adjusted working hours.
-    regular_evidence: assessRegularPunches(records, { date, minGapMs: getDuplicatePunchGapMs(settings) }),
-    check_in: timeLabel(checkIn),
-    out1: timeLabel(out1),
-    in2: timeLabel(in2),
-    out2: timeLabel(out2),
+    regular_evidence: assessRegularPunches(records, { date, minGapMs: 0 }),
+    check_in: firstIn ? firstIn.time : null,
+    out1: firstOutAfterIn ? firstOutAfterIn.time : null,
+    in2: secondIn ? secondIn.time : null,
+    out2: secondOut ? secondOut.time : null,
     incomplete,
     attendance_fraction: attendanceFraction,
-    attendance_mode: attendanceMode,
-    mapping_errors: selectionExceptions.map((exception) => exception.reason),
-    selection_manual: manual,
-    selection_values: selectionValues,
-    selected_slots: selectedSlots,
-    auto_selected_slots: Object.fromEntries(
-      SLOT_DEFS.map(([slot]) => [slot, autoSlots[slot] ? Number(autoSlots[slot].id) : 0])
-    ),
+    attendance_mode: dayType,
+    day_status_correction: manualDayType,
+    day_status_note: dayStatus && dayStatus.note ? dayStatus.note : null,
+    mapping_errors: [],
+    selection_manual: Boolean(manualDayType),
+    selection_values: {},
+    selected_slots: {},
+    auto_selected_slots: {},
     punch_options: {
-      in: records.filter((record) => record.check_type === 'check_in').map(punchOption),
-      out: records.filter((record) => record.check_type === 'check_out').map(punchOption),
+      in: punches.filter((punch) => punch.check_type === 'check_in').map((punch) => ({
+        id: punch.id, time: punch.time, check_type: punch.check_type, source: punch.source,
+        verification_type: punch.verification_type, notes: punch.notes, label: punch.label,
+      })),
+      out: punches.filter((punch) => punch.check_type === 'check_out').map((punch) => ({
+        id: punch.id, time: punch.time, check_type: punch.check_type, source: punch.source,
+        verification_type: punch.verification_type, notes: punch.notes, label: punch.label,
+      })),
     },
-    punches: records.map((record) => ({
-      id: Number(record.id),
-      check_time: record.check_time,
-      time: timeLabel(record.check_time),
-      check_type: record.check_type,
-      source: record.source || 'device',
-      notes: record.notes || '',
-      verification_type: verificationLabel(record),
-      label: `${timeLabel(record.check_time) || '—'} · ${verificationLabel(record)}`,
-    })),
-    selection_note: {
-      full_day: 'Full day',
-      half_day_in2: 'Half day · starts at In 2',
-      half_day_in1: 'Half day · starts at Check-In',
-      absent: 'Absent override',
-      incomplete: 'Needs review',
-    }[attendanceMode],
+    punches,
+    punch_count: punches.length,
+    overflow_punches: [],
+    session_pairs: sessionPairs,
+    calculated_work_seconds: counted ? workMinutes * 60 : null,
+    hours_mode: 'canonical_workday',
+    anomalies: exceptions.map((item) => ({ code: 'sequence_validation', label: item.reason })),
+    workday: Object.assign({}, workday, {
+      sessions: sessionPairs,
+      workedLabel: workMinutes == null ? null : formatMinutes(workMinutes),
+      requiredLabel: requiredMinutes == null ? null : formatMinutes(requiredMinutes),
+      differenceLabel: differenceMinutes == null ? null : formatMinutes(differenceMinutes),
+      lateLabel: formatMinutes(-lateMinutes),
+      earlyLabel: formatMinutes(-earlyMinutes),
+      breakPenaltyLabel: formatMinutes(-excessAwayMinutes),
+    }),
     d1: calc.d1,
     d2: calc.d2,
     d3: calc.d3,
@@ -532,10 +534,15 @@ function buildFormattedRecord(records, selection, settings) {
     _working_hour_excl_min: calc.working_hour_excl_min,
     _working_hour_incl_min: calc.working_hour_incl_min,
     _total_diff_min: calc.total_diff_min,
-    ...calculateDailyWorkingSummary(records, {
-      mode: settings?.attendance_hours_mode || 'every_valid_pair',
-      minGapMs: getDuplicatePunchGapMs(settings),
-    }),
+    all_punches: punches.map((punch) => ({
+      id: punch.id,
+      check_time: punch.check_time,
+      check_type: punch.check_type,
+      is_overtime: 0,
+      device_raw_state: punch.device_raw_state,
+      source: punch.source,
+      notes: punch.notes,
+    })),
     exceptions,
   };
 }
@@ -682,21 +689,17 @@ function validateFormattedRange(from, to) {
 // An open business day is not an attendance exception. The actual punch
 // completeness remains unchanged for totals and later reconciliation.
 function classifyFormattedReview(record, businessToday) {
-  if (record.mapping_errors?.length) {
-    return { ...record, needs_review: true, in_progress: false, upcoming: false, selection_note: 'Needs review' };
+  const state = record.workday?.state;
+  if (state === 'needs_fix') {
+    return { ...record, needs_review: true, in_progress: false, upcoming: false, selection_note: 'Needs fix' };
   }
-  if (!record.incomplete) {
-    return { ...record, needs_review: false, in_progress: false, upcoming: false };
-  }
-
-  if (record.date === businessToday) {
+  if (state === 'in_progress') {
     return { ...record, needs_review: false, in_progress: true, upcoming: false, selection_note: 'In progress' };
   }
-  if (record.date > businessToday) {
+  if (state === 'upcoming' || record.date > businessToday) {
     return { ...record, needs_review: false, in_progress: false, upcoming: true, selection_note: 'Upcoming' };
   }
-
-  return { ...record, needs_review: true, in_progress: false, upcoming: false, selection_note: 'Needs review' };
+  return { ...record, needs_review: false, in_progress: false, upcoming: false };
 }
 
 function getFormattedAttendance({ from, to, employeeId, departmentId, sortBy, sortDir } = {}) {
@@ -713,15 +716,19 @@ function getFormattedAttendance({ from, to, employeeId, departmentId, sortBy, so
     byDay.set(key, list);
   }
 
-  const employeeIds = [...new Set(records.map((record) => Number(record.employee_id)))];
-  const selections = selectionRows(employeeIds, from, to);
   const settings = getCachedSettings();
   const businessToday = todayInTimezone(settings.timezone);
+  const dayStatusRows = db().prepare(
+    'SELECT employee_id, date, status, note FROM attendance_day_status WHERE date >= ? AND date <= ?'
+  ).all(from, to);
+  const dayStatusByEmployeeDate = new Map(dayStatusRows.map((item) => [
+    String(Number(item.employee_id)) + '|' + item.date, item,
+  ]));
   const formatted = [];
   const exceptions = [];
 
   for (const [key, dayRecords] of byDay.entries()) {
-    const row = buildFormattedRecord(dayRecords, selections.get(key), settings);
+    const row = buildFormattedRecord(dayRecords, null, settings, dayStatusByEmployeeDate.get(key), businessToday);
     if (!row) continue;
     formatted.push(classifyFormattedReview(row, businessToday));
     exceptions.push(...row.exceptions);
