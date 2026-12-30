@@ -57,11 +57,14 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     const requestUrl = String(error.config?.url || '');
-    if (
-      error.response?.status === 401 &&
-      !requestUrl.startsWith('/auth/')
-    ) {
+    const isAuthRequest = requestUrl.startsWith('/auth/');
+    if (error.response?.status === 401 && !isAuthRequest) {
       window.dispatchEvent(new Event('ams:auth-required'));
+    }
+    if (!isAuthRequest && (
+      !error.response || error.response.status === 404 || error.response.status === 503 || error.response.status >= 500
+    )) {
+      window.dispatchEvent(new Event('ams:business-api-unavailable'));
     }
     return Promise.reject(error);
   }

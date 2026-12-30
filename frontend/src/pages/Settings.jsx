@@ -126,11 +126,14 @@ export default function Settings() {
     api.get('/settings')
       .then((res) => {
         if (!mounted) return;
-        const nextSettings = res.data.settings || {};
+        const responseData = res.data && typeof res.data === 'object' ? res.data : {};
+        const nextSettings = responseData.settings && typeof responseData.settings === 'object' && !Array.isArray(responseData.settings)
+          ? responseData.settings
+          : {};
         setSettings(nextSettings);
         setSavedSettings(nextSettings);
-        setMeta(res.data.meta || {});
-        setGroups(res.data.groups || []);
+        setMeta(responseData.meta && typeof responseData.meta === 'object' && !Array.isArray(responseData.meta) ? responseData.meta : {});
+        setGroups(Array.isArray(responseData.groups) ? responseData.groups : []);
       })
       .catch((err) => {
         if (!mounted) return;

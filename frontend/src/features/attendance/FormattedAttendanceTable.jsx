@@ -177,7 +177,14 @@ export default function FormattedAttendanceTable({
       if (filters.departmentId) params.department_id = filters.departmentId;
       const response = await api.get('/attendance/formatted', { params });
       if (requestId !== requestSequence.current) return false;
-      setPayload(response.data);
+      const data = response.data && typeof response.data === 'object' ? response.data : {};
+      setPayload({
+        ...data,
+        records: Array.isArray(data.records) ? data.records : [],
+        exceptions: Array.isArray(data.exceptions) ? data.exceptions : [],
+        summary: data.summary && typeof data.summary === 'object' ? data.summary : {},
+        total_row: data.total_row && typeof data.total_row === 'object' ? data.total_row : {},
+      });
       return true;
     } catch (error) {
       if (requestId !== requestSequence.current) return false;

@@ -68,7 +68,7 @@ export default function Devices() {
   async function loadDevices() {
     try {
       const res = await api.get('/devices');
-      const nextDevices = res.data.devices || [];
+      const nextDevices = Array.isArray(res.data?.devices) ? res.data.devices : [];
       setDevices(nextDevices);
 
       if (deviceId) {
@@ -344,31 +344,35 @@ export default function Devices() {
     setPulling(true); setDeviceLogs([]); setSyncResult(null); setPullTimings(null); setLogSummary(null); setEmpSummary([]);
     try {
       const res = await api.post(`/devices/${device.id}/pull-logs`, {}, { timeout: 300000 });
-      setDeviceLogs(res.data.records || []);
-      setLogSummary(res.data.summary || null);
-      setEmpSummary(res.data.employeeSummary || []);
-      if (res.data.sync) setSyncResult(res.data.sync);
-      setPullTimings(res.data.timings || null);
+      const data = res.data && typeof res.data === 'object' ? res.data : {};
+      const nextRecords = Array.isArray(data.records) ? data.records : [];
+      const nextEmployeeSummary = Array.isArray(data.employeeSummary) ? data.employeeSummary : [];
+      const sync = data.sync && typeof data.sync === 'object' ? data.sync : {};
+      setDeviceLogs(nextRecords);
+      setLogSummary(data.summary && typeof data.summary === 'object' ? data.summary : null);
+      setEmpSummary(nextEmployeeSummary);
+      if (data.sync) setSyncResult(sync);
+      setPullTimings(data.timings && typeof data.timings === 'object' ? data.timings : null);
       setDeviceSection('activity');
-      const imported = res.data.sync?.imported || 0;
-      const unmatched = res.data.sync?.unmatched || 0;
-      const unknown = res.data.sync?.unknown_state || 0;
-      const errors = res.data.sync?.errors || 0;
+      const imported = sync.imported || 0;
+      const unmatched = sync.unmatched || 0;
+      const unknown = sync.unknown_state || 0;
+      const errors = sync.errors || 0;
       const details = [
         imported ? `${imported} saved` : null,
         unmatched ? `${unmatched} unmatched` : null,
         unknown ? `${unknown} unknown-state` : null,
         errors ? `${errors} errors` : null,
       ].filter(Boolean).join(' · ');
-      const shown = (res.data.records || []).length;
-      const total = res.data.records_total ?? shown;
-      const truncation = res.data.records_truncated
+      const shown = nextRecords.length;
+      const total = data.records_total ?? shown;
+      const truncation = data.records_truncated
         ? ` · showing latest ${shown} of ${total}`
         : '';
-      if (res.data.restore_warning) {
-        setError(res.data.restore_warning);
-        toast.warning(res.data.restore_warning);
-      } else if (unmatched || unknown || errors || res.data.records_truncated) {
+      if (data.restore_warning) {
+        setError(data.restore_warning);
+        toast.warning(data.restore_warning);
+      } else if (unmatched || unknown || errors || data.records_truncated) {
         toast.warning(`Pulled ${total} device logs${details ? ` · ${details}` : ''}${truncation}.`);
       } else {
         toast.success(`Pulled ${total} device log${total === 1 ? '' : 's'}${details ? ` · ${details}` : ''}.`);

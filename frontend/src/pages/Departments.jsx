@@ -27,7 +27,7 @@ export default function Departments() {
   async function loadDepartments() {
     try {
       const res = await api.get('/departments');
-      setDepartments(res.data.departments);
+      setDepartments(Array.isArray(res.data?.departments) ? res.data.departments : []);
     } catch (err) {
       console.error(err);
     } finally {

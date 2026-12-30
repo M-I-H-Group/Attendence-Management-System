@@ -59,7 +59,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
     try {
       const res = await api.get(`/devices/${device.id}/reconciliation`);
       if (sequence !== loadSequence.current) return;
-      setResult({ users: res.data.users || [], summary: res.data.summary || null });
+      setResult({ users: Array.isArray(res.data?.users) ? res.data.users : [], summary: res.data?.summary || null });
     } catch (err) {
       if (sequence !== loadSequence.current) return;
       onError?.(err.response?.data?.error || 'Failed to read users from device');
@@ -156,7 +156,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
     setShowLink(true);
     try {
       const res = await api.get(`/devices/${device.id}/unmapped-employees`);
-      setUnmappedEmployees(res.data.employees || []);
+      setUnmappedEmployees(Array.isArray(res.data?.employees) ? res.data.employees : []);
     } catch (err) {
       setReconcileError(err.response?.data?.error || 'Failed to load available AMS employees');
     }

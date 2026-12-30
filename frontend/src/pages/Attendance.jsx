@@ -217,21 +217,27 @@ export default function Attendance() {
       if (filterDept) params.department_id = filterDept;
       const res = await api.get('/attendance', { params });
       if (requestId !== recordsRequestRef.current) return false;
-      setRecords(res.data.records || []);
-      setRecordPagination(res.data.pagination || {
-        page: params.page,
-        page_size: params.page_size,
-        total: (res.data.records || []).length,
-        total_pages: 1,
-        has_previous: false,
-        has_next: false,
-      });
-      setRecordCounts(res.data.counts || {
-        total: (res.data.records || []).length,
-        employees: new Set((res.data.records || []).map((record) => record.employee_id)).size,
-        check_ins: (res.data.records || []).filter((record) => record.check_type === 'check_in').length,
-        check_outs: (res.data.records || []).filter((record) => record.check_type === 'check_out').length,
-      });
+      const responseData = res.data && typeof res.data === 'object' ? res.data : {};
+      const nextRecords = Array.isArray(responseData.records) ? responseData.records : [];
+      setRecords(nextRecords);
+      setRecordPagination(responseData.pagination && typeof responseData.pagination === 'object'
+        ? responseData.pagination
+        : {
+          page: params.page,
+          page_size: params.page_size,
+          total: nextRecords.length,
+          total_pages: 1,
+          has_previous: false,
+          has_next: false,
+        });
+      setRecordCounts(responseData.counts && typeof responseData.counts === 'object'
+        ? responseData.counts
+        : {
+          total: nextRecords.length,
+          employees: new Set(nextRecords.map((record) => record.employee_id)).size,
+          check_ins: nextRecords.filter((record) => record.check_type === 'check_in').length,
+          check_outs: nextRecords.filter((record) => record.check_type === 'check_out').length,
+        });
       setRecordsLoadedScope(requestScope);
       setLastRecordsLoadedAt(Date.now());
       setRecordsLoadError('');
@@ -255,7 +261,7 @@ export default function Attendance() {
       if (filterDept) params.department_id = filterDept;
       const res = await api.get('/attendance/summary', { params });
       if (requestId !== summaryRequestRef.current) return false;
-      setDailySummary(res.data.summary || []);
+      setDailySummary(Array.isArray(res.data?.summary) ? res.data.summary : []);
       setSummaryLoadedScope(requestScope);
       setLastSummaryLoadedAt(Date.now());
       setSummaryLoadError('');
@@ -277,9 +283,11 @@ export default function Attendance() {
         api.get('/departments'),
         api.get('/settings').catch(() => ({ data: { settings: {} } })),
       ]);
-      setEmployees(empRes.data.employees);
-      setDepartments(deptRes.data.departments);
-      setSettings(settingsRes.data.settings);
+      setEmployees(Array.isArray(empRes.data?.employees) ? empRes.data.employees : []);
+      setDepartments(Array.isArray(deptRes.data?.departments) ? deptRes.data.departments : []);
+      setSettings(settingsRes.data?.settings && typeof settingsRes.data.settings === 'object'
+        ? settingsRes.data.settings
+        : {});
       return true;
     } catch (err) {
       console.error(err);

@@ -53,7 +53,10 @@ export default function MonthlySummary() {
   const [showRawLog, setShowRawLog] = useState(false);
 
   useEffect(() => {
-    api.get('/settings').then(res => setSettings(res.data.settings)).catch(() => {});
+    api.get('/settings').then(res => {
+      const value = res.data?.settings;
+      setSettings(value && typeof value === 'object' && !Array.isArray(value) ? value : null);
+    }).catch(() => {});
   }, []);
 
   function handleRangeStart(d) {
@@ -70,7 +73,7 @@ export default function MonthlySummary() {
 
 
   async function loadDepts() {
-    try { const res = await api.get('/departments'); setDepartments(res.data.departments); }
+    try { const res = await api.get('/departments'); setDepartments(Array.isArray(res.data?.departments) ? res.data.departments : []); }
     catch (err) { console.error(err); }
   }
 
@@ -84,7 +87,21 @@ export default function MonthlySummary() {
       const params = { startDate: exportDateFrom, endDate: exportDateTo };
       if (filterDept) params.department_id = filterDept;
       api.get('/reports/monthly-summary', { params, signal: controller.signal })
-        .then(res => { if (active) setReport({ scope, data: res.data }); })
+        .then(res => {
+          if (!active) return;
+          const value = res.data && typeof res.data === 'object' ? res.data : {};
+          const coverage = value.coverage && typeof value.coverage === 'object' ? value.coverage : {};
+          setReport({
+            scope,
+            data: {
+              ...value,
+              summary: Array.isArray(value.summary) ? value.summary : [],
+              coverage: { ...coverage, days: Array.isArray(coverage.days) ? coverage.days : [] },
+              review_details: Array.isArray(value.review_details) ? value.review_details : [],
+              raw_punch_log: Array.isArray(value.raw_punch_log) ? value.raw_punch_log : [],
+            },
+          });
+        })
         .catch(err => { if (active) setReportError({ scope, message: err.response?.data?.error || 'Unable to load the selected report. Change the range or reload and retry.' }); });
     }
     return () => { active = false; controller.abort(); };
@@ -228,7 +245,7 @@ export default function MonthlySummary() {
               {summary.review_details.slice(0, 50).map(entry => (
                 <li key={entry.employee_id + '|' + entry.date}>
                   <strong>{reviewDateLabel(entry.date, isBs)} · {entry.emp_code} · {entry.emp_name}</strong>
-                  <p>{entry.reasons.join(' ')}</p>
+                  <p>{Array.isArray(entry.reasons) ? entry.reasons.join(' ') : String(entry.reasons || 'No reason supplied.')}</p>
                 </li>
               ))}
             </ul>
