@@ -7,6 +7,7 @@ const DEFAULTS = Object.freeze({
   halfDayMinutes: 225,
   lunchAllowanceMinutes: 30,
   halfDayLunchAllowanceMinutes: 15,
+  doublePressWindowSeconds: 120,
 });
 
 function clockToSeconds(value) {
@@ -128,26 +129,40 @@ function calculateWorkday(records = [], options = {}) {
 
   const errors = [];
   const normalized = [];
+  let previousRawEvent = null;
+  const doublePressWindowSeconds = Math.max(0, Number(rules.doublePressWindowSeconds) || 0);
   for (const event of events) {
     if (!event.parts) {
       errors.push('A punch has an invalid date or time.');
+      previousRawEvent = event;
       continue;
     }
     if (event.parts.date !== date) {
       errors.push('A punch belongs to a different date.');
+      previousRawEvent = event;
       continue;
     }
     if (!event.type) {
       errors.push('A punch has an unsupported type.');
+      previousRawEvent = event;
       continue;
-    }
-    if (event.parts.timestampKey === normalized[normalized.length - 1]?.parts.timestampKey) {
-      errors.push('Two punches have the same timestamp at ' + event.parts.timestampKey.slice(11, 16) + '.');
     }
     if (event.parts.secondsOfDay > nowClock.secondsOfDay && date === businessDate) {
       errors.push('A punch is in the future at ' + event.parts.timestampKey.slice(11, 16) + '.');
     }
+    if (previousRawEvent?.parts?.timestampKey === event.parts.timestampKey) {
+      errors.push('Two punches have the same timestamp at ' + event.parts.timestampKey.slice(11, 16) + '.');
+    }
+    const immediatelyRepeated = previousRawEvent?.type === event.type && previousRawEvent?.parts &&
+      (event.parts.secondsOfDay - previousRawEvent.parts.secondsOfDay) <= doublePressWindowSeconds;
+    if (immediatelyRepeated && doublePressWindowSeconds > 0) {
+      event.ignored = true;
+      event.ignoredReason = 'Repeated ' + event.type + ' within the ' + Math.round(doublePressWindowSeconds / 60) + '-minute double-press window.';
+      previousRawEvent = event;
+      continue;
+    }
     normalized.push(event);
+    previousRawEvent = event;
   }
 
   if (normalized.length) {
@@ -180,6 +195,8 @@ function calculateWorkday(records = [], options = {}) {
     notes: event.record?.notes || '',
     device_raw_state: event.record?.device_raw_state ?? event.record?.raw_state ?? null,
     index,
+    ignored: Boolean(event.ignored),
+    ignored_reason: event.ignoredReason || null,
   }));
 
   if (errors.length) {
@@ -301,8 +318,8 @@ function calculateWorkday(records = [], options = {}) {
 
   return {
     date,
-    state: 'ok',
-    status: isHalfDay ? 'Half day' : 'OK',
+    state: isToday ? 'in_progress' : 'ok',
+    status: isToday ? 'In progress' : isHalfDay ? 'Half day' : 'OK',
     dayType,
     requiredMinutes: targetMinutes,
     workedMinutes,
@@ -317,7 +334,7 @@ function calculateWorkday(records = [], options = {}) {
     breaks,
     events: eventsForDisplay,
     errors: [],
-    counted: true,
+    counted: !isToday,
     shiftStart: effectiveStart,
     shiftEnd: effectiveEnd,
   };
