@@ -337,7 +337,7 @@ test('formatted export projection uses canonical hours and includes all punches'
   assert.equal(row['Required'], '—');
   assert.equal(row['Difference'], '—');
   assert.equal(row['Punch Count'], 2);
-  assert.equal(row['All Punches'], '10:00 IN [K40 0] | 10:03 IN [K40 1]');
+  assert.equal(row['All Punches'], '10:00:00 IN [K40 0] | 10:03:00 IN [K40 1]');
 });
 test('formatted export re-derives both labels from the canonical Gregorian date', () => {
   const row = projectFormattedAttendanceRow({
