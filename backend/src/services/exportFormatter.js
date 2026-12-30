@@ -88,17 +88,16 @@ function buildExportEventSummary({ checkIns = [], checkOuts = [], otCheckIns = [
 
 function formatAllPunchesText(records = []) {
   const sorted = [...(Array.isArray(records) ? records : [])]
-    .filter((r) => r && r.check_time)
-    .sort((a, b) => String(a.check_time).localeCompare(String(b.check_time)));
+    .filter((record) => record && record.check_time)
+    .sort((left, right) => String(left.check_time).localeCompare(String(right.check_time)));
 
-  return sorted
-    .map((r) => {
-      const timePart = String(r.check_time).split(/[ T]/)[1]?.slice(0, 8) || String(r.check_time);
-      const dir = r.check_type === 'check_out' ? 'OUT' : 'IN';
-      const ot = Number(r.is_overtime) ? ' (OT)' : '';
-      return `${timePart} ${dir}${ot}`;
-    })
-    .join(' | ');
+  return sorted.map((record) => {
+    const time = String(record.check_time).replace('T', ' ').split(/\s+/)[1]?.slice(0, 8) || String(record.check_time);
+    const direction = record.check_type === 'check_out' ? 'OUT' : 'IN';
+    const overtime = Number(record.is_overtime) ? ' (OT)' : '';
+    const rawState = record.device_raw_state == null ? '' : ' [K40 ' + record.device_raw_state + ']';
+    return time + ' ' + direction + overtime + rawState;
+  }).join(' | ');
 }
 
 function buildExportSessionColumns({ checkIns = [], checkOuts = [], otCheckIns = [], otCheckOuts = [], maxSessions = 1 } = {}) {

@@ -36,13 +36,13 @@ export default function DeviceUserDetailsModal({
               <Button variant="secondary" size="sm" onClick={onImport}>Import to AMS</Button>
             </>
           )}
-          {canSyncCreate && (
+          {canSyncCreate && onSyncEmployeeCreate && (
             <Button variant="warning" size="sm" onClick={onSyncEmployeeCreate}>Sync to K40 (recreate slot)</Button>
           )}
-          {canSyncName && (
+          {canSyncName && onSyncEmployeeName && (
             <Button variant="warning" size="sm" onClick={onSyncEmployeeName}>Sync AMS name to K40</Button>
           )}
-          {hasDeviceRecord && (
+          {hasDeviceRecord && onEditDeviceUser && (
             <Button variant="secondary" size="sm" onClick={onEditDeviceUser}>Edit K40 user name</Button>
           )}
           {user.mapping && hasDeviceRecord && (

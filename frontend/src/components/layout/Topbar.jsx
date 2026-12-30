@@ -40,7 +40,8 @@ export default function Topbar({ onToggleSidebar }) {
     api.get('/devices').then(({ data }) => {
       if (!mounted) return;
       setDevices((previous) => {
-        const initial = Object.fromEntries((data.devices || []).map((d) => [
+        const deviceList = Array.isArray(data?.devices) ? data.devices : [];
+        const initial = Object.fromEntries(deviceList.map((d) => [
           d.id, d.connection_status || (d.is_online ? 'connected' : 'disconnected'),
         ]));
         // Prefer newer live status events received while the GET was pending.

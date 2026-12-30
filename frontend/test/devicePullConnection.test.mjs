@@ -56,7 +56,7 @@ test('Devices and Overview use the pull-specific display state and reconcile fin
   assert.match(devices, /activeConnection\.state === 'pulling'/);
   assert.match(devices, /if \(!data\.active && data\.type === 'pull-logs'\) void loadDevices\(\)/);
   assert.match(devices, /await loadDevices\(\)/);
-  assert.match(devices, /res\.data\.restore_warning/);
+  assert.match(devices, /data\.restore_warning/);
   assert.match(overview, /if \(pullInProgress\)/);
 });
 

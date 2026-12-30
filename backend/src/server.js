@@ -229,7 +229,9 @@ function listenHttpServer() {
     server.once('error', onError);
     server.once('listening', onListening);
     if (isAcceptanceMode()) server.listen(PORT, '127.0.0.1');
-    else server.listen(PORT);
+    else if (String(process.env.AMS_BIND_HOST || '').trim()) {
+      server.listen(PORT, String(process.env.AMS_BIND_HOST).trim());
+    } else server.listen(PORT);
   });
 }
 
@@ -240,6 +242,7 @@ async function startServer() {
   if (dbConnected) {
     if (isAcceptanceMode()) console.log('[AMS acceptance startup] running migrations');
     runMigrations();
+    require('./services/defaultOfficeDevice').ensureDefaultOfficeDevice();
     if (isAcceptanceMode()) console.log('[AMS acceptance startup] initializing temporary login');
     await bootstrapInitialUser();
     warmUpSettings();

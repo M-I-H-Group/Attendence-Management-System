@@ -9,21 +9,30 @@ const formatted = readFileSync(resolve(root, 'features/attendance/FormattedAtten
 const settings = readFileSync(resolve(root, 'pages/Settings.jsx'), 'utf8');
 const attendance = readFileSync(resolve(root, 'pages/Attendance.jsx'), 'utf8');
 
-test('formatted Records view keeps only the Attendance Table and Exceptions tabs', () => {
-  assert.match(formatted, /\['table', 'Attendance Table'\]/);
-  assert.match(formatted, /\['exceptions', 'Exceptions \/ Anomalies'\]/);
-  assert.doesNotMatch(formatted, /\['settings', 'Settings'\]/);
-  assert.doesNotMatch(formatted, /tableTab === 'settings'/);
-  assert.doesNotMatch(formatted, /saveSettings\(|settingsForm|onSettingsChanged/);
-  assert.doesNotMatch(formatted, /api\.put\('\/settings'/);
+test('Records uses unlimited red and blue punch timelines with whole-day correction', () => {
+  assert.ok(formatted.includes('Attendance timeline'));
+  assert.ok(formatted.includes('Red means IN; blue means OUT'));
+  assert.ok(formatted.includes("punch.check_type === 'check_in'"));
+  assert.ok(formatted.includes("punch.check_type === 'check_in' ? 'text-red-700' : 'text-blue-700'"));
+  assert.ok(formatted.includes("punch.check_type === 'check_in'"));
+
+  assert.ok(formatted.includes('Fix whole day'));
+  assert.ok(formatted.includes('Validate and save day'));
+  assert.ok(formatted.includes('punch.display_time || punch.time'));
+  assert.ok(formatted.includes('punch.display_time_capped'));
+  assert.ok(formatted.includes('Actual device checkout: '));
+  assert.ok(formatted.includes('needsFixOnly'));
+  assert.doesNotMatch(formatted, /<table|<Table/);
+  assert.doesNotMatch(formatted, /settingsForm|onSettingsChanged/);
+  assert.equal(formatted.includes("api.put('/settings'"), false);
 });
 
-test('main Settings exposes a discoverable Attendance Table section', () => {
-  assert.match(settings, /formatted_attendance:\s*\{/);
-  assert.match(settings, /'formatted_attendance'/);
-  assert.match(settings, /formatted_attendance: 'Four-slot Attendance Table/);
-  assert.match(settings, /Open Attendance Table/);
-  assert.match(settings, /const res = await api\.put\('\/settings', settingsPatch\(settings, savedSettings\)\)/);
+test('main Settings exposes attendance calculation and dedicated SMTP notification settings', () => {
+  assert.ok(settings.includes('formatted_attendance'));
+  assert.ok(settings.includes('One shared attendance calculation powers the Records timeline'));
+  assert.ok(settings.includes('Open Attendance Records'));
+  assert.ok(settings.includes('SMTPNotificationSettings'));
+  assert.ok(settings.includes("api.put('/settings', settingsPatch"));
 });
 
 test('Attendance parent does not pass stale settings callback after form removal', () => {
@@ -33,7 +42,13 @@ test('Attendance parent does not pass stale settings callback after form removal
 
 test('settings patch sends only changed values and their original snapshots', async () => {
   const { settingsPatch, punchSnapshot } = await import('../src/utils/editSnapshots.js');
-  assert.deepEqual(settingsPatch({company_name:'New',company_address:'Same'},{company_name:'Old',company_address:'Same'}),{company_name:'New',expected_settings:{company_name:'Old'}});
-  assert.deepEqual(settingsPatch({company_name:'Same'},{company_name:'Same'}),{expected_settings:{}});
-  assert.deepEqual(punchSnapshot({id:1,check_time:'2026-10-08 09:00:00',check_type:'check_in',is_overtime:0,notes:null}),{id:1,check_time:'2026-10-08 09:00:00',check_type:'check_in',is_overtime:0,notes:''});
+  assert.deepEqual(
+    settingsPatch({ company_name: 'New', company_address: 'Same' }, { company_name: 'Old', company_address: 'Same' }),
+    { company_name: 'New', expected_settings: { company_name: 'Old' } }
+  );
+  assert.deepEqual(settingsPatch({ company_name: 'Same' }, { company_name: 'Same' }), { expected_settings: {} });
+  assert.deepEqual(
+    punchSnapshot({ id: 1, check_time: '2026-10-08 09:00:00', check_type: 'check_in', is_overtime: 0, notes: null }),
+    { id: 1, check_time: '2026-10-08 09:00:00', check_type: 'check_in', is_overtime: 0, notes: '' }
+  );
 });

@@ -84,10 +84,10 @@ function DeviceDataTransferPanel() {
         api.get('/devices'),
         api.get('/device-data-transfer/imports'),
       ]);
-      const nextDevices = deviceResponse.data?.devices || [];
+      const nextDevices = Array.isArray(deviceResponse.data?.devices) ? deviceResponse.data.devices : [];
       setDevices(nextDevices);
       setSelectedDeviceId((current) => current || String(nextDevices[0]?.id || ''));
-      setHistory(historyResponse.data?.imports || []);
+      setHistory(Array.isArray(historyResponse.data?.imports) ? historyResponse.data.imports : []);
     } catch (loadError) {
       setError(loadError.response?.data?.error || 'Unable to load device transfer tools.');
     } finally {

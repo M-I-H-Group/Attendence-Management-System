@@ -27,7 +27,7 @@ export default function Holidays() {
   const toast = useToast();
 
   async function load() {
-    try { const res = await api.get('/holidays'); setHolidays(res.data.holidays); }
+    try { const res = await api.get('/holidays'); setHolidays(Array.isArray(res.data?.holidays) ? res.data.holidays : []); }
     catch (err) { console.error(err); }
     finally { setLoading(false); }
   }

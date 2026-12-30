@@ -13,6 +13,7 @@ router.get('/attendance/history/record/:id', ctrl.getAttendanceRecordHistory);
 router.get('/attendance/history/employee/:employee_id/:date', ctrl.getAttendanceEmployeeDayHistory);
 router.put('/attendance/day-status', ctrl.setDayStatus);
 router.post('/attendance', ctrl.addAttendance);
+router.put('/attendance/day-correction', ctrl.correctAttendanceDay);
 router.post('/attendance/bulk-mark', ctrl.bulkMarkAttendance);
 router.post('/attendance/bulk-delete', ctrl.bulkDeleteAttendance);
 router.post('/attendance/sync', ctrl.syncFromDevice);

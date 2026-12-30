@@ -6,6 +6,7 @@ import { adToBs, bsToAd } from '../utils/bikramSambat';
 import BsDatePicker from '../components/ui/BsDatePicker';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
 import { getSocket } from '../services/socket';
+import { useAutoRefresh } from '../hooks/useAutoRefresh';
 import Modal from '../components/ui/Modal';
 import Button from '../components/ui/Button';
 import PageHeader from '../components/ui/PageHeader';
@@ -40,7 +41,7 @@ export default function Devices() {
   const [editingId, setEditingId] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState({ name: '', ip_address: '192.168.1.72', port: '4370', model: 'ZKTeco K40 Pro', location: '' });
+  const [form, setForm] = useState({ name: '', ip_address: '192.168.1.201', port: '4370', model: 'ZKTeco K40 Pro', device_serial: '', location: '' });
   const [activeDevice, setActiveDevice] = useState(null);
   const [connecting, setConnecting] = useState(false);
   const [pulling, setPulling] = useState(false);
@@ -68,7 +69,7 @@ export default function Devices() {
   async function loadDevices() {
     try {
       const res = await api.get('/devices');
-      const nextDevices = res.data.devices || [];
+      const nextDevices = Array.isArray(res.data?.devices) ? res.data.devices : [];
       setDevices(nextDevices);
 
       if (deviceId) {
@@ -188,22 +189,27 @@ export default function Devices() {
     if (feedRef.current) feedRef.current.scrollTop = 0;
   }, [liveFeed]);
 
+  useAutoRefresh(async () => {
+    if (deviceAccessMode !== 'local') return;
+    await Promise.all([loadDevices(), loadBridgeStatus()]);
+  }, 60000, deviceAccessMode === 'local');
+
   function openCreate() {
     setEditingId(null);
-    setForm({ name: '', ip_address: '192.168.1.72', port: '4370', model: 'ZKTeco K40 Pro', location: '' });
+    setForm({ name: '', ip_address: '192.168.1.201', port: '4370', model: 'ZKTeco K40 Pro', device_serial: '', location: '' });
     setShowForm(true); setError('');
   }
 
   function openEdit(d) {
     setEditingId(d.id);
-    setForm({ name: d.name, ip_address: d.ip_address, port: String(d.port), model: d.model || '', location: d.location || '' });
+    setForm({ name: d.name, ip_address: d.ip_address, port: String(d.port), model: d.model || '', device_serial: d.device_serial || '', location: d.location || '' });
     setShowForm(true); setError('');
   }
 
   async function handleSubmit(e) {
     e.preventDefault(); setError(''); setSaving(true);
     try {
-      const payload = { ...form, port: parseInt(form.port, 10) };
+      const payload = { ...form, device_serial: String(form.device_serial || '').trim().toUpperCase(), port: parseInt(form.port, 10) };
       if (editingId) {
         await api.put(`/devices/${editingId}`, payload);
         toast.success('Device updated.');
@@ -219,22 +225,23 @@ export default function Devices() {
 
   async function testSavedConnection(device) {
     setTestingConnection(true);
-    setConnectionTest({ deviceId: device.id, status: 'testing', message: 'Testing connection...' });
+    setConnectionTest({ deviceId: device.id, status: 'testing', message: 'Checking the last ADMS heartbeat...' });
     try {
-      const res = await api.post(`/devices/${device.id}/test-connection`);
-      const result = res.data?.result || {};
+      const res = await api.get(`/devices/${device.id}/adms-status`);
+      const status = res.data || {};
       setConnectionTest({
         deviceId: device.id,
-        status: 'success',
-        message: result.reused_connection
-          ? 'Connected · managed real-time session is healthy'
-          : `Reachable · ZKTeco handshake OK${result.latency_ms != null ? ` · ${result.latency_ms} ms` : ''}`,
+        status: status.connected ? 'success' : 'pending',
+        message: status.connected
+          ? `K40 is sending attendance directly to AMS. Last seen ${status.last_seen_at ? new Date(status.last_seen_at).toLocaleString() : 'just now'}.`
+          : 'No ADMS heartbeat has arrived yet. Configure the server address and port on the K40 terminal; your desktop does not need to stay on.',
       });
+      await loadDevices();
     } catch (err) {
       setConnectionTest({
         deviceId: device.id,
         status: 'error',
-        message: err.response?.data?.error || 'Connection test failed',
+        message: err.response?.data?.error || 'Could not read ADMS status.',
       });
     } finally {
       setTestingConnection(false);
@@ -242,39 +249,14 @@ export default function Devices() {
   }
 
   async function testFormConnection() {
-    setTestingConnection(true);
-    setConnectionTest({ deviceId: 'form', status: 'testing', message: 'Testing connection...' });
-    try {
-      const existing = editingId ? devices.find((device) => Number(device.id) === Number(editingId)) : null;
-      const sameSavedEndpoint = !!(
-        existing &&
-        existing.is_online &&
-        existing.ip_address === form.ip_address &&
-        Number(existing.port || 4370) === Number(form.port || 4370)
-      );
-      const res = sameSavedEndpoint
-        ? await api.post(`/devices/${editingId}/test-connection`)
-        : await api.post('/devices/test-connection', {
-            ip_address: form.ip_address,
-            port: Number(form.port || 4370),
-          });
-      const result = res.data?.result || {};
-      setConnectionTest({
-        deviceId: 'form',
-        status: 'success',
-        message: result.reused_connection
-          ? 'Connected · managed real-time session is healthy'
-          : `Reachable · ZKTeco handshake OK${result.latency_ms != null ? ` · ${result.latency_ms} ms` : ''}`,
-      });
-    } catch (err) {
-      setConnectionTest({
-        deviceId: 'form',
-        status: 'error',
-        message: err.response?.data?.error || 'Connection test failed',
-      });
-    } finally {
-      setTestingConnection(false);
-    }
+    const serial = String(form.device_serial || '').trim();
+    setConnectionTest({
+      deviceId: 'form',
+      status: serial ? 'success' : 'error',
+      message: serial
+        ? 'Cloud push mode selected. Save this device, then enter the ADMS server settings shown on the K40. The hosted API cannot test a private 192.168.x.x address from the internet.'
+        : 'Enter the serial number first. Find it under Menu → System Info → Device Info on the K40.',
+    });
   }
 
   function handleDeactivate(id, name) {
@@ -310,13 +292,15 @@ export default function Devices() {
     setConnecting(true); setError('');
     try {
       const res = await api.post(`/devices/${device.id}/connect`);
-      const updated = { ...device, is_online: true, ...res.data };
-      setActiveDevice(updated);
+      setActiveDevice((current) => current && Number(current.id) === Number(device.id)
+        ? { ...current, adms_online: !!res.data?.connected, is_online: !!res.data?.connected }
+        : current);
       setDeviceSection('overview');
-      toast.success(`${device.name} connected.`);
-      loadDevices();
+      if (res.data?.connected) toast.success(`${device.name} is connected through ADMS push.`);
+      else toast.info('AMS is ready. Configure ADMS on the K40; no desktop Bridge is needed.');
+      await loadDevices();
     } catch (err) {
-      setError(err.response?.data?.error || 'Connection failed');
+      setError(err.response?.data?.error || 'Could not check ADMS status.');
     } finally { setConnecting(false); }
   }
 
@@ -344,31 +328,35 @@ export default function Devices() {
     setPulling(true); setDeviceLogs([]); setSyncResult(null); setPullTimings(null); setLogSummary(null); setEmpSummary([]);
     try {
       const res = await api.post(`/devices/${device.id}/pull-logs`, {}, { timeout: 300000 });
-      setDeviceLogs(res.data.records || []);
-      setLogSummary(res.data.summary || null);
-      setEmpSummary(res.data.employeeSummary || []);
-      if (res.data.sync) setSyncResult(res.data.sync);
-      setPullTimings(res.data.timings || null);
+      const data = res.data && typeof res.data === 'object' ? res.data : {};
+      const nextRecords = Array.isArray(data.records) ? data.records : [];
+      const nextEmployeeSummary = Array.isArray(data.employeeSummary) ? data.employeeSummary : [];
+      const sync = data.sync && typeof data.sync === 'object' ? data.sync : {};
+      setDeviceLogs(nextRecords);
+      setLogSummary(data.summary && typeof data.summary === 'object' ? data.summary : null);
+      setEmpSummary(nextEmployeeSummary);
+      if (data.sync) setSyncResult(sync);
+      setPullTimings(data.timings && typeof data.timings === 'object' ? data.timings : null);
       setDeviceSection('activity');
-      const imported = res.data.sync?.imported || 0;
-      const unmatched = res.data.sync?.unmatched || 0;
-      const unknown = res.data.sync?.unknown_state || 0;
-      const errors = res.data.sync?.errors || 0;
+      const imported = sync.imported || 0;
+      const unmatched = sync.unmatched || 0;
+      const unknown = sync.unknown_state || 0;
+      const errors = sync.errors || 0;
       const details = [
         imported ? `${imported} saved` : null,
         unmatched ? `${unmatched} unmatched` : null,
         unknown ? `${unknown} unknown-state` : null,
         errors ? `${errors} errors` : null,
       ].filter(Boolean).join(' · ');
-      const shown = (res.data.records || []).length;
-      const total = res.data.records_total ?? shown;
-      const truncation = res.data.records_truncated
+      const shown = nextRecords.length;
+      const total = data.records_total ?? shown;
+      const truncation = data.records_truncated
         ? ` · showing latest ${shown} of ${total}`
         : '';
-      if (res.data.restore_warning) {
-        setError(res.data.restore_warning);
-        toast.warning(res.data.restore_warning);
-      } else if (unmatched || unknown || errors || res.data.records_truncated) {
+      if (data.restore_warning) {
+        setError(data.restore_warning);
+        toast.warning(data.restore_warning);
+      } else if (unmatched || unknown || errors || data.records_truncated) {
         toast.warning(`Pulled ${total} device logs${details ? ` · ${details}` : ''}${truncation}.`);
       } else {
         toast.success(`Pulled ${total} device log${total === 1 ? '' : 's'}${details ? ` · ${details}` : ''}.`);
@@ -505,7 +493,7 @@ export default function Devices() {
           ? (activeDevice
               ? `${activeDevice.ip_address}:${activeDevice.port}${activeDevice.model ? ` · ${activeDevice.model}` : ''}`
               : 'Loading device...')
-          : 'Choose a biometric device to open its full workspace.'}
+          : 'Configure a K40 for direct ADMS attendance uploads. No desktop Bridge is required once the terminal is connected.'}
         actions={isDetailView ? (
           <Button variant="secondary" onClick={() => navigate('/devices')}>
             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -587,7 +575,7 @@ export default function Devices() {
         footer={
           <>
             <Button variant="secondary" onClick={() => setShowForm(false)}>Cancel</Button>
-            <Button variant="secondary" onClick={testFormConnection} loading={testingConnection}>Test connection</Button>
+            <Button variant="secondary" onClick={testFormConnection}>Connection setup</Button>
             <Button type="submit" form="deviceForm" loading={saving}>{editingId ? 'Update' : 'Create'}</Button>
           </>
         }
@@ -608,6 +596,8 @@ export default function Devices() {
               {connectionTest.message}
             </div>
           )}
+          <Input label="Device serial number *" required value={form.device_serial} onChange={(event) => setForm({ ...form, device_serial: event.target.value.toUpperCase() })} className="font-mono" placeholder="Read from System Info → Device Info" />
+          <p className="-mt-2 text-xs leading-5 text-slate-500">Required to pair this K40 with the cloud receiver. Find the exact serial on the terminal under Menu → System Info → Device Info.</p>
           <Input label="Location" value={form.location} onChange={(event) => setForm({ ...form, location: event.target.value })} placeholder="Main Entrance" />
         </form>
       </Modal>
@@ -648,9 +638,9 @@ export default function Devices() {
                           ? <Badge variant="yellow" dot>Pulling logs...</Badge>
                           : connection.state === 'connected'
                             ? <Badge variant="green" dot>Online</Badge>
-                            : <Badge variant="gray">Offline</Badge>}
+                            : <Badge variant="gray">Waiting for ADMS</Badge>}
                       </div>
-                      <p className="mt-2 font-mono text-xs text-slate-500">{device.ip_address}:{device.port}</p>
+                      <p className="mt-2 font-mono text-xs text-slate-500">{device.ip_address}:{device.port} · {device.device_serial || 'Serial not set'}</p>
                       <p className="mt-1 text-xs text-slate-500">
                         {device.model || 'Unknown model'}{device.location ? ` · ${device.location}` : ''}
                       </p>
@@ -696,59 +686,37 @@ export default function Devices() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="card-title">{activeDevice.name}</h3>
-                      {activeConnection.state === 'pulling'
-                        ? <Badge variant="yellow" dot>Pulling logs...</Badge>
-                        : activeConnection.state === 'connected'
-                          ? <Badge variant="green" dot>Connected</Badge>
-                          : <Badge variant="gray">Offline</Badge>}
+                      {activeDevice.adms_online
+                        ? <Badge variant="green" dot>ADMS online</Badge>
+                        : <Badge variant="gray">Waiting for K40 push</Badge>}
                       {activeSyncBadge && (
                         <Badge variant={activeSyncBadge.variant} dot={activeSyncBadge.dot}>{activeSyncBadge.label}</Badge>
                       )}
                     </div>
                     <p className="card-subtitle">
-                      <span className="font-mono">{activeDevice.ip_address}:{activeDevice.port}</span>
+                      <span className="font-mono">{activeDevice.device_serial || 'Serial not set'}</span>
                       {activeDevice.model ? ` · ${activeDevice.model}` : ''}
                       {activeDevice.location ? ` · ${activeDevice.location}` : ''}
                     </p>
                   </div>
 
                   <div className="flex max-w-2xl flex-wrap items-center justify-end gap-2">
-                    {activeConnection.state === 'pulling' ? (
-                      <Button variant="secondary" size="sm" disabled loading>
-                        {pullStageLabel || 'Pulling logs...'}
-                      </Button>
-                    ) : Number(activeDevice.is_active) !== 1 ? (
+                    {Number(activeDevice.is_active) !== 1 ? (
                       <Button variant="success" size="sm" onClick={() => reactivateDevice(activeDevice)}>
                         Reactivate
                       </Button>
-                    ) : activeConnection.canConnect ? (
-                      <Button variant="success" size="sm" onClick={() => handleConnect(activeDevice)} loading={connecting}>
-                        Connect
-                      </Button>
                     ) : (
-                      <>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          className="!border-transparent !bg-indigo-600 !text-white hover:!bg-indigo-700"
-                          onClick={() => handlePullLogs(activeDevice)}
-                          loading={pulling}
-                        >
-                          {pullStageLabel || (deviceLogs.length > 0 ? 'Re-sync logs' : 'Pull logs')}
-                        </Button>
-                        <Button variant="danger" size="sm" onClick={() => handleDisconnect(activeDevice)}>
-                          Disconnect
-                        </Button>
-                      </>
+                      <Button variant="success" size="sm" onClick={() => testSavedConnection(activeDevice)} loading={testingConnection}>
+                        {activeDevice.adms_online ? 'Refresh ADMS status' : 'Check ADMS setup'}
+                      </Button>
                     )}
                     <Button
                       variant="secondary"
                       size="sm"
                       onClick={() => testSavedConnection(activeDevice)}
                       loading={testingConnection && connectionTest?.deviceId === activeDevice.id}
-                      disabled={activeConnection.state === 'pulling'}
                     >
-                      Test
+                      ADMS status
                     </Button>
                     <Button variant="ghost" size="sm" onClick={() => setDeviceSection('users')} disabled={activeConnection.state === 'pulling'}>Manage users</Button>
                     <Button variant="ghost" size="sm" onClick={() => openEdit(activeDevice)} disabled={activeConnection.state === 'pulling'}>Edit</Button>
@@ -764,6 +732,25 @@ export default function Devices() {
                   </div>
                 </div>
 
+                <div className="mx-4 my-4 rounded-xl border border-blue-200 bg-blue-50/70 p-4 sm:mx-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h4 className="text-sm font-semibold text-slate-900">Direct K40 cloud connection · no desktop Bridge</h4>
+                      <p className="mt-1 text-xs leading-5 text-slate-600">The terminal sends attendance punches outbound to AMS. Keep the terminal connected to the internet.</p>
+                    </div>
+                    <Badge variant={activeDevice.adms_online ? 'green' : 'blue'} dot={!!activeDevice.adms_online}>
+                      {activeDevice.adms_online ? 'Device reporting' : 'Awaiting first push'}
+                    </Badge>
+                  </div>
+                  <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
+                    <div className="rounded-lg bg-white p-3"><span className="block font-semibold text-slate-500">K40 menu</span><span className="mt-1 block font-mono text-slate-900">Menu → Comm. → ADMS</span></div>
+                    <div className="rounded-lg bg-white p-3"><span className="block font-semibold text-slate-500">Enable Domain Name</span><span className="mt-1 block font-mono text-slate-900">ON</span></div>
+                    <div className="rounded-lg bg-white p-3"><span className="block font-semibold text-slate-500">Server Address</span><span className="mt-1 block break-all font-mono text-slate-900">mih-ams-attendance.vercel.app</span></div>
+                    <div className="rounded-lg bg-white p-3"><span className="block font-semibold text-slate-500">Server Port / Proxy</span><span className="mt-1 block font-mono text-slate-900">443 / OFF</span></div>
+                    <div className="rounded-lg bg-white p-3"><span className="block font-semibold text-slate-500">HTTPS / SSL</span><span className="mt-1 block font-mono text-slate-900">ON (if available)</span></div>
+                  </div>
+                  <p className="mt-3 text-xs leading-5 text-slate-600">Save these settings on the K40 itself. The first ADMS heartbeat changes the status to online. ADMS is optional on the K40 Pro. Vercel accepts HTTPS only: enable HTTPS/SSL on the terminal if your firmware offers that setting. If the K40 only supports plain HTTP, this direct endpoint cannot receive its uploads and an HTTP-capable public ingress is needed.</p>
+                </div>
                 {connectionTest?.deviceId === activeDevice.id && (
                   <div className={`border-b px-5 py-3 text-sm ${connectionTest.status === 'success'
                     ? 'border-emerald-100 bg-emerald-50 text-emerald-700'

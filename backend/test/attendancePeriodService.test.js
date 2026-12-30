@@ -20,7 +20,7 @@ test('period status labels preserve correction and non-working semantics', () =>
   assert.equal(categoryStatusLabel('sandwich', {}, false, false), 'Sandwich Unpaid');
   assert.equal(categoryStatusLabel('holiday_paid', {}, false, false), 'Holiday (Paid)');
   assert.equal(categoryStatusLabel('unpaid', {}, true, false), 'Leave');
-  assert.equal(categoryStatusLabel('unpaid', {}, false, true), 'Not Punched');
+  assert.equal(categoryStatusLabel('unpaid', {}, false, true), 'In progress');
 });
 
 test('period service exposes first and second regular session timestamps', () => {

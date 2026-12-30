@@ -22,7 +22,7 @@ export default function Leaves() {
     try {
       setLoading(true);
       const res = await api.get('/leaves');
-      setLeaves(res.data.leaves);
+      setLeaves(Array.isArray(res.data?.leaves) ? res.data.leaves : []);
     } catch (err) { console.error(err); }
     finally { setLoading(false); }
   }

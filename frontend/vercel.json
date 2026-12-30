@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/iclock/:path*",
+      "destination": "/api/handler?path=iclock/:path*"
+    },
+    {
+      "source": "/api/:path*",
+      "destination": "/api/handler?path=:path*"
+    },
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

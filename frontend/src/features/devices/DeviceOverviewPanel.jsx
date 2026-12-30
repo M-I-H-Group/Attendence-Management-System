@@ -7,7 +7,7 @@ import { LoadingScreen } from '../../components/ui/Spinner';
 import SpotlightCard from '../../components/effects/SpotlightCard';
 
 function displayValue(value) {
-  if (value === null || value === undefined || value === '') return '—';
+  if (value === null || value === undefined || value === '') return 'Not reported by device';
   if (value instanceof Date) return value.toLocaleString();
   if (typeof value === 'object') return JSON.stringify(value);
   return String(value);
@@ -26,7 +26,7 @@ export default function DeviceOverviewPanel({ device, onError, embedded = false,
     setLoading(true);
     try {
       const res = await api.get(`/devices/${device.id}/info`);
-      setInfo(res.data.info || null);
+      setInfo(res.data.device || res.data.info || null);
     } catch (err) {
       onError?.(err.response?.data?.error || 'Unable to read device information');
     } finally {
@@ -67,9 +67,14 @@ export default function DeviceOverviewPanel({ device, onError, embedded = false,
             <h3 className="card-title">Device Overview</h3>
             <p className="card-subtitle">{device.name} · {device.ip_address}:{device.port}</p>
           </div>
-          <Badge variant="gray">Offline</Badge>
+          <Badge variant="gray">{device.connection_transport === 'adms-push' ? 'Waiting for ADMS' : 'Offline'}</Badge>
         </div>
-        <EmptyState title="Connect the device to read live information" message="Connectivity testing is non-destructive and does not import attendance." />
+        <EmptyState
+          title={device.connection_transport === 'adms-push' ? 'Waiting for the K40 to contact AMS' : 'Connect the device to read live information'}
+          message={device.connection_transport === 'adms-push'
+            ? 'The hosted receiver is ready. Configure ADMS on the terminal to send attendance directly to AMS. Your desktop does not need to stay running.'
+            : 'Connectivity testing is non-destructive and does not import attendance.'}
+        />
       </section>
     );
   }
@@ -80,7 +85,7 @@ export default function DeviceOverviewPanel({ device, onError, embedded = false,
         <div>
           <div className="flex items-center gap-2">
             <h3 className="card-title">Device Overview</h3>
-            <Badge variant="green" dot>Connected</Badge>
+            <Badge variant="green" dot>{device.connection_transport === 'adms-push' ? 'ADMS reporting' : 'Connected'}</Badge>
           </div>
           <p className="card-subtitle">{device.name} · {device.ip_address}:{device.port}</p>
         </div>
@@ -91,16 +96,24 @@ export default function DeviceOverviewPanel({ device, onError, embedded = false,
         <div className="p-5">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             {[
-              ['Connection Type', info?.transport === 'bridge' ? 'Office Bridge' : 'Direct TCP'],
-              ['Bridge Status', info?.transport === 'bridge' ? (info?.bridge?.connected ? 'Connected' : 'Offline') : 'Not required'],
+              ['Network Endpoint', [device.ip_address, Number(device.port || 4370)].join(':')],
+              ['Connection Status', device.connection_transport === 'adms-push' ? 'Connected by device upload' : info?.connection?.status || 'Connected'],
+              ['Connection Type', device.connection_transport === 'adms-push' ? 'ADMS push (device initiated)' : info?.transport === 'bridge' ? 'Office Bridge' : 'Direct TCP'],
+              ['Bridge Status', device.connection_transport === 'adms-push' ? 'Not required' : info?.transport === 'bridge' ? (info?.bridge?.connected ? 'Connected' : 'Offline') : 'Not required'],
+              ['Bridge Machine', device.connection_transport === 'adms-push' ? null : (info?.bridge?.bridge?.machine_name || info?.bridge?.bridge?.machineName)],
+              ['Bridge Protocol', device.connection_transport === 'adms-push' ? null : info?.bridge?.bridge?.protocol_version],
               ['Configured Model', device.model],
               ['Device Name', info?.device_name],
-              ['Firmware', info?.version],
+              ['Serial Number', device.device_serial || info?.serial_number || info?.capacity?.serialNumber || info?.capacity?.serial_number],
+              ['ADMS Attendance Uploads', device.connection_transport === 'adms-push' ? Number(device.adms_last_event_count || 0) : null],
+              ['Last ADMS Heartbeat', device.connection_transport === 'adms-push' ? device.adms_last_seen_at : null],
+              ['Firmware / Version', info?.version],
               ['Platform', info?.platform],
               ['Operating System', info?.os],
               ['Vendor', info?.vendor],
               ['MAC Address', info?.mac_address],
-              ['Attendance Records', info?.attendance_size],
+              ['Attendance Records', info?.attendance_size ?? info?.capacity?.logCounts ?? info?.capacity?.logCount],
+              ['Last Connection Error', info?.connection?.lastError],
             ].map(([label, value]) => (
               <SpotlightCard key={label} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 min-w-0">
                 <p className="text-[11px] uppercase tracking-wide font-semibold text-slate-400">{label}</p>
@@ -109,6 +122,12 @@ export default function DeviceOverviewPanel({ device, onError, embedded = false,
             ))}
           </div>
 
+          {device.connection_transport !== 'adms-push' && info?.bridge?.last_seen_at && (
+            <div className="mt-4 rounded-2xl border border-gray-200 bg-white p-4">
+              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Office bridge last seen</p>
+              <p className="text-sm font-medium text-gray-800 mt-1">{new Date(info.bridge.last_seen_at).toLocaleString()}</p>
+            </div>
+          )}
           <div className="mt-4 rounded-2xl border border-gray-200 bg-white p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -116,8 +135,10 @@ export default function DeviceOverviewPanel({ device, onError, embedded = false,
                 <p className="text-sm font-medium text-gray-800 mt-1">{info?.device_time ? new Date(info.device_time).toLocaleString() : '—'}</p>
               </div>
               <div className="text-right">
-                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Last heartbeat</p>
-                <p className="text-sm font-medium text-gray-800 mt-1">{info?.connection?.lastPingAt ? new Date(info.connection.lastPingAt).toLocaleString() : '—'}</p>
+                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">{device.connection_transport === 'adms-push' ? 'Last ADMS upload' : 'Last heartbeat'}</p>
+                <p className="text-sm font-medium text-gray-800 mt-1">{device.connection_transport === 'adms-push'
+                  ? (device.adms_last_seen_at ? new Date(device.adms_last_seen_at).toLocaleString() : '—')
+                  : (info?.connection?.lastPingAt ? new Date(info.connection.lastPingAt).toLocaleString() : '—')}</p>
               </div>
             </div>
           </div>

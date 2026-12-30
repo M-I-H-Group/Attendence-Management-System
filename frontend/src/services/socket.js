@@ -1,6 +1,7 @@
 import { io } from 'socket.io-client';
 
 let socket = null;
+export const POLLING_MODE = import.meta.env?.VITE_REALTIME === 'polling';
 let desktopBridgeReady = false;
 const desktopHandlers = new Map();
 
@@ -16,6 +17,28 @@ function emitDesktopEvent(event, data) {
       console.error('[Desktop Events] Handler failed:', error);
     }
   }
+}
+
+function createPollingSocket() {
+  const handlers = new Map();
+  return {
+    connected: false,
+    on(event, handler) {
+      if (!handlers.has(event)) handlers.set(event, new Set());
+      handlers.get(event).add(handler);
+      return this;
+    },
+    off(event, handler) {
+      const listeners = handlers.get(event);
+      if (!listeners) return this;
+      if (handler) listeners.delete(handler);
+      else listeners.clear();
+      if (listeners.size === 0) handlers.delete(event);
+      return this;
+    },
+    connect() { return this; },
+    disconnect() { return this; },
+  };
 }
 
 function createDesktopSocket() {
@@ -74,13 +97,24 @@ export function connectSocket() {
     return socket;
   }
 
+  if (POLLING_MODE) {
+    if (!socket) socket = createPollingSocket();
+    return socket;
+  }
+
   if (socket) {
     if (!socket.connected) socket.connect();
     return socket;
   }
 
-  socket = io(window.location.origin, {
-    transports: ['websocket', 'polling'],
+  const apiBaseUrl = String(import.meta.env?.VITE_API_BASE_URL || window.location.origin).trim() || window.location.origin;
+  const apiUrl = new URL(apiBaseUrl, window.location.origin);
+  const sameOriginApi = apiUrl.origin === window.location.origin;
+  socket = io(apiUrl.origin, {
+    // Use long-polling through the same-origin Vercel proxy; direct API hosts
+    // continue using their native Socket.IO route.
+    path: sameOriginApi ? '/api/socket.io' : '/socket.io',
+    transports: ['polling'],
     withCredentials: true,
     reconnection: true,
     reconnectionAttempts: Infinity,

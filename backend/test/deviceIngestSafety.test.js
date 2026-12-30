@@ -44,10 +44,11 @@ test('real migrated SQLite: regular/overtime dedup, error staging, replay and li
     const overtime=ingest(event(2,'2026-10-08T03:15:00Z',4));
     assert.equal(overtime.status,'imported');
     const nearRegular=ingest(event(3,'2026-10-08T03:16:00Z'));
-    assert.equal(nearRegular.attendanceRecordId,regular.attendanceRecordId);
-    assert.equal(nearRegular.status,'duplicate');
+    assert.notEqual(nearRegular.attendanceRecordId,regular.attendanceRecordId);
+    assert.equal(nearRegular.status,'imported');
     const nearOvertime=ingest(event(4,'2026-10-08T03:16:00Z',4));
-    assert.equal(nearOvertime.attendanceRecordId,overtime.attendanceRecordId);
+    assert.notEqual(nearOvertime.attendanceRecordId,overtime.attendanceRecordId);
+    assert.equal(nearOvertime.status,'imported');
     const far=ingest(event(5,'2026-10-08T03:18:00Z'));
     assert.equal(far.status,'imported');
     assert.equal(ingest(event(1,'2026-10-08T03:15:00Z')).status,'duplicate');

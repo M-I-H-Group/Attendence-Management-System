@@ -1,5 +1,5 @@
 import { lazy } from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Navigate, Routes, Route } from 'react-router-dom';
 import DashboardLayout from './components/layout/DashboardLayout';
 import { LoadingScreen } from './components/ui/Spinner';
 import { useAuth } from './context/AuthContext';
@@ -35,6 +35,9 @@ function AuthenticatedRoutes() {
           <Route path="/devices/:deviceId" element={<Devices />} />
           <Route path="/device-data-transfer" element={<DeviceDataTransfer />} />
           <Route path="/settings" element={<Settings />} />
+          {/* The login page is rendered outside Routes. Once authenticated,
+              redirect unknown paths (including /login) to the dashboard. */}
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
     </DateSystemProvider>

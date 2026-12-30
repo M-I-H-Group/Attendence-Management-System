@@ -3,8 +3,9 @@ function db() { return getDb(); }
 const connectionManager = require('./connectionManager');
 const deviceEventRepository = require('../../repositories/deviceEventRepository');
 const attendanceRepository = require('../../repositories/attendanceRepository');
-const { getCachedSettings, getDuplicatePunchGapMs } = require('../settings');
-const { normalizeDeviceTimestamp, civilWindowStart } = require('./deviceTimestamp');
+const { getCachedSettings } = require('../settings');
+const { normalizeDeviceTimestamp } = require('./deviceTimestamp');
+const { notifyInvalidPunchSequence } = require('../attendanceNotificationService');
 const { buildAttendanceEventDto } = require('../attendanceEventDto');
 const { resyncPunchedEmployees } = require('../sandwichSync');
 const { validateDevicePunchType } = require('./punchState');
@@ -306,22 +307,9 @@ function ingestRecordInTransaction(record, deviceConfig, timezone, settings) {
     return { ...baseOutcome, status: 'duplicate', employee: emp, attendanceRecordId: exact.id };
   }
 
-  const duplicateGapMs = getDuplicatePunchGapMs(settings);
-  if (duplicateGapMs > 0) {
-    const windowStart = civilWindowStart(sqliteDate, duplicateGapMs);
-    const nearDuplicate = attendanceRepository.findNearDuplicate(
-      emp.id, incomingType, windowStart, sqliteDate, incomingOvertime
-    );
-    if (nearDuplicate) {
-      deviceEventRepository.markStatus(staged.ingest_key, 'duplicate', {
-        employeeId: emp.id,
-        attendanceRecordId: nearDuplicate.id,
-        checkType: incomingType,
-        isOvertime: incomingOvertime,
-      });
-      return { ...baseOutcome, status: 'duplicate', employee: emp, attendanceRecordId: nearDuplicate.id };
-    }
-  }
+  // Do not discard near-in-time punches here. They may be real short outings.
+  // Consecutive same-button double presses remain visible in the raw/event log
+  // and are marked grey/ignored by the shared workday calculator.
 
   const deviceSerial = record.deviceSerial || record.serialNumber || null;
   let insertResult;
@@ -356,6 +344,12 @@ function ingestRecordInTransaction(record, deviceConfig, timezone, settings) {
     checkType: incomingType, isOvertime: incomingOvertime,
   });
   const stored = attendanceRepository.findById(insertResult.lastInsertRowid);
+  if (!incomingOvertime) {
+    const attendanceDate = String(sqliteDate).slice(0, 10);
+    void notifyInvalidPunchSequence(emp.id, attendanceDate).catch((error) => {
+      console.error('Attendance punch notification failed:', error.message);
+    });
+  }
   return {
     ...baseOutcome, status: 'imported', employee: emp,
     record: buildAttendanceEventDto(stored, deviceInfoPayload(deviceConfig)),

@@ -37,7 +37,8 @@ function sessionTimes(sessions = []) {
 }
 
 function categoryStatusLabel(category, row, onManualLeave, isCurrentInProgress) {
-  if (isCurrentInProgress) return 'Not Punched';
+  if (isCurrentInProgress) return 'In progress';
+  if (category === 'needs_fix') return 'Needs fix';
   if (row?.day_status_correction) {
     return STATUS_LABELS[row.day_status_correction] || row.day_status_correction;
   }
@@ -72,6 +73,11 @@ function makeEmployeeAggregate(employee) {
     od_wfh_days: 0,
     half_day_days: 0,
     review_days: 0,
+    needs_fix_days: 0,
+    valid_attendance_days: 0,
+    required_minutes: 0,
+    worked_minutes: 0,
+    difference_minutes: 0,
     regular_hours: 0,
     ot_hours: 0,
     total_hours: 0,
@@ -209,28 +215,28 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
         if (dayCoverage.kind === 'working' && !dayCoverage.is_today) coverage.missing_regular_employee_days += 1;
       }
       const hasAttendance = !!row.first_check_in;
-      const currentInProgress =
-        day === today &&
-        !isWeekendDay &&
-        !isHolidayDay &&
-        !row.day_status_correction &&
-        !hasAttendance;
+      // The current business date is always provisional and is excluded from
+      // period totals, even when its latest physical punch is OUT.
+      const currentInProgress = day === today && !isWeekendDay && !isHolidayDay;
 
       let category = 'unpaid';
       if (!currentInProgress) {
-        category = classifyDay({
-          isWeekendDay,
-          isHoliday: isHolidayDay,
-          isSandwich: onSandwich,
-          hasAttendance,
-          isLate: !!row.is_late,
-          correction: row.day_status_correction || null,
-          onManualLeave,
-        });
+        category = row.workday?.state === 'needs_fix'
+          ? 'needs_fix'
+          : classifyDay({
+              isWeekendDay,
+              isHoliday: isHolidayDay,
+              isSandwich: onSandwich,
+              hasAttendance,
+              isLate: !!row.is_late,
+              correction: row.day_status_correction || null,
+              onManualLeave,
+            });
       }
 
       const reviewReasons = historicalReviewReasons({ row, category, day, today, onManualLeave });
-      if (reviewReasons.length) aggregate.review_days += 1;
+      if (reviewReasons.length || category === 'needs_fix') aggregate.review_days += 1;
+      if (category === 'needs_fix') aggregate.needs_fix_days += 1;
 
       if (!isWeekendDay && !isHolidayDay) aggregate.working_days += 1;
 
@@ -252,10 +258,25 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
         if (category === 'sandwich') aggregate.sandwich_unpaid_days += 1;
       }
 
-      aggregate.regular_hours += Number(row.regular_hours) || 0;
-      aggregate.ot_hours += Number(row.ot_hours) || 0;
-      aggregate.total_check_ins += countCsv(row.check_ins) + countCsv(row.ot_check_ins);
-      aggregate.total_check_outs += countCsv(row.check_outs) + countCsv(row.ot_check_outs);
+      // Use the canonical workday calculator for monthly hours too. The
+      // legacy daily aggregate may use a different pairing policy and must
+      // not override the attendance timeline's credited minutes.
+      // The current business day is provisional and contributes neither
+      // regular hours, overtime totals nor punch-count totals.
+      if (!currentInProgress) {
+        if (row.workday?.state === 'ok' && row.workday?.counted) {
+          const requiredMinutes = Number(row.workday.requiredMinutes || 0);
+          const workedMinutes = Number(row.workday.workedMinutes || 0);
+          aggregate.valid_attendance_days += 1;
+          aggregate.required_minutes += requiredMinutes;
+          aggregate.worked_minutes += workedMinutes;
+          aggregate.difference_minutes += Number(row.workday.differenceMinutes || 0);
+          aggregate.regular_hours += workedMinutes / 60;
+        }
+        aggregate.ot_hours += Number(row.ot_hours) || 0;
+        aggregate.total_check_ins += countCsv(row.check_ins) + countCsv(row.ot_check_ins);
+        aggregate.total_check_outs += countCsv(row.check_outs) + countCsv(row.ot_check_outs);
+      }
 
       dailyBreakdown.push({
         date: day,
@@ -313,7 +334,13 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
     aggregate.ot_hours = roundHours(aggregate.ot_hours);
     aggregate.total_hours = roundHours(aggregate.regular_hours + aggregate.ot_hours);
     aggregate.late_hours = roundHours(aggregate.late_hours);
-    aggregate.owed_hours = roundHours(Math.max(0, aggregate.late_hours - aggregate.ot_hours));
+    aggregate.required_working_hours = roundHours(aggregate.required_minutes / 60);
+    aggregate.worked_minutes = Math.round(aggregate.worked_minutes);
+    aggregate.worked_hours = roundHours(aggregate.worked_minutes / 60);
+    aggregate.difference_minutes = Math.round(aggregate.difference_minutes);
+    aggregate.total_difference_hours = roundHours(aggregate.difference_minutes / 60);
+    aggregate.hours_short = roundHours(Math.max(0, -aggregate.difference_minutes) / 60);
+    aggregate.owed_hours = aggregate.hours_short;
     aggregate.unpaid_leave_days = aggregate.leaves_taken;
     aggregate.total_absent_days = aggregate.leaves_taken + aggregate.sandwich_unpaid_days;
     aggregate.deduction_days = aggregate.total_absent_days;

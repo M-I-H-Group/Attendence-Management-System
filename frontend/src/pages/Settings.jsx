@@ -12,6 +12,7 @@ import { useToast } from '../context/ToastContext';
 import RemoteAccessSettings from '../features/devices/RemoteAccessSettings';
 import ChangePasswordCard from '../components/settings/ChangePasswordCard';
 import DateConverter from '../features/settings/DateConverter';
+import SMTPNotificationSettings from '../features/settings/SMTPNotificationSettings';
 import { settingsPatch } from '../utils/editSnapshots';
 
 const WEEKDAYS = [
@@ -42,13 +43,18 @@ const GROUP_FALLBACKS = {
   },
   formatted_attendance: {
     id: 'formatted_attendance',
-    label: 'Attendance Table',
+    label: 'Attendance Calculation',
     icon: 'M3 3h18v18H3zM3 9h18M9 3v18M15 3v18',
   },
   leave: {
     id: 'leave',
     label: 'Leave & Sandwich',
     icon: 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5',
+  },
+  notification: {
+    id: 'notification',
+    label: 'Notifications',
+    icon: 'M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6 6 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9',
   },
   device: {
     id: 'device',
@@ -74,6 +80,7 @@ const GROUP_ORDER = [
   'formatted_attendance',
   'leave',
   'device',
+  'notification',
   'regional',
   'rating',
 ];
@@ -82,9 +89,10 @@ const GROUP_DESCRIPTIONS = {
   company: 'Organization identity used throughout the AMS interface and reports.',
   work_schedule: 'Default shift timing, grace rules, working hours, weekends, and punch-session behavior.',
   attendance_rules: 'How attendance corrections, duplicate punches, rounding, and cutoff rules are interpreted.',
-  formatted_attendance: 'Four-slot Attendance Table calculations only. These values change displayed D1/D2/D3 and working-hour results, not original punch records, K40 punch modes, or normal employee shifts.',
+  formatted_attendance: 'One shared attendance calculation powers the Records timeline, daily summary, monthly totals, punctuality and Excel export.',
   leave: 'Sandwich-leave behavior that affects attendance classification and deductions.',
   device: 'Connection, polling, retry, and synchronization defaults for biometric terminals.',
+  notification: 'Configure SMTP delivery and alerts when device punches need administrator correction.',
   regional: 'Timezone and calendar/date presentation used throughout the application.',
   rating: 'Thresholds used when classifying attendance quality.',
 };
@@ -118,11 +126,14 @@ export default function Settings() {
     api.get('/settings')
       .then((res) => {
         if (!mounted) return;
-        const nextSettings = res.data.settings || {};
+        const responseData = res.data && typeof res.data === 'object' ? res.data : {};
+        const nextSettings = responseData.settings && typeof responseData.settings === 'object' && !Array.isArray(responseData.settings)
+          ? responseData.settings
+          : {};
         setSettings(nextSettings);
         setSavedSettings(nextSettings);
-        setMeta(res.data.meta || {});
-        setGroups(res.data.groups || []);
+        setMeta(responseData.meta && typeof responseData.meta === 'object' && !Array.isArray(responseData.meta) ? responseData.meta : {});
+        setGroups(Array.isArray(responseData.groups) ? responseData.groups : []);
       })
       .catch((err) => {
         if (!mounted) return;
@@ -401,27 +412,25 @@ export default function Settings() {
                 <div className="rounded-xl border border-slate-200 p-4">
                   <p className="text-xs font-medium text-slate-500">Standard shift</p>
                   <p className="mt-1 text-sm font-semibold text-slate-900">
-                    {settings.shift_start || '09:00'} – {settings.shift_end || '17:00'}
+                    {settings.shift_start || '10:00'} – {settings.shift_end || '18:00'}
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 p-4">
                   <p className="text-xs font-medium text-slate-500">Full / half day</p>
                   <p className="mt-1 text-sm font-semibold text-slate-900">
-                    {settings.working_hours_full_day || 8}h / {settings.working_hours_half_day || 4}h
+                    {settings.working_hours_full_day || 7.5}h / {settings.working_hours_half_day || 3.75}h
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 p-4">
                   <p className="text-xs font-medium text-slate-500">Late threshold</p>
                   <p className="mt-1 text-sm font-semibold text-slate-900">
-                    {settings.late_threshold_minutes || 15} minutes
+                    {settings.late_threshold_minutes ?? 0} minutes
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 p-4">
                   <p className="text-xs font-medium text-slate-500">Punch sessions</p>
                   <p className="mt-1 text-sm font-semibold text-slate-900">
-                    {settings.enable_split_shift_punching === 'true'
-                      ? `Up to ${settings.max_daily_punch_sessions || 1}`
-                      : 'Single session'}
+                    Unlimited IN/OUT events
                   </p>
                 </div>
               </div>
@@ -441,16 +450,13 @@ export default function Settings() {
           {activeGroup === 'formatted_attendance' && (
             <Card
               title="How these settings are used"
-              subtitle="Changing these values recalculates the formatted four-slot view when you reload Records."
+              subtitle="The Records timeline, daily summaries and exports share the same 10:00–18:00 calculator."
             >
               <p className="text-sm leading-6 text-slate-600">
-                Standard Check-in and Standard Check-out affect attendance time differences;
-                Standard Lunch affects the lunch and working-hour calculations; and the
-                Correction Window checks for nearby scans when identifying anomalies.
-                These settings do not modify original K40 punches or the terminal's Check In/Out mode.
+                Office start/end define the credited working window. The first 30 minutes of the qualifying lunch break are free; time away beyond that is deducted. All device punches remain visible, and the calculator does not credit time outside the working window.
               </p>
               <Link to="/attendance?view=formatted" className="btn-secondary btn-sm mt-4 inline-flex">
-                Open Attendance Table
+                Open Attendance Records
               </Link>
             </Card>
           )}
@@ -476,6 +482,8 @@ export default function Settings() {
               <Link to="/leaves" className="btn-secondary btn-sm">Open leave & sandwich review</Link>
             </Card>
           )}
+
+          {activeGroup === 'notification' && <SMTPNotificationSettings />}
 
           {activeGroup === 'device' && (
             <>

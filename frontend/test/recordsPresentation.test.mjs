@@ -40,12 +40,14 @@ test('formatted attendance shows every roster employee without punches instead o
   assert.deepEqual(rows, [{ employee_id: 1, date: '2026-10-13' }, { employee_id: 1, date: '2026-10-12' }]);
 });
 
-test('formatted Attendance Table includes a way to reveal roster members without saved data and clear filters', () => {
+test('formatted attendance timeline includes a separate expandable roster for employees without punches', () => {
   const fs = requireFs();
-  assert.match(fs, /employeesWithoutFormattedPunches\(/);
-  assert.match(fs, /Show \{employeesWithoutPunches\.length\} employee/);
-  assert.match(fs, /clearEmployeeFilters/);
-  assert.match(fs, /Only days with actual punches appear in the editable table/);
+  assert.ok(fs.includes('employeesWithoutFormattedPunches('));
+  assert.ok(fs.includes('showNoPunchEmployees'));
+  assert.ok(fs.includes('employeesWithoutPunches.length'));
+  assert.ok(fs.includes("'Show'"));
+  assert.ok(fs.includes('without punches'));
+  assert.ok(fs.includes('not silently added to the hour-difference total'));
 });
 
 function requireFs() {

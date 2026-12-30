@@ -60,7 +60,7 @@ function dominantKey(row) {
   let best = null;
   let bestN = 0;
   for (const k of PUNCTUALITY_ORDER) {
-    const n = row.counts[k] || 0;
+    const n = row.counts?.[k] || 0;
     if (n > bestN) { bestN = n; best = k; }
   }
   return best || 'on_time';
@@ -78,7 +78,7 @@ export default function Punctuality() {
   const [filter, setFilter] = useState('all');
 
   useEffect(() => {
-    api.get('/departments').then(res => setDepartments(res.data.departments)).catch(() => {});
+    api.get('/departments').then(res => setDepartments(Array.isArray(res.data?.departments) ? res.data.departments : [])).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -92,8 +92,8 @@ export default function Punctuality() {
       api.get('/attendance/summary', { params })
         .then(res => {
           if (!active) return;
-          const summary = res.data.summary || [];
-          setRows(summary.filter(e => e.punctuality).map(e => {
+          const summary = Array.isArray(res.data?.summary) ? res.data.summary : [];
+          setRows(summary.filter(e => e?.punctuality).map(e => {
             const p = e.punctuality;
             const ci = p.check_in;
             const co = p.check_out;
@@ -119,7 +119,7 @@ export default function Punctuality() {
       params.from = range.from;
       params.to = range.to;
       api.get('/attendance/punctuality-summary', { params })
-        .then(res => { if (active) setRows(res.data.employees || []); })
+        .then(res => { if (active) setRows(Array.isArray(res.data?.employees) ? res.data.employees : []); })
         .catch(() => { if (active) setRows([]); })
         .finally(() => { if (active) setLoading(false); });
     }
@@ -136,7 +136,7 @@ export default function Punctuality() {
   const totals = {};
   for (const r of rows) {
     for (const k of PUNCTUALITY_ORDER) {
-      totals[k] = (totals[k] || 0) + (r.counts[k] || 0);
+      totals[k] = (totals[k] || 0) + (r.counts?.[k] || 0);
     }
   }
 

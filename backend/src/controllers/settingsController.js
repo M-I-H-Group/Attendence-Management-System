@@ -3,6 +3,7 @@ const { SETTINGS_META, SETTINGS_GROUPS, loadSettings } = require('../services/se
 const { syncOrg } = require('../services/sandwichSync');
 const { validateSettingsUpdate } = require('../services/validateSettings');
 const { assertSettingsSnapshot } = require('../services/editPreconditions');
+const { publicSmtpSettings, saveSmtpSettings, sendSmtpMail } = require('../services/smtpService');
 
 const SANDWICH_SENSITIVE_KEYS = new Set([
   'sandwich_leave_enabled',
@@ -48,4 +49,53 @@ async function updateSettings(req, res) {
   }
 }
 
-module.exports = { getSettings, updateSettings };
+
+async function getSmtpSettings(req, res) {
+  try {
+    res.json({ settings: publicSmtpSettings() });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({
+      error: error.statusCode ? error.message : 'Unable to load SMTP settings.',
+      ...(error.code ? { code: error.code } : {}),
+    });
+  }
+}
+
+async function updateSmtpSettings(req, res) {
+  try {
+    const settings = saveSmtpSettings(req.body || {});
+    res.json({ message: 'SMTP settings saved. The password is encrypted and never returned to the browser.', settings });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({
+      error: error.statusCode ? error.message : 'Unable to save SMTP settings.',
+      ...(error.code ? { code: error.code } : {}),
+    });
+  }
+}
+
+async function testSmtpSettings(req, res) {
+  try {
+    const settings = publicSmtpSettings();
+    const recipient = String(req.body?.recipient || settings.recipients.split(',')[0] || '').trim();
+    if (!recipient) return res.status(400).json({ error: 'Enter a test recipient or configure an administrator recipient.' });
+    await sendSmtpMail({
+      to: [recipient],
+      subject: 'MIH Group AMS — SMTP connection test',
+      text: [
+        'This is a test email from the MIH Group Attendance Management System.',
+        '',
+        'SMTP authentication and message delivery completed successfully.',
+        'Invalid attendance notifications are ready to use when enabled.',
+      ].join('\n'),
+    });
+    res.json({ message: 'Test email sent successfully.', recipient });
+  } catch (error) {
+    console.error('SMTP test failed:', error.message);
+    res.status(error.statusCode || 502).json({
+      error: error.statusCode ? error.message : 'SMTP test failed. Check the host, port, TLS mode, username and password.',
+      ...(error.code ? { code: error.code } : {}),
+    });
+  }
+}
+
+module.exports = { getSettings, updateSettings, getSmtpSettings, updateSmtpSettings, testSmtpSettings };

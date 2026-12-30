@@ -9,6 +9,7 @@ import {
   YAxis,
 } from 'recharts';
 import api from '../services/api';
+import { useAutoRefresh } from '../hooks/useAutoRefresh';
 import { getSocket } from '../services/socket';
 import { useDateSystem } from '../context/DateSystemContext';
 import { todayLocal, toDateStrLocal } from '../utils/date';
@@ -94,28 +95,36 @@ export default function Dashboard() {
           : ''
       );
 
-      if (statsRes.status === 'fulfilled') setStats(statsRes.value.data);
+      if (statsRes.status === 'fulfilled') {
+        const data = statsRes.value?.data;
+        setStats(data && typeof data === 'object' && !Array.isArray(data) ? data : null);
+      }
 
       if (summaryRes.status === 'fulfilled') {
-        setSummary(summaryRes.value.data.summary || []);
+        const data = summaryRes.value?.data && typeof summaryRes.value.data === 'object'
+          ? summaryRes.value.data
+          : {};
+        setSummary(Array.isArray(data.summary) ? data.summary : []);
         setDayInfo({
-          is_weekend: !!summaryRes.value.data.is_weekend,
-          is_holiday: !!summaryRes.value.data.is_holiday,
+          is_weekend: !!data.is_weekend,
+          is_holiday: !!data.is_holiday,
         });
       }
 
       if (recordsRes.status === 'fulfilled') {
-        setRecentRecords(recordsRes.value.data.records || []);
+        setRecentRecords(Array.isArray(recordsRes.value?.data?.records) ? recordsRes.value.data.records : []);
       }
 
       if (settingsRes.status === 'fulfilled') {
-        setSettings(settingsRes.value.data.settings);
+        const data = settingsRes.value?.data?.settings;
+        setSettings(data && typeof data === 'object' && !Array.isArray(data) ? data : null);
       }
 
       if (trendRes.status === 'fulfilled') {
         const days = lastNDays(7);
         setTrend(days.map((day, index) => {
-          const data = trendRes.value[index]?.data || {};
+          const responseData = trendRes.value?.[index]?.data;
+          const data = responseData && typeof responseData === 'object' ? responseData : {};
           return {
             day: new Date(day + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short' }),
             date: day,
@@ -126,7 +135,7 @@ export default function Dashboard() {
       }
 
       if (devicesRes.status === 'fulfilled') {
-        const devices = devicesRes.value.data.devices || [];
+        const devices = Array.isArray(devicesRes.value?.data?.devices) ? devicesRes.value.data.devices : [];
         const device = devices.find((item) => item.is_online) || devices[0];
         setDeviceInfo(device ? {
           status: device.sync_status?.status && device.sync_status.status !== 'inactive'
@@ -154,6 +163,8 @@ export default function Dashboard() {
   useEffect(() => {
     loadDashboardData();
   }, [loadDashboardData]);
+
+  useAutoRefresh(loadDashboardData, 60000);
 
   useEffect(() => {
     const socket = getSocket();
