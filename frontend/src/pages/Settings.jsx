@@ -43,7 +43,7 @@ const GROUP_FALLBACKS = {
   },
   formatted_attendance: {
     id: 'formatted_attendance',
-    label: 'Attendance Table',
+    label: 'Attendance Calculation',
     icon: 'M3 3h18v18H3zM3 9h18M9 3v18M15 3v18',
   },
   leave: {
@@ -89,7 +89,7 @@ const GROUP_DESCRIPTIONS = {
   company: 'Organization identity used throughout the AMS interface and reports.',
   work_schedule: 'Default shift timing, grace rules, working hours, weekends, and punch-session behavior.',
   attendance_rules: 'How attendance corrections, duplicate punches, rounding, and cutoff rules are interpreted.',
-  formatted_attendance: 'Four-slot Attendance Table calculations only. These values change displayed D1/D2/D3 and working-hour results, not original punch records, K40 punch modes, or normal employee shifts.',
+  formatted_attendance: 'One shared attendance calculation powers the Records timeline, daily summary, monthly totals, punctuality and Excel export.',
   leave: 'Sandwich-leave behavior that affects attendance classification and deductions.',
   device: 'Connection, polling, retry, and synchronization defaults for biometric terminals.',
   notification: 'Configure SMTP delivery and alerts when device punches need administrator correction.',
