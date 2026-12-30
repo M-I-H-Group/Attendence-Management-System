@@ -1,38 +1,8 @@
 export const config = { api: { bodyParser: false, responseLimit: '30mb' } };
-export const maxDuration = 300;
+export const maxDuration = 60;
 
-const PROXY_TIMEOUT_MS = 110000;
 const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
-
-export function normalizeBackendOrigin(value) {
-  const raw = String(value || '').trim();
-  if (!raw) return '';
-  let url;
-  try { url = new URL(raw); } catch { throw new Error('AMS_BACKEND_URL must be a valid HTTPS origin.'); }
-  const localHttp = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname.toLowerCase());
-  if ((!localHttp && url.protocol !== 'https:') || url.username || url.password ||
-      (url.pathname !== '/' && url.pathname !== '') || url.search || url.hash) {
-    throw new Error('AMS_BACKEND_URL must be an HTTPS origin without a path, credentials, query, or fragment.');
-  }
-  return url.origin;
-}
-
-export function buildBackendTargetUrl(backendOrigin, requestUrl) {
-  const origin = normalizeBackendOrigin(backendOrigin);
-  if (!origin) throw new Error('AMS_BACKEND_URL is not configured.');
-  const incoming = new URL(String(requestUrl || '/api'), 'https://vercel.invalid');
-  let pathname = incoming.pathname;
-  if (pathname === '/api/socket.io' || pathname.startsWith('/api/socket.io/')) {
-    pathname = pathname.slice(4);
-  } else if (!pathname.startsWith('/api/')) {
-    const suffix = pathname.replace(/^\/+/, '');
-    pathname = suffix ? '/api/' + suffix : '/api';
-  }
-  const target = new URL(origin);
-  target.pathname = pathname;
-  target.search = incoming.search;
-  return target.toString();
-}
+const PROXY_TIMEOUT_MS = 50000;
 
 function sendJson(res, status, payload) {
   res.statusCode = status;
@@ -41,24 +11,35 @@ function sendJson(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
-function requestPath(req) {
-  const host = String(req.headers?.host || 'mih-ams-attendance.vercel.app');
-  const parsed = new URL(String(req.url || '/api'), 'https://' + host);
-  if (!parsed.pathname.startsWith('/api/')) {
-    const value = req.query?.path;
-    const suffix = Array.isArray(value) ? value.join('/') : String(value || '');
-    if (suffix) parsed.pathname = '/api/' + suffix.replace(/^\/+/, '');
+function getUpstreamUrl(req) {
+  const configured = String(process.env.AMS_API_URL || '').trim();
+  if (!configured) throw new Error('AMS_API_URL is not configured.');
+  let base;
+  try { base = new URL(configured); } catch { throw new Error('AMS_API_URL is not a valid HTTPS URL.'); }
+  if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash) {
+    throw new Error('AMS_API_URL must be an HTTPS function URL without credentials, query, or fragment.');
   }
-  return parsed;
+  const incoming = new URL(String(req.url || '/api'), 'https://vercel.invalid');
+  let pathname = incoming.pathname;
+  if (pathname !== '/api' && !pathname.startsWith('/api/')) {
+    const suffix = Array.isArray(req.query?.path) ? req.query.path.join('/') : String(req.query?.path || '');
+    pathname = '/api' + (suffix ? '/' + suffix.replace(/^\/+/, '') : '');
+  }
+  const target = new URL(base.origin);
+  target.pathname = base.pathname.replace(/\/+$/, '') + pathname;
+  target.search = incoming.search;
+  return target;
 }
 
 function createUpstreamHeaders(req) {
   const headers = new Headers();
   const source = req.headers || {};
-  for (const name of ['accept', 'authorization', 'content-type', 'cookie', 'origin', 'user-agent',
-    'x-request-id', 'x-forwarded-for', 'x-real-ip']) {
+  for (const name of ['accept', 'authorization', 'content-type', 'cookie', 'origin', 'user-agent', 'x-request-id']) {
     if (typeof source[name] === 'string' && source[name]) headers.set(name, source[name]);
   }
+  const publishableKey = String(process.env.AMS_SUPABASE_PUBLISHABLE_KEY || '').trim();
+  if (!publishableKey) throw new Error('AMS_SUPABASE_PUBLISHABLE_KEY is not configured.');
+  headers.set('apikey', publishableKey);
   if (typeof source.host === 'string') headers.set('x-forwarded-host', source.host);
   headers.set('x-forwarded-proto', 'https');
   headers.set('x-ams-upstream-proxy', 'vercel');
@@ -66,85 +47,89 @@ function createUpstreamHeaders(req) {
 }
 
 export default async function handler(req, res) {
-  if (req.method === 'OPTIONS') {
+  const method = String(req.method || 'GET').toUpperCase();
+  if (method === 'OPTIONS') {
     res.statusCode = 204;
     res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Allow', 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS');
     return res.end();
   }
-  if (!ALLOWED_METHODS.has(String(req.method || '').toUpperCase())) {
+  if (!ALLOWED_METHODS.has(method)) {
     res.setHeader('Allow', 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS');
     return sendJson(res, 405, { ok: false, code: 'AMS_METHOD_NOT_ALLOWED', error: 'HTTP method is not supported.' });
   }
 
-  let backendOrigin;
-  try {
-    backendOrigin = normalizeBackendOrigin(process.env.AMS_BACKEND_URL);
-  } catch (error) {
-    console.error('[AMS API proxy] Invalid backend configuration:', error.message);
-    return sendJson(res, 503, {
-      ok: false, code: 'AMS_BACKEND_MISCONFIGURED',
-      error: 'The office attendance server address is invalid. Check the AMS_BACKEND_URL deployment setting.',
-    });
-  }
-  if (!backendOrigin) {
-    return sendJson(res, 503, {
-      ok: false, code: 'AMS_BACKEND_NOT_CONFIGURED',
-      error: 'The office attendance server has not been connected to this deployment yet.',
-      hint: 'Start the office AMS server and set AMS_BACKEND_URL to its public HTTPS tunnel origin.',
-    });
-  }
-
   let targetUrl;
+  let headers;
   try {
-    targetUrl = buildBackendTargetUrl(backendOrigin, requestPath(req).toString());
+    targetUrl = getUpstreamUrl(req);
+    headers = createUpstreamHeaders(req);
   } catch (error) {
-    console.error('[AMS API proxy] Could not build upstream URL:', error.message);
-    return sendJson(res, 400, { ok: false, code: 'AMS_INVALID_API_PATH', error: 'Invalid API request path.' });
+    console.error('[AMS Supabase API proxy] Configuration error:', error.message);
+    return sendJson(res, 503, {
+      ok: false,
+      code: 'AMS_API_MISCONFIGURED',
+      error: 'The attendance API is not configured correctly for this deployment.',
+    });
   }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), PROXY_TIMEOUT_MS);
   timeout.unref?.();
-  const abortOnClientDisconnect = () => { if (!res.writableEnded) controller.abort(); };
-  req.on?.('aborted', abortOnClientDisconnect);
-  res.on?.('close', abortOnClientDisconnect);
 
   try {
-    const method = String(req.method).toUpperCase();
-    const init = { method, headers: createUpstreamHeaders(req), redirect: 'manual', signal: controller.signal };
-    if (!['GET', 'HEAD'].includes(method)) {
+    const init = {
+      method,
+      headers,
+      redirect: 'manual',
+      signal: controller.signal,
+    };
+    if (method !== 'GET' && method !== 'HEAD') {
       init.body = req;
       init.duplex = 'half';
     }
+
     const upstream = await fetch(targetUrl, init);
     res.statusCode = upstream.status;
-    for (const name of ['content-type', 'content-disposition', 'cache-control', 'etag', 'last-modified', 'retry-after', 'vary']) {
+
+    for (const name of [
+      'content-type',
+      'content-disposition',
+      'cache-control',
+      'etag',
+      'last-modified',
+      'retry-after',
+      'vary',
+    ]) {
       const value = upstream.headers.get(name);
       if (value) res.setHeader(name, value);
     }
-    const cookies = typeof upstream.headers.getSetCookie === 'function' ? upstream.headers.getSetCookie() : [];
+
+    const cookies = typeof upstream.headers.getSetCookie === 'function'
+      ? upstream.headers.getSetCookie()
+      : [];
     if (cookies.length) res.setHeader('Set-Cookie', cookies);
+
     const body = method === 'HEAD' || upstream.status === 204 || upstream.status === 304
       ? Buffer.alloc(0)
       : Buffer.from(await upstream.arrayBuffer());
+
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Length', String(body.length));
     return res.end(body);
   } catch (error) {
     const timedOut = error?.name === 'AbortError';
-    console.error('[AMS API proxy] Office backend request failed:', timedOut ? 'timeout' : error?.message || 'network error');
+    console.error('[AMS Supabase API proxy] Upstream request failed:', timedOut ? 'timeout' : error?.message || 'network error');
     if (!res.writableEnded && !res.destroyed) {
       return sendJson(res, timedOut ? 504 : 503, {
         ok: false,
-        code: timedOut ? 'AMS_BACKEND_TIMEOUT' : 'AMS_BACKEND_OFFLINE',
+        code: timedOut ? 'AMS_API_TIMEOUT' : 'AMS_API_UNREACHABLE',
         error: timedOut
-          ? 'The office attendance server did not respond in time.'
-          : 'The office attendance server is not reachable. Check that the office PC and secure tunnel are online.',
+          ? 'The attendance API did not respond in time.'
+          : 'The attendance API could not be reached. Please retry.',
       });
     }
   } finally {
     clearTimeout(timeout);
-    req.off?.('aborted', abortOnClientDisconnect);
-    res.off?.('close', abortOnClientDisconnect);
   }
 }
