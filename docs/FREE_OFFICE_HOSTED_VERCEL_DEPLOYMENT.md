@@ -23,7 +23,7 @@ Always-on office Windows PC
   +---- LAN ---- ZKTeco terminal 192.168.1.201:4370
 ```
 
-This keeps Vercel as the frontend, uses Cloudflare's free Quick Tunnel for initial validation, and keeps the real database and device connection on the office PC. No cPanel, paid VPS, separate hosted database, or public biometric-device port is required. The office PC must remain powered on and connected to the office LAN and internet.
+This keeps Vercel as the frontend, uses Cloudflare's free Quick Tunnel for initial validation, and keeps the real database and device connection on the office PC. No cPanel, paid VPS, separate hosted database, or public biometric-device port is required. The office PC must remain powered on and connected to the office LAN and internet. The launcher binds the API only to 127.0.0.1; Cloudflare Tunnel is the only public ingress.
 
 ## One-time office PC setup
 
@@ -38,7 +38,7 @@ The browser continues to use its existing ams_session cookie. The office backend
 
 ## Database safety
 
-The launcher stores SQLite under the Windows user's Local AppData by default. If a real AMS SQLite file already exists on the office PC or in a verified backup, stop all AMS processes and back it up before setting AMS_DB_PATH to that file. Do not overwrite it with a newly-created empty database.
+The launcher first reuses an existing backend/data/ams.db file in the checkout. If that file is absent, it selects a persistent database under the Windows user's Local AppData. If a possible backend/data/ams.db.bak backup is present without its main DB, the launcher stops instead of creating an empty DB. For a database stored elsewhere, set AMS_DB_PATH to its verified path in backend/.env. Back up the database before switching paths; do not overwrite real records with a newly-created empty database.
 
 The linked Supabase project contains authentication tables only; it does not contain historical employee or attendance records. This patch does not fabricate or silently delete records. If the original SQLite file is unavailable, the terminal may still contain punch history that can be imported after the API and device are online.
 

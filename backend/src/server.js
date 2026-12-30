@@ -228,7 +228,10 @@ function listenHttpServer() {
 
     server.once('error', onError);
     server.once('listening', onListening);
-    if (isAcceptanceMode()) server.listen(PORT, '127.0.0.1');
+    const bindHost = isAcceptanceMode()
+      ? '127.0.0.1'
+      : (String(process.env.AMS_BIND_HOST || '').trim() || null);
+    if (bindHost) server.listen(PORT, bindHost);
     else server.listen(PORT);
   });
 }

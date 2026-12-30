@@ -70,7 +70,21 @@ $localDataRoot = Join-Path $env:LOCALAPPDATA 'MIH Group\AMS'
 New-Item -ItemType Directory -Force -Path $localDataRoot | Out-Null
 $configuredDbPath = Get-DotEnvValue 'AMS_DB_PATH'
 if ([string]::IsNullOrWhiteSpace($configuredDbPath)) {
-  $configuredDbPath = Join-Path $localDataRoot 'ams.db'
+  # Preserve a database already used by the checked-out AMS backend.
+  $existingDefaultDb = Join-Path $BackendDir 'data\ams.db'
+  if (Test-Path $existingDefaultDb -PathType Leaf) {
+    $configuredDbPath = $existingDefaultDb
+    Write-Host ('Using existing AMS database: ' + $configuredDbPath) -ForegroundColor Green
+  } else {
+    $configuredDbPath = Join-Path $localDataRoot 'ams.db'
+    Write-Host 'No backend/data/ams.db was found. A new persistent database will be created at:' -ForegroundColor Yellow
+    Write-Host $configuredDbPath -ForegroundColor Yellow
+    $backupPath = Join-Path $BackendDir 'data\ams.db.bak'
+    if (Test-Path $backupPath -PathType Leaf) {
+      Write-Warning 'A backup file exists. Stop here and set AMS_DB_PATH in backend\.env to the verified backup database before starting.'
+      throw 'A possible existing AMS backup was found; refusing to start with a new empty database.'
+    }
+  }
 } elseif (-not [System.IO.Path]::IsPathRooted($configuredDbPath)) {
   $configuredDbPath = [System.IO.Path]::GetFullPath((Join-Path $BackendDir $configuredDbPath))
 }
@@ -78,6 +92,7 @@ New-Item -ItemType Directory -Force -Path (Split-Path -Parent $configuredDbPath)
 
 $env:AMS_DB_PATH = $configuredDbPath
 $env:PORT = '5001'
+$env:AMS_BIND_HOST = '127.0.0.1'
 $env:DEVICE_TRANSPORT = 'direct'
 $env:AMS_DEFAULT_DEVICE_IP = '192.168.1.201'
 $env:AMS_DEFAULT_DEVICE_PORT = '4370'
