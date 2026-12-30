@@ -142,7 +142,7 @@ export default function FormattedAttendanceTable({
   }, [initialEmployeeId, initialDepartmentId]);
 
   const rangeError = attendanceRangeError(filters.from, filters.to, 93);
-  const selectedMonth = safeFullMonth(filters.from);
+  const selectedMonth = safeFullMonth(filters.from, dateSystem);
   const sortedEmployees = useMemo(() => [...employees].sort((left, right) => {
     const leftName = (left.first_name || '') + ' ' + (left.last_name || '');
     const rightName = (right.first_name || '') + ' ' + (right.last_name || '');
