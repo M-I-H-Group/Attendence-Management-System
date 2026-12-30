@@ -6,7 +6,7 @@ const date = '2026-12-29';
 const options = { date, businessDate: '2026-12-30', shiftStart: '10:00', shiftEnd: '18:00' };
 function punches(times) {
   return times.map(([time, check_type, raw]) => ({
-    check_time: date + ' ' + time + ':00',
+    check_time: date + ' ' + (String(time).length === 5 ? time + ':00' : time),
     check_type,
     ...(raw === undefined ? {} : { device_raw_state: raw }),
   }));
