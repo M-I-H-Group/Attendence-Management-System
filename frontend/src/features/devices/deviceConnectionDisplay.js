@@ -21,12 +21,13 @@ export function deviceConnectionDisplay(device, options = {}) {
     };
   }
   const online = !!device?.is_online;
+  const admsWaiting = device?.connection_transport === 'adms-push';
   return {
-    state: online ? 'connected' : 'offline',
-    label: online ? 'Connected' : 'Offline',
-    canConnect: !online,
-    canPull: online,
-    canDisconnect: online,
+    state: online ? 'connected' : (admsWaiting ? 'waiting_for_device' : 'offline'),
+    label: online ? 'ADMS connected' : (admsWaiting ? 'Waiting for K40 push' : 'Offline'),
+    canConnect: admsWaiting ? false : !online,
+    canPull: false,
+    canDisconnect: false,
   };
 }
 
