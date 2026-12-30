@@ -493,7 +493,7 @@ export default function Devices() {
           ? (activeDevice
               ? `${activeDevice.ip_address}:${activeDevice.port}${activeDevice.model ? ` · ${activeDevice.model}` : ''}`
               : 'Loading device...')
-          : 'Choose a biometric device to open its full workspace.'}
+          : 'Configure a K40 for direct ADMS attendance uploads. No desktop Bridge is required once the terminal is connected.'}
         actions={isDetailView ? (
           <Button variant="secondary" onClick={() => navigate('/devices')}>
             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -747,8 +747,9 @@ export default function Devices() {
                     <div className="rounded-lg bg-white p-3"><span className="block font-semibold text-slate-500">Enable Domain Name</span><span className="mt-1 block font-mono text-slate-900">ON</span></div>
                     <div className="rounded-lg bg-white p-3"><span className="block font-semibold text-slate-500">Server Address</span><span className="mt-1 block break-all font-mono text-slate-900">mih-ams-attendance.vercel.app</span></div>
                     <div className="rounded-lg bg-white p-3"><span className="block font-semibold text-slate-500">Server Port / Proxy</span><span className="mt-1 block font-mono text-slate-900">443 / OFF</span></div>
+                    <div className="rounded-lg bg-white p-3"><span className="block font-semibold text-slate-500">HTTPS / SSL</span><span className="mt-1 block font-mono text-slate-900">ON (if available)</span></div>
                   </div>
-                  <p className="mt-3 text-xs leading-5 text-slate-600">Save these settings on the K40 itself. The first ADMS heartbeat changes the status to online. ADMS is listed as an optional K40 Pro function, so the menu and HTTPS support depend on the installed firmware/licence.</p>
+                  <p className="mt-3 text-xs leading-5 text-slate-600">Save these settings on the K40 itself. The first ADMS heartbeat changes the status to online. ADMS is optional on the K40 Pro. Vercel accepts HTTPS only: enable HTTPS/SSL on the terminal if your firmware offers that setting. If the K40 only supports plain HTTP, this direct endpoint cannot receive its uploads and an HTTP-capable public ingress is needed.</p>
                 </div>
                 {connectionTest?.deviceId === activeDevice.id && (
                   <div className={`border-b px-5 py-3 text-sm ${connectionTest.status === 'success'

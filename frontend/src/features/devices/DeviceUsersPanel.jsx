@@ -23,6 +23,7 @@ function statusMeta(status) {
 }
 
 export default function DeviceUsersPanel({ device, onError, embedded = false }) {
+  const admsPush = device?.connection_transport === 'adms-push';
   const [result, setResult] = useState({ users: [], summary: null });
   const realtimeRefreshTimer = useRef(null);
   const [loading, setLoading] = useState(false);
@@ -293,30 +294,42 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="card-title">Device Users</h3>
-            {device.is_online ? <Badge variant="green" dot>Live device data</Badge> : <Badge variant="gray">Offline</Badge>}
+            {device.is_online
+              ? <Badge variant="green" dot>{admsPush ? 'ADMS reporting' : 'Live device data'}</Badge>
+              : <Badge variant="gray">{admsPush ? 'Waiting for K40 upload' : 'Offline'}</Badge>}
           </div>
           <p className="card-subtitle">
-            {device.name} · {device.ip_address}:{device.port} · physical users compared with AMS mappings
+            {admsPush
+              ? `${device.name} · attendance PINs discovered from K40 uploads and linked to AMS employees`
+              : `${device.name} · physical users compared with AMS mappings`}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={loadUsers} loading={loading} disabled={!device.is_online}>
-            Refresh from device
+            {admsPush ? 'Refresh uploaded PINs' : 'Refresh from device'}
           </Button>
-          <Button variant="secondary" size="sm" onClick={openCreateDeviceUser} disabled={!device.is_online}>
-            Add K40 User
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => setShowBulkImport(true)}
-            disabled={!device.is_online}>
-            Bulk import to AMS
-          </Button>
+          {!admsPush && (
+            <>
+              <Button variant="secondary" size="sm" onClick={openCreateDeviceUser} disabled={!device.is_online}>
+                Add K40 User
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => setShowBulkImport(true)} disabled={!device.is_online}>
+                Bulk import to AMS
+              </Button>
+            </>
+          )}
         </div>
       </div>
 
       {!device.is_online ? (
-        <EmptyState title="Connect the device to read users" message="User data is read directly from the biometric terminal and is not inferred from attendance logs." />
+        <EmptyState
+          title={admsPush ? "Waiting for the first K40 ADMS upload" : "Connect the device to read users"}
+          message={admsPush
+            ? "The hosted AMS is ready. Configure the terminal's ADMS server settings; no desktop Bridge is required. PINs appear here after the K40 uploads attendance."
+            : "User data is read directly from the biometric terminal and is not inferred from attendance logs."}
+        />
       ) : loading && !result.users.length ? (
-        <LoadingScreen message="Reading users from biometric device..." />
+        <LoadingScreen message={admsPush ? "Loading PINs discovered from attendance uploads..." : "Reading users from biometric device..."} />
       ) : (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 p-4 border-b border-gray-100 bg-gray-50/60">
@@ -397,12 +410,12 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
                         ) : <span className="text-gray-400">—</span>}
                       </td>
                       <td className="td text-right">
-                        {user.mapping_status === 'ams_only' && user.mapping?.employee_name && (
+                        {!admsPush && user.mapping_status === 'ams_only' && user.mapping?.employee_name && (
                           <Button variant="warning" size="xs" className="mr-1" onClick={() => openSyncEmployeeCreate(user)}>
                             Sync to K40
                           </Button>
                         )}
-                        {user.mapping_status === 'name_mismatch' && (
+                        {!admsPush && user.mapping_status === 'name_mismatch' && (
                           <Button variant="warning" size="xs" className="mr-1" onClick={() => openSyncEmployeeName(user)}>
                             Sync Name
                           </Button>
@@ -518,9 +531,9 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
         onLink={() => openLinkUser(selected)}
         onImport={() => openImportUser(selected)}
         onUnlink={() => setUnlinkDialog({ open: true, user: selected })}
-        onEditDeviceUser={() => openEditDeviceUser(selected)}
-        onSyncEmployeeName={() => openSyncEmployeeName(selected)}
-        onSyncEmployeeCreate={() => openSyncEmployeeCreate(selected)}
+        onEditDeviceUser={!admsPush ? () => openEditDeviceUser(selected) : null}
+        onSyncEmployeeName={!admsPush ? () => openSyncEmployeeName(selected) : null}
+        onSyncEmployeeCreate={!admsPush ? () => openSyncEmployeeCreate(selected) : null}
       />
 
       <ConfirmDialog
@@ -536,7 +549,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
       <Modal
         open={showLink}
         title="Link to Existing AMS Employee"
-        subtitle="Connect this physical device user to an existing active employee."
+        subtitle={admsPush ? "Link the attendance PIN from the K40 to an active AMS employee." : "Connect this physical device user to an existing active employee."}
         onClose={() => !linking && setShowLink(false)}
         width="max-w-lg"
         footer={
@@ -562,7 +575,7 @@ export default function DeviceUsersPanel({ device, onError, embedded = false }) 
       <Modal
         open={showImport}
         title="Import Device User to AMS"
-        subtitle="Create a new AMS employee from this physical device user. Attendance history is not modified."
+        subtitle={admsPush ? "Create an AMS employee for this K40 attendance PIN. Any previously unmatched punches for this PIN will be imported." : "Create a new AMS employee from this physical device user. Attendance history is not modified."}
         onClose={() => !importing && setShowImport(false)}
         width="max-w-lg"
         footer={
