@@ -258,16 +258,25 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
         if (category === 'sandwich') aggregate.sandwich_unpaid_days += 1;
       }
 
-      aggregate.regular_hours += Number(row.regular_hours) || 0;
-      aggregate.ot_hours += Number(row.ot_hours) || 0;
-      if (row.workday?.state === 'ok' && row.workday?.counted) {
-        aggregate.valid_attendance_days += 1;
-        aggregate.required_minutes += Number(row.workday.requiredMinutes || 0);
-        aggregate.worked_minutes += Number(row.workday.workedMinutes || 0);
-        aggregate.difference_minutes += Number(row.workday.differenceMinutes || 0);
+      // Use the canonical workday calculator for monthly hours too. The
+      // legacy daily aggregate may use a different pairing policy and must
+      // not override the attendance timeline's credited minutes.
+      // The current business day is provisional and contributes neither
+      // regular hours, overtime totals nor punch-count totals.
+      if (!currentInProgress) {
+        if (row.workday?.state === 'ok' && row.workday?.counted) {
+          const requiredMinutes = Number(row.workday.requiredMinutes || 0);
+          const workedMinutes = Number(row.workday.workedMinutes || 0);
+          aggregate.valid_attendance_days += 1;
+          aggregate.required_minutes += requiredMinutes;
+          aggregate.worked_minutes += workedMinutes;
+          aggregate.difference_minutes += Number(row.workday.differenceMinutes || 0);
+          aggregate.regular_hours += workedMinutes / 60;
+        }
+        aggregate.ot_hours += Number(row.ot_hours) || 0;
+        aggregate.total_check_ins += countCsv(row.check_ins) + countCsv(row.ot_check_ins);
+        aggregate.total_check_outs += countCsv(row.check_outs) + countCsv(row.ot_check_outs);
       }
-      aggregate.total_check_ins += countCsv(row.check_ins) + countCsv(row.ot_check_ins);
-      aggregate.total_check_outs += countCsv(row.check_outs) + countCsv(row.ot_check_outs);
 
       dailyBreakdown.push({
         date: day,
