@@ -85,9 +85,14 @@ test('real migrated SQLite: daily and formatted evidence agree; monthly exposes 
     assert.equal(detail('in-only').row.regular_evidence.paired_seconds,0);
     assert.ok(detail('in-only').review_reasons.length);
     assert.ok(detail('out-only').review_reasons.length);
-    assert.ok(detail('half').review_reasons.some(reason=>reason.includes('half-day classification')));
-    assert.ok(detail('short').review_reasons.some(reason=>reason.includes('below')));
-    assert.equal(summary('short').review_days,1);
+    assert.equal(detail('half').row.workday.workedMinutes,270);
+    assert.equal(detail('half').row.workday.differenceMinutes,-180);
+    assert.equal(detail('half').category,'present');
+    assert.equal(detail('short').row.workday.state,'ok');
+    assert.equal(detail('short').row.workday.workedMinutes,150);
+    assert.equal(detail('short').row.workday.differenceMinutes,-300);
+    assert.deepEqual(detail('short').review_reasons,[]);
+    assert.equal(summary('short').review_days,0);
     assert.equal(detail('corrected').row.day_status_correction,'half_day');
     assert.equal(detail('corrected').category,'half_day');
     assert.equal(summary('corrected').half_day_days,1);
