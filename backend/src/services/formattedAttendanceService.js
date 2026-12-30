@@ -589,17 +589,6 @@ function calendarFields(date) {
   return { date_bs: adToBs(date).replace(/-/g, '/'), day: weekdayName(date) };
 }
 
-function formatAllPunchesText(punches = []) {
-  return (Array.isArray(punches) ? punches : []).map((punch) => {
-    const raw = String(punch.check_time || '').replace('T', ' ');
-    const match = raw.match(/(?:^|\s)(\d{2}:\d{2})(?::(\d{2}))?/);
-    const time = match ? (match[1] + (match[2] && match[2] !== '00' ? ':' + match[2] : '')) : '—';
-    const type = punch.check_type === 'check_in' ? 'IN' : punch.check_type === 'check_out' ? 'OUT' : 'UNKNOWN';
-    const state = punch.device_raw_state == null ? '' : ' [K40 ' + punch.device_raw_state + ']';
-    return time + ' ' + type + state;
-  }).join(' | ');
-}
-
 function projectFormattedAttendanceRow(record) {
   const dates = calendarFields(record.date);
   const workday = record.workday || {};
