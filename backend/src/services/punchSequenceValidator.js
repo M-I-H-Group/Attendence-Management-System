@@ -72,6 +72,7 @@ function validatePunchSequence(records = [], options = {}) {
       previousRaw = event;
       continue;
     }
+    if (event.parts.date > now.date) addIssue('future_date', 'A punch cannot be recorded for a future date.', record);
     if (!event.type) {
       addIssue('unsupported_type', 'A punch must be IN or OUT.', record);
       previousRaw = event;
