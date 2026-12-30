@@ -101,7 +101,7 @@ async function buildDaySummary(targetDate, department_id) {
       // Preserve the documented correction contract for period classification.
       day_status_correction: correctionStatus,
       day_status_note: manualStatus?.note || null,
-      expected_half_day_hours: shift.working_hours_half_day || parseFloat(globalSettings.working_hours_half_day) || 4,
+      expected_half_day_hours: shift.working_hours_half_day || parseFloat(globalSettings.working_hours_half_day) || 3.75,
       // Compute before absence/holiday branches hide incomplete raw punches.
       regular_evidence: assessRegularPunches(regularRecordsFromDailyRow(rawRow), { date: targetDate, minGapMs }),
     };
@@ -179,7 +179,6 @@ async function buildDaySummary(targetDate, department_id) {
       };
     }
 
-    const dayStatus = manualStatus ? manualStatus.status : 'present';
     const regularPunches = punchesByEmployee.get(Number(row.employee_id)) || [];
     const workday = calculateWorkday(regularPunches, {
       date: targetDate,
