@@ -126,6 +126,40 @@ function calculateWorkday(records = [], options = {}) {
     });
 
   if (date > businessDate) return emptyResult(date, 'upcoming');
+  const manualType = String(rules.manualDayType || '').toLowerCase();
+  const isToday = date === businessDate;
+  if (!events.length && ['absent', 'leave'].includes(manualType)) {
+    const result = emptyResult(date, isToday ? 'in_progress' : 'ok');
+    result.status = manualType === 'absent' ? 'Absent' : 'Leave';
+    result.dayType = manualType;
+    result.requiredMinutes = 0;
+    result.workedMinutes = 0;
+    result.differenceMinutes = 0;
+    result.counted = false;
+    return result;
+  }
+  if (!events.length && ['official_duty', 'work_from_home', 'training', 'business_trip'].includes(manualType)) {
+    const credit = Math.max(0, Number(rules.fullDayMinutes) || DEFAULTS.fullDayMinutes);
+    const result = emptyResult(date, isToday ? 'in_progress' : 'ok');
+    result.status = manualType.replace(/_/g, ' ');
+    result.dayType = manualType;
+    result.requiredMinutes = credit;
+    result.workedMinutes = credit;
+    result.differenceMinutes = 0;
+    result.counted = !isToday;
+    return result;
+  }
+  if (!events.length && manualType === 'half_day') {
+    const required = Math.max(0, Number(rules.halfDayMinutes) || DEFAULTS.halfDayMinutes);
+    const result = emptyResult(date, isToday ? 'in_progress' : 'ok');
+    result.status = 'Half day';
+    result.dayType = 'half_day';
+    result.requiredMinutes = required;
+    result.workedMinutes = 0;
+    result.differenceMinutes = -required;
+    result.counted = !isToday;
+    return result;
+  }
   if (!events.length) return emptyResult(date, 'needs_fix', ['No attendance punches were recorded.']);
 
   const errors = [];
@@ -181,7 +215,6 @@ function calculateWorkday(records = [], options = {}) {
 
   const last = normalized[normalized.length - 1];
   const hasOpenSession = !!last && last.type === 'IN';
-  const isToday = date === businessDate;
   if (hasOpenSession && !isToday) errors.push('The final punch must be OUT; the last IN has no matching OUT.');
   if (hasOpenSession && isToday) errors.push('Waiting for the matching OUT punch; today is still in progress.');
 
@@ -227,7 +260,6 @@ function calculateWorkday(records = [], options = {}) {
     return result;
   }
 
-  const manualType = String(rules.manualDayType || '').toLowerCase();
   const first = normalized[0];
   const lastOut = normalized[normalized.length - 1];
   const autoHalfDay = rules.automaticHalfDayEnabled !== false && manualType !== 'present' && first.parts.minuteOfDay >= halfDayCutoff;
