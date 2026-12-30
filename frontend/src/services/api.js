@@ -43,8 +43,10 @@ async function desktopAdapter(config) {
   throw error;
 }
 
+const API_BASE_URL = String(import.meta.env?.VITE_API_BASE_URL || '/api').trim() || '/api';
+
 const api = axios.create({
-  baseURL: '/api',
+  baseURL: API_BASE_URL,
   headers: { 'Content-Type': 'application/json' },
   timeout: 60000,
   withCredentials: true,
