@@ -171,6 +171,7 @@ async function getPunctualitySummary(req, res) {
     while (day <= to && guard < 93) {
       const { summary } = await buildDaySummary(day, department_id);
       for (const s of summary) {
+        if (s.workday?.state === 'in_progress' || s.workday?.state === 'needs_fix') continue;
         const p = s.punctuality;
         if (!p) continue;
         const ci = p.check_in;
