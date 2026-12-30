@@ -392,17 +392,15 @@ function buildFormattedRecord(records, selection, settings, dayStatus = null, bu
   const punches = records.map((record, index) => {
     const time = timeLabel(record.check_time);
     const type = record.check_type === 'check_in' ? 'IN' : 'OUT';
+    const displayTimeCapped = record.check_type === 'check_out' &&
+      timeMinutes(record.check_time) > timeMinutes(date + ' ' + standardCheckOut);
     return {
       id: Number(record.id),
       check_time: record.check_time,
       time,
       check_type: record.check_type,
-      display_time: record.check_type === 'check_out' &&
-        timeMinutes(record.check_time) > parseClock(standardCheckOut)
-        ? standardCheckOut.slice(0, 5)
-        : time,
-      display_time_capped: record.check_type === 'check_out' &&
-        timeMinutes(record.check_time) > parseClock(standardCheckOut),
+      display_time: displayTimeCapped ? timeLabel(date + ' ' + standardCheckOut) : time,
+      display_time_capped: displayTimeCapped,
       source: record.source || 'device',
       notes: record.notes || '',
       verification_type: verificationLabel(record),
