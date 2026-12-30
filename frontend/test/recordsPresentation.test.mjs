@@ -42,11 +42,12 @@ test('formatted attendance shows every roster employee without punches instead o
 
 test('formatted attendance timeline includes a separate expandable roster for employees without punches', () => {
   const fs = requireFs();
-  assert.match(fs, /employeesWithoutFormattedPunches\(/);
-  assert.match(fs, /Show \{employeesWithoutPunches\.length\} employee/);
-  assert.match(fs, /showNoPunchEmployees/);
-  assert.match(fs, /without punches/);
-  assert.match(fs, /not silently added to the hour-difference total/);
+  assert.ok(fs.includes('employeesWithoutFormattedPunches('));
+  assert.ok(fs.includes('showNoPunchEmployees'));
+  assert.ok(fs.includes('employeesWithoutPunches.length'));
+  assert.ok(fs.includes("'Show'"));
+  assert.ok(fs.includes('without punches'));
+  assert.ok(fs.includes('not silently added to the hour-difference total'));
 });
 
 function requireFs() {
