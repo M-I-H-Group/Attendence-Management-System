@@ -4,9 +4,9 @@ const { calculateWorkday } = require('../src/services/workdayCalculator');
 
 const date = '2026-12-29';
 const options = { date, businessDate: '2026-12-30', shiftStart: '10:00', shiftEnd: '18:00' };
-function punches(times) {
+function punches(times, punchDate = date) {
   return times.map(([time, check_type, raw]) => ({
-    check_time: date + ' ' + (String(time).length === 5 ? time + ':00' : time),
+    check_time: punchDate + ' ' + (String(time).length === 5 ? time + ':00' : time),
     check_type,
     ...(raw === undefined ? {} : { device_raw_state: raw }),
   }));
@@ -185,7 +185,7 @@ test('HR half-day without punches is counted as a full half-day shortfall', () =
 test('a completed current-day sequence remains provisional and is excluded from totals', () => {
   const result = calculateWorkday(punches([
     ['10:00', IN], ['18:00', OUT],
-  ]), {
+  ], '2026-12-30'), {
     ...options,
     date: '2026-12-30',
     businessDate: '2026-12-30',
