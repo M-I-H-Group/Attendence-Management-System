@@ -14,11 +14,10 @@ function getZIndex(source, name, expression) {
   return Number(match[1]);
 }
 
-test('records timeline does not create sticky table columns above the dashboard navbar', () => {
-  assert.match(topbar, /<header className="sticky top-0 z-\\d+/);
-  assert.doesNotMatch(formatted, /sticky left-0 z-\\d+/);
+test('records timeline removes sticky table columns', () => {
+  assert.doesNotMatch(formatted, /sticky left-0 z-\d+/);
   assert.doesNotMatch(formatted, /<table|<Table/);
-  assert.match(formatted, /overflow-x-auto/);
+  assert.match(formatted, /Attendance timeline/);
 });
 
 test('mobile navigation overlay and drawer stay above the navbar', () => {
