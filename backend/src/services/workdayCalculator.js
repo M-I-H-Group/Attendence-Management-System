@@ -239,19 +239,27 @@ function calculateWorkday(records = [], options = {}) {
       ? 'in_progress'
       : 'needs_fix';
     const provisionalSessions = [];
-    let pending = null;
-    for (const event of normalized) {
-      if (event.type === 'IN') pending = event;
-      else if (pending && event.parts.secondsOfDay > pending.parts.secondsOfDay) {
-        provisionalSessions.push({
-          in_time: pending.parts.timestampKey.slice(11, 16),
-          out_time: event.parts.timestampKey.slice(11, 16),
-          in_id: Number(pending.record?.id || 0),
-          out_id: Number(event.record?.id || 0),
-          durationMinutes: Math.max(0, Math.floor(event.parts.secondsOfDay / 60) - Math.floor(pending.parts.secondsOfDay / 60)),
-        });
-        pending = null;
+    let clearSequenceLength = normalized.length;
+    if (normalized[0]?.type !== 'IN') clearSequenceLength = 0;
+    for (let index = 1; index < normalized.length; index += 1) {
+      if (normalized[index].type === normalized[index - 1].type ||
+          normalized[index].parts.timestampKey === normalized[index - 1].parts.timestampKey) {
+        clearSequenceLength = index;
+        break;
       }
+    }
+    const clearEvents = normalized.slice(0, clearSequenceLength);
+    for (let index = 0; index < clearEvents.length; index += 2) {
+      const inEvent = clearEvents[index];
+      const outEvent = clearEvents[index + 1];
+      if (!inEvent || !outEvent || inEvent.type !== 'IN' || outEvent.type !== 'OUT') continue;
+      provisionalSessions.push({
+        in_time: inEvent.parts.timestampKey.slice(11, 16),
+        out_time: outEvent.parts.timestampKey.slice(11, 16),
+        in_id: Number(inEvent.record?.id || 0),
+        out_id: Number(outEvent.record?.id || 0),
+        durationMinutes: Math.max(0, Math.floor(outEvent.parts.secondsOfDay / 60) - Math.floor(inEvent.parts.secondsOfDay / 60)),
+      });
     }
     const result = emptyResult(date, state, [...new Set(errors)]);
     result.events = eventsForDisplay;
@@ -263,7 +271,8 @@ function calculateWorkday(records = [], options = {}) {
 
   const first = normalized[0];
   const lastOut = normalized[normalized.length - 1];
-  const autoHalfDay = rules.automaticHalfDayEnabled !== false && manualType !== 'present' && first.parts.minuteOfDay >= halfDayCutoff;
+  const autoHalfDay = rules.automaticHalfDayEnabled !== false && manualType !== 'present' &&
+    first.parts.minuteOfDay >= halfDayCutoff && first.parts.minuteOfDay < shiftEnd;
   const isHalfDay = manualType === 'half_day' || autoHalfDay;
   const dayType = isHalfDay ? 'half_day' : manualType || 'full_day';
 
