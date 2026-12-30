@@ -449,17 +449,25 @@ function buildFormattedRecord(records, selection, settings, dayStatus = null, bu
   } : emptyCalc();
 
   const calendar = calendarFields(date);
-  const exceptions = (workday.errors || []).map((reason) => ({
-    timestamp: null,
-    type: 'validation',
-    reason,
-    slot: null,
-    employee_id: Number(first.employee_id),
-    emp_code: first.emp_code,
-    employee_name: first.emp_name,
-    date,
-    date_bs: calendar.date_bs,
-  }));
+  const exceptions = (workday.errors || []).map((reason) => {
+    const timeMatch = String(reason).match(/at (\\d{2}:\\d{2})/);
+    const relatedPunch = timeMatch
+      ? records.find((record) => timeLabel(record.check_time) === timeMatch[1])
+      : null;
+    return {
+      timestamp: relatedPunch?.check_time || null,
+      type: relatedPunch?.check_type || 'validation',
+      reason,
+      slot: null,
+      employee_id: Number(first.employee_id),
+      emp_code: first.emp_code,
+      employee_name: first.emp_name,
+      date,
+      date_bs: calendar.date_bs,
+      device_raw_state: relatedPunch?.device_raw_state ?? null,
+      punch_id: relatedPunch ? Number(relatedPunch.id) : null,
+    };
+  });
 
   const dayType = workday.dayType || 'full_day';
   const attendanceFraction = !counted ? 0 : dayType === 'half_day' ? 0.5 : 1;
@@ -688,10 +696,10 @@ function validateFormattedRange(from, to) {
 // completeness remains unchanged for totals and later reconciliation.
 function classifyFormattedReview(record, businessToday) {
   const state = record.workday?.state;
-  if (state === 'needs_fix') {
+  if (state === 'needs_fix' || (!state && record.incomplete && record.date < businessToday)) {
     return { ...record, needs_review: true, in_progress: false, upcoming: false, selection_note: 'Needs fix' };
   }
-  if (state === 'in_progress') {
+  if (state === 'in_progress' || (!state && record.incomplete && record.date === businessToday)) {
     return { ...record, needs_review: false, in_progress: true, upcoming: false, selection_note: 'In progress' };
   }
   if (state === 'upcoming' || record.date > businessToday) {
