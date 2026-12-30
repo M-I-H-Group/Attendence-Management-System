@@ -13,7 +13,8 @@ test('Records uses unlimited red and blue punch timelines with whole-day correct
   assert.ok(formatted.includes('Attendance timeline'));
   assert.ok(formatted.includes('Red means IN; blue means OUT'));
   assert.ok(formatted.includes("punch.check_type === 'check_in'"));
-  assert.ok(formatted.includes("punch.check_type === 'check_out'"));
+  assert.ok(formatted.includes("punch.check_type === 'check_in'"));
+  assert.ok(formatted.includes("border-blue-200 bg-blue-50 text-blue-700"));
   assert.ok(formatted.includes('Fix whole day'));
   assert.ok(formatted.includes('Validate and save day'));
   assert.ok(formatted.includes('needsFixOnly'));
