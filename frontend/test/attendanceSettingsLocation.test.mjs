@@ -9,21 +9,26 @@ const formatted = readFileSync(resolve(root, 'features/attendance/FormattedAtten
 const settings = readFileSync(resolve(root, 'pages/Settings.jsx'), 'utf8');
 const attendance = readFileSync(resolve(root, 'pages/Attendance.jsx'), 'utf8');
 
-test('formatted Records view keeps only the Attendance Table and Exceptions tabs', () => {
-  assert.match(formatted, /\['table', 'Attendance Table'\]/);
-  assert.match(formatted, /\['exceptions', 'Exceptions \/ Anomalies'\]/);
-  assert.doesNotMatch(formatted, /\['settings', 'Settings'\]/);
-  assert.doesNotMatch(formatted, /tableTab === 'settings'/);
-  assert.doesNotMatch(formatted, /saveSettings\(|settingsForm|onSettingsChanged/);
-  assert.doesNotMatch(formatted, /api\.put\('\/settings'/);
+test('Records presents unlimited punches as red and blue timelines rather than tables', () => {
+  assert.match(formatted, /Attendance timeline/);
+  assert.match(formatted, /Red means IN; blue means OUT/);
+  assert.match(formatted, /punch\\.check_type === 'check_in'/);
+  assert.match(formatted, /punch\\.check_type === 'check_out'/);
+  assert.match(formatted, /Fix whole day/);
+  assert.match(formatted, /Validate and save day/);
+  assert.match(formatted, /needsFixOnly/);
+  assert.doesNotMatch(formatted, /<table|<Table/);
+  assert.doesNotMatch(formatted, /\\['settings', 'Settings'\\]/);
+  assert.doesNotMatch(formatted, /saveSettings\\(|settingsForm|onSettingsChanged/);
+  assert.doesNotMatch(formatted, /api\\.put\\('\\/settings'/);
 });
 
-test('main Settings exposes a discoverable Attendance Table section', () => {
-  assert.match(settings, /formatted_attendance:\s*\{/);
+test('main Settings exposes a discoverable shared Attendance Calculation section', () => {
+  assert.match(settings, /formatted_attendance:\\s*\\{/);
   assert.match(settings, /'formatted_attendance'/);
-  assert.match(settings, /formatted_attendance: 'Four-slot Attendance Table/);
-  assert.match(settings, /Open Attendance Table/);
-  assert.match(settings, /const res = await api\.put\('\/settings', settingsPatch\(settings, savedSettings\)\)/);
+  assert.match(settings, /One shared attendance calculation powers the Records timeline/);
+  assert.match(settings, /Open Attendance Records/);
+  assert.match(settings, /const res = await api\\.put\\('\\/settings', settingsPatch\\(settings, savedSettings\\)\\)/);
 });
 
 test('Attendance parent does not pass stale settings callback after form removal', () => {
