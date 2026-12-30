@@ -134,7 +134,7 @@ test('open business day partial punches are in progress, never needs review', ()
 test('past incomplete days need review; completed or approved-half-day rows do not', () => {
   const old = classifyFormattedReview({ date: '2026-10-11', incomplete: true }, '2026-10-12');
   assert.equal(old.needs_review, true);
-  assert.equal(old.selection_note, 'Needs review');
+  assert.equal(old.selection_note, 'Needs fix');
   const full = classifyFormattedReview({ date: '2026-10-12', incomplete: false, selection_note: 'Full day' }, '2026-10-12');
   assert.equal(full.needs_review, false);
   assert.equal(full.in_progress, false);
@@ -310,59 +310,42 @@ test('formatted attendance totals ignore incomplete rows and sum complete calcul
   assert.equal(totals.total_diff, '0h 00m');
 });
 
-test('formatted export projection matches the values displayed by the attendance table', () => {
+test('formatted export projection uses canonical hours and includes all punches', () => {
   const row = projectFormattedAttendanceRow({
     employee_name: 'Employee 14',
     emp_code: '14',
     department_name: 'Operations',
     date: '2026-10-08',
-    date_bs: '2083/06/22',
-    day: 'Thursday',
-    check_in: '10:57',
-    out1: '14:15',
-    in2: '14:45',
-    out2: null,
     incomplete: true,
-    selection_note: 'Needs review',
-    d1: '0h 00m',
-    d2: '0h 00m',
-    d3: null,
-    e: null,
-    working_hour_excl: null,
-    working_hour_incl: null,
-    total_diff: null,
+    selection_note: 'Needs fix',
+    punch_count: 2,
+    all_punches: [
+      { check_time: '2026-10-08 10:00:00', check_type: 'check_in', device_raw_state: '0' },
+      { check_time: '2026-10-08 10:03:00', check_type: 'check_in', device_raw_state: '1' },
+    ],
   });
 
-  assert.deepEqual(row, {
-    'Employee': 'Employee 14',
-    'Employee ID': '14',
-    'Department': 'Operations',
-    'Date (AD)': '08/10/2026',
-    'Status': 'Needs review',
-    'Nepali Date (BS)': '2083/06/22',
-    'Day': 'Thursday',
-    'Check In': '10:57',
-    'Out 1': '14:15',
-    'In 2': '14:45',
-    'Out 2': '—',
-    'D1': '—',
-    'D2': '—',
-    'D3': '—',
-    'E': '—',
-    'Working Hour (Excl. Lunch)': '—',
-    'Total Working Hour (Incl. Lunch)': '—',
-    'Total Diff': '—',
-    'Punch Count': 0,
-    'All Punches': '',
-  });
+  assert.equal(row.Employee, 'Employee 14');
+  assert.equal(row['Employee ID'], '14');
+  assert.equal(row['Department'], 'Operations');
+  assert.equal(row['Date (AD)'], '08/10/2026');
+  assert.equal(row.Status, 'Needs fix');
+  assert.equal(row['Punch Count'], 2);
+  assert.equal(row.Worked, '—');
+  assert.equal(row.Required, '—');
+  assert.equal(row.Difference, '—');
+  assert.equal(row['All Punches'], '10:00 IN [K40 0] | 10:03 IN [K40 1]');
+  assert.ok(Object.hasOwn(row, 'Late Arrival'));
+  assert.ok(Object.hasOwn(row, 'Break Beyond Free Lunch'));
 });
 
 test('formatted export re-derives both labels from the canonical Gregorian date', () => {
   const row = projectFormattedAttendanceRow({
-    date: '2026-11-24', date_bs: '2083/08/09', day: 'Wednesday', incomplete: true,
+    date: '2026-11-24',
+    incomplete: true,
   });
   assert.equal(row['Date (AD)'], '24/11/2026');
-  assert.equal(row['Nepali Date (BS)'], '2083/08/08');
+  assert.equal(row['Date (BS)'], '2083/08/08');
   assert.equal(row.Day, 'Tuesday');
 });
 
@@ -372,7 +355,7 @@ test('formatted date ranges reject impossible Gregorian dates', () => {
   assert.equal(validateFormattedRange('2028-02-29', '2028-03-01').valid, true);
 });
 
-test('resolved slots reject duplicate, reversed and zero-length mappings without hiding original evidence', () => {
+test('formatted attendance calculates from every punch and refuses a broken fifth event', () => {
   const { buildFormattedRecord } = require('../src/services/formattedAttendanceService');
   const records = [
     punch(1, '2026-10-18 10:00:00', 'check_in'),
@@ -381,22 +364,18 @@ test('resolved slots reject duplicate, reversed and zero-length mappings without
     punch(4, '2026-10-18 18:00:00', 'check_out'),
     punch(5, '2026-10-18 19:00:00', 'check_out'),
   ].map(record => ({ ...record, employee_id: 1 }));
-  const selection = ids => Object.fromEntries(['check_in','out1','in2','out2'].map((slot,i) => [slot + '_record_id', ids[i]]));
-  const valid = buildFormattedRecord(records, selection([1,2,3,4]), {});
-  assert.equal(valid.attendance_mode, 'full_day');
+  const settings = { shift_start: '10:00', shift_end: '18:00', standard_lunch_minutes: '30' };
+
+  const valid = buildFormattedRecord(records.slice(0, 4), null, settings, null, '2026-12-30');
+  assert.equal(valid.punch_count, 4);
+  assert.equal(valid.incomplete, false);
   assert.equal(valid.working_hour_excl, '7h 30m');
-  assert.ok(valid.exceptions.some(exception => exception.slot === 'overflow'));
-  for (const ids of [[1,2,1,2],[3,4,1,2],[1,2,1,4],[3,2,0,0],[1,-1,1,-1]]) {
-    const result = buildFormattedRecord(records, selection(ids), {});
-    assert.equal(result.incomplete, true, ids.join(','));
-    assert.equal(result.attendance_fraction, 0);
-    assert.equal(result.working_hour_excl, null);
-    assert.ok(result.mapping_errors.length);
-    assert.equal(classifyFormattedReview(result, '2026-10-18').needs_review, true);
-  }
-  const sameSecond = records.slice(0,4).map(record => ({ ...record }));
-  sameSecond[2].check_time = sameSecond[1].check_time;
-  assert.equal(buildFormattedRecord(sameSecond, selection([1,2,3,4]), {}).incomplete, true);
-  assert.equal(buildFormattedRecord(records, selection([1,2,0,0]), {}).attendance_fraction, 0.5);
-  assert.equal(buildFormattedRecord(records, selection([0,0,0,0]), {}).attendance_mode, 'absent');
+  assert.equal(valid.total_diff, '0h 00m');
+
+  const invalid = buildFormattedRecord(records, null, settings, null, '2026-12-30');
+  assert.equal(invalid.punch_count, 5);
+  assert.equal(invalid.incomplete, true);
+  assert.equal(invalid.working_hour_excl, null);
+  assert.ok(invalid.workday.errors.some(error => error.includes('repeated OUT')));
+  assert.equal(classifyFormattedReview(invalid, '2026-12-30').needs_review, true);
 });
