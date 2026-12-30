@@ -23,7 +23,7 @@ if (-not (Test-Path $EnvFile)) {
   Copy-Item $EnvTemplate $EnvFile
   Write-Host ''
   Write-Host 'Created backend\.env from backend\.env.office.example.' -ForegroundColor Yellow
-  Write-Host 'Check FRONTEND_URL and AMS_AUTH_VERIFY_URL, then run this script again.'
+  Write-Host 'Set FRONTEND_URL and AUTH_ADMIN_PASSWORD, then run this script again.'
   exit 1
 }
 
@@ -100,7 +100,6 @@ $env:AMS_DB_PATH = $configuredDbPath
 $env:PORT = '5001'
 $env:AMS_BIND_HOST = '127.0.0.1'
 $env:AMS_AUTH_VERIFY_URL = ''
-$env:AMS_BIND_HOST = '127.0.0.1'
 $env:DEVICE_TRANSPORT = 'direct'
 $env:AMS_DEFAULT_DEVICE_IP = '192.168.1.201'
 $env:AMS_DEFAULT_DEVICE_PORT = '4370'
