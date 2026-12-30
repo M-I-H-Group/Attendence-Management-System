@@ -482,7 +482,10 @@ function buildFormattedRecord(records, selection, settings, dayStatus = null, bu
     shift_start: standardCheckIn,
     shift_end: standardCheckOut,
     standard_lunch_minutes: standardLunch,
-    regular_evidence: assessRegularPunches(records, { date, minGapMs: 0 }),
+    regular_evidence: assessRegularPunches(
+      records.filter((record) => !workday.events?.find((event) => Number(event.id) === Number(record.id))?.ignored),
+      { date, minGapMs: 0 }
+    ),
     check_in: firstIn ? firstIn.time : null,
     out1: firstOutAfterIn ? firstOutAfterIn.time : null,
     in2: secondIn ? secondIn.time : null,
