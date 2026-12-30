@@ -7,6 +7,7 @@ const DEFAULTS = Object.freeze({
   halfDayMinutes: 225,
   lunchAllowanceMinutes: 30,
   halfDayLunchAllowanceMinutes: 15,
+  automaticHalfDayEnabled: true,
   doublePressWindowSeconds: 120,
 });
 
@@ -229,7 +230,7 @@ function calculateWorkday(records = [], options = {}) {
   const manualType = String(rules.manualDayType || '').toLowerCase();
   const first = normalized[0];
   const lastOut = normalized[normalized.length - 1];
-  const autoHalfDay = manualType !== 'present' && first.parts.minuteOfDay >= halfDayCutoff;
+  const autoHalfDay = rules.automaticHalfDayEnabled !== false && manualType !== 'present' && first.parts.minuteOfDay >= halfDayCutoff;
   const isHalfDay = manualType === 'half_day' || autoHalfDay;
   const dayType = isHalfDay ? 'half_day' : manualType || 'full_day';
 
