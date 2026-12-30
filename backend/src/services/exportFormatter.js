@@ -92,11 +92,7 @@ function formatAllPunchesText(records = []) {
     .sort((left, right) => String(left.check_time).localeCompare(String(right.check_time)));
 
   return sorted.map((record) => {
-    const raw = String(record.check_time).replace('T', ' ');
-    const match = raw.match(/(?:^|\s)(\d{2}:\d{2})(?::(\d{2}))?/);
-    const time = match
-      ? match[1] + (match[2] && match[2] !== '00' ? ':' + match[2] : '')
-      : raw;
+    const time = String(record.check_time).replace('T', ' ').split(/\s+/)[1]?.slice(0, 8) || String(record.check_time);
     const direction = record.check_type === 'check_out' ? 'OUT' : 'IN';
     const overtime = Number(record.is_overtime) ? ' (OT)' : '';
     const rawState = record.device_raw_state == null ? '' : ' [K40 ' + record.device_raw_state + ']';
