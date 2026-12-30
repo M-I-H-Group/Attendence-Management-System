@@ -107,6 +107,7 @@ export default function FormattedAttendanceTable({
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [needsFixOnly, setNeedsFixOnly] = useState(false);
+  const [showNoPunchEmployees, setShowNoPunchEmployees] = useState(false);
   const [manageRow, setManageRow] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
   const [savingPunch, setSavingPunch] = useState(false);
@@ -680,8 +681,34 @@ export default function FormattedAttendanceTable({
           </div>
         )}
         {!loading && employeesWithoutPunches.length > 0 && (
-          <div className="border-t border-slate-100 bg-slate-50 px-4 py-3 text-xs text-slate-600">
-            {employeesWithoutPunches.length} employee(s) have no saved punches in this range. They are not silently included as zero-hour attendance days.
+          <div className="border-t border-slate-100 bg-slate-50 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-slate-600">
+                {employeesWithoutPunches.length} employee(s) have no saved punches in this range. These are shown separately and are not silently added to the hour-difference total.
+              </p>
+              <button
+                type="button"
+                aria-expanded={showNoPunchEmployees}
+                onClick={() => setShowNoPunchEmployees((value) => !value)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                {showNoPunchEmployees ? 'Hide' : 'Show'} {employeesWithoutPunches.length} employee{employeesWithoutPunches.length === 1 ? '' : 's'} without punches
+              </button>
+            </div>
+            {showNoPunchEmployees && (
+              <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {employeesWithoutPunches.map((employee) => (
+                  <div key={employee.id} className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2">
+                    <span className="truncate text-xs font-semibold text-slate-800">
+                      {employee.first_name} {employee.last_name}
+                    </span>
+                    <span className="ml-2 shrink-0 font-mono text-[10px] text-slate-500">
+                      {employee.employee_id || employee.emp_code || '—'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </section>
