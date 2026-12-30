@@ -99,7 +99,7 @@ test('formatted anomaly query loads original raw_device_events state for diagnos
   assert.match(source, /AS device_raw_state/);
   const ui = fs.readFileSync(path.join(__dirname, '../../frontend/src/features/attendance/FormattedAttendanceTable.jsx'), 'utf8');
   assert.match(ui, /K40 Raw State/);
-  assert.match(ui, /exception\.device_raw_state/);
+  assert.match(ui, /item\.device_raw_state/);
 });
 
 test('formatted attendance sorting keeps employee rows grouped by date', () => {
