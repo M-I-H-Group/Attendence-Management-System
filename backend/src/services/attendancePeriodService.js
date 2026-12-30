@@ -37,7 +37,8 @@ function sessionTimes(sessions = []) {
 }
 
 function categoryStatusLabel(category, row, onManualLeave, isCurrentInProgress) {
-  if (isCurrentInProgress) return 'Not Punched';
+  if (isCurrentInProgress) return 'In progress';
+  if (category === 'needs_fix') return 'Needs fix';
   if (row?.day_status_correction) {
     return STATUS_LABELS[row.day_status_correction] || row.day_status_correction;
   }
@@ -46,7 +47,6 @@ function categoryStatusLabel(category, row, onManualLeave, isCurrentInProgress) 
   if (category === 'weekend') return 'Weekend';
   if (category === 'late') return 'Late';
   if (category === 'half_day') return 'Half Day';
-  if (category === 'needs_fix') return 'Needs fix';
   if (category === 'special') return STATUS_LABELS[row?.status] || 'Official Duty';
   if (category === 'unpaid') return onManualLeave ? 'Leave' : 'Unpaid Leave (Absence)';
   if (category === 'not_joined') return 'Not Joined';
