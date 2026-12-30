@@ -66,30 +66,69 @@ async function resolveSession(token) {
   };
 }
 
-async function authenticate(req, res, next) {
-  try {
-    const token = getSessionTokenFromCookieHeader(req.headers.cookie);
-    const session = await resolveSession(token);
-    if (!session) return res.status(401).json({ error: 'Authentication required.', code: 'AUTH_REQUIRED' });
-    req.user = session.user;
-    req.auth = { sessionId: session.sessionId, expiresAt: session.expiresAt, token };
-    return next();
-  } catch (error) { return next(error); }
+function rejectUnauthenticated(res) {
+  return res.status(401).json({ error: 'Authentication required.', code: 'AUTH_REQUIRED' });
 }
 
-async function authenticateSocket(socket, next) {
+function attachRequestSession(req, token, session) {
+  req.user = session.user;
+  req.auth = { sessionId: session.sessionId, expiresAt: session.expiresAt, token };
+}
+
+function attachSocketSession(socket, session) {
+  socket.data.user = session.user;
+  socket.data.auth = { sessionId: session.sessionId, expiresAt: session.expiresAt };
+}
+
+function socketAuthError(error) {
+  return error?.code === 'AUTH_PROVIDER_UNAVAILABLE'
+    ? Object.assign(authenticationError(), { data: { code: 'AUTH_PROVIDER_UNAVAILABLE' } })
+    : error;
+}
+
+function authenticate(req, res, next) {
+  try {
+    const token = getSessionTokenFromCookieHeader(req.headers.cookie);
+    if (!token) return rejectUnauthenticated(res);
+
+    // Keep the local desktop/test path synchronous. The hosted office backend
+    // opts into remote validation by setting AMS_AUTH_VERIFY_URL.
+    if (!process.env.AMS_AUTH_VERIFY_URL) {
+      const session = getSessionByToken(token);
+      if (!session) return rejectUnauthenticated(res);
+      attachRequestSession(req, token, session);
+      return next();
+    }
+
+    resolveSession(token).then((session) => {
+      if (!session) return rejectUnauthenticated(res);
+      attachRequestSession(req, token, session);
+      return next();
+    }).catch(next);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+function authenticateSocket(socket, next) {
   try {
     const token = getSessionTokenFromCookieHeader(socket.request?.headers?.cookie);
-    const session = await resolveSession(token);
-    if (!session) return next(authenticationError());
-    socket.data.user = session.user;
-    socket.data.auth = { sessionId: session.sessionId, expiresAt: session.expiresAt };
-    return next();
+    if (!token) return next(authenticationError());
+
+    if (!process.env.AMS_AUTH_VERIFY_URL) {
+      const session = getSessionByToken(token);
+      if (!session) return next(authenticationError());
+      attachSocketSession(socket, session);
+      return next();
+    }
+
+    resolveSession(token).then((session) => {
+      if (!session) return next(authenticationError());
+      attachSocketSession(socket, session);
+      return next();
+    }).catch((error) => next(socketAuthError(error)));
   } catch (error) {
-    const authError = error?.code === 'AUTH_PROVIDER_UNAVAILABLE'
-      ? Object.assign(authenticationError(), { data: { code: 'AUTH_PROVIDER_UNAVAILABLE' } })
-      : error;
-    return next(authError);
+    return next(socketAuthError(error));
   }
 }
 
