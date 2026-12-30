@@ -24,7 +24,7 @@ const DEFAULT_SETTINGS = {
   working_hours_half_day: '3.75',
   enable_grace_period: 'false',
   enable_overtime_tracking: 'true',
-  enable_split_shift_punching: 'false',
+  enable_split_shift_punching: 'true',
   max_daily_punch_sessions: '0',
   half_day_cutoff_time: '13:00',
   half_day_start_time: '14:00',
@@ -177,13 +177,14 @@ function getDuplicatePunchGapMs(settings) {
 
 function getPunchSessionPolicy(settings) {
   const s = settings || DEFAULT_SETTINGS;
-  const enabled = s.enable_split_shift_punching === 'true';
-  const requested = parseInt(s.max_daily_punch_sessions || '1', 10);
-  const maxSessions = enabled ? Math.min(Math.max(Number.isFinite(requested) ? requested : 1, 1), 4) : 1;
+  // Attendance records are unlimited. Keep a high guardrail for older
+  // integrations which still consume maxPunchEvents; never cap at four slots.
+  const requested = parseInt(s.max_daily_punch_sessions || '0', 10);
+  const maxSessions = requested > 0 ? Math.max(requested, 1) : 500;
   return {
-    enabled,
+    enabled: true,
     maxSessions,
-    isMultiSession: enabled && maxSessions > 1,
+    isMultiSession: maxSessions > 1,
     maxPunchEvents: maxSessions * 2,
   };
 }
@@ -287,7 +288,7 @@ const SETTINGS_META = {
   working_hours_half_day: { label: 'Required Half-Day Work Hours', type: 'number', group: 'work_schedule', min: 1, max: 16, step: 0.25, help: 'Default target is 3.75 hours. Half day starts at 14:00 when first IN is at or after the 13:00 cutoff.' },
   enable_grace_period: { label: 'Enable Grace Period', type: 'toggle', group: 'work_schedule' },
   enable_overtime_tracking: { label: 'Enable Overtime Tracking', type: 'toggle', group: 'work_schedule' },
-  enable_split_shift_punching: { label: 'Enable Split Shift Punching', type: 'toggle', group: 'work_schedule' },
+  enable_split_shift_punching: { label: 'Legacy Split Shift Toggle (unlimited punches active)', type: 'toggle', group: 'work_schedule', help: 'Unlimited IN/OUT events are enabled by the attendance calculator. This option is retained only for compatibility.' },
   max_daily_punch_sessions: { label: 'Legacy Max Daily Punch Sessions (0 = unlimited)', type: 'number', group: 'work_schedule', min: 0, max: 1000, step: 1, help: 'Retained for older integrations. The attendance timeline itself supports unlimited punches.' },
   half_day_cutoff_time: { label: 'Automatic Half-Day Arrival Cutoff', type: 'time', group: 'work_schedule', help: 'First valid IN at or after this time automatically uses the afternoon half-day window.' },
   half_day_start_time: { label: 'Half-Day Work Window Start', type: 'time', group: 'work_schedule', help: 'The afternoon half-day is measured from this time to the normal office end.' },
