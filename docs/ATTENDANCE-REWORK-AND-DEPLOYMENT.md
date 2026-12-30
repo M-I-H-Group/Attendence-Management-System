@@ -10,7 +10,7 @@ The attendance calculation is based on the full chronological device event strea
 - Late arrival: minutes from 10:00 to the first accepted IN are deducted.
 - Early departure: minutes from the last accepted OUT to 18:00 are deducted.
 - Other away time: all OUT-to-IN intervals inside the office window are totalled; the free lunch allowance is subtracted once, and the remaining away time is deducted.
-- Before-shift and after-shift events remain visible but do not increase credited minutes.
+- Before-shift and after-shift events remain in the underlying record but do not increase credited minutes. An OUT after 18:00 is displayed on the timeline at 18:00; its original device timestamp is retained and shown in the event details.
 - A valid short day is a negative difference, not an invalid sequence.
 - A day with invalid order, duplicate same-second event, future event or a missing past-day OUT is excluded from completed totals and marked Needs fix.
 - Today's records remain provisional and are excluded from completed range totals.
