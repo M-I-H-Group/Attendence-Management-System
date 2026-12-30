@@ -645,7 +645,12 @@ export default function FormattedAttendanceTable({
                           setDayTypeNote(record.day_status_note || '');
                           startPunchEdit(punch, record);
                         }}
-                        title={punch.ignored ? (punch.ignored_reason || 'Ignored consecutive double press') : (punch.source || 'Attendance punch')}
+                        title={punch.ignored
+                          ? (punch.ignored_reason || 'Ignored consecutive double press')
+                          : (punch.display_time_capped
+                            ? 'Actual device checkout: ' + punch.time + '; displayed and credited only up to ' + punch.display_time
+                            : ((punch.source || 'Attendance punch') + (punch.notes ? ' · ' + punch.notes : '')))}
+
                         className={'relative z-10 flex min-w-[76px] flex-col items-center rounded-lg border px-2 py-2 text-center transition hover:shadow-sm ' + (punch.ignored ? 'border-slate-200 bg-slate-50 text-slate-500 opacity-75' : 'border-slate-100 bg-white text-slate-700')}
                       >
                         <span className={'flex h-7 w-7 items-center justify-center rounded-full border-2 text-[10px] font-black ' + punchTone(punch)}>
@@ -654,7 +659,7 @@ export default function FormattedAttendanceTable({
                         <span className={'mt-1 text-[10px] font-extrabold ' + (punch.ignored ? 'text-slate-500' : punch.check_type === 'check_in' ? 'text-red-700' : 'text-blue-700')}>
                           {punch.check_type === 'check_in' ? 'IN' : 'OUT'}
                         </span>
-                        <span className="mt-0.5 font-mono text-xs font-semibold">{punch.time || timeInput(punch.check_time)}</span>
+                        <span className="mt-0.5 font-mono text-xs font-semibold">{punch.display_time || punch.time || timeInput(punch.check_time)}</span>
                         {punch.ignored && <span className="mt-0.5 text-[9px] font-semibold">Ignored</span>}
                       </button>
                     ))}
