@@ -289,8 +289,8 @@ async function sendSmtpMail({ to, subject, text }) {
     ? tls.connect({ host: config.host, port: config.port, servername: config.host, rejectUnauthorized: true })
     : net.connect({ host: config.host, port: config.port });
   socket.setTimeout(20000, () => socket.destroy(new Error('SMTP connection timed out.')));
-  await waitForSocket(socket, secure ? 'secureConnect' : 'connect');
   let reader = attachReplyReader(socket);
+  await waitForSocket(socket, secure ? 'secureConnect' : 'connect');
 
   try {
     expectCode(await reader.read(), [220], 'greeting');
