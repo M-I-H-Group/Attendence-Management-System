@@ -167,6 +167,7 @@ function calculateWorkday(records = [], options = {}) {
   const hasOpenSession = !!last && last.type === 'IN';
   const isToday = date === businessDate;
   if (hasOpenSession && !isToday) errors.push('The final punch must be OUT; the last IN has no matching OUT.');
+  if (hasOpenSession && isToday) errors.push('Waiting for the matching OUT punch; today is still in progress.');
 
   const eventsForDisplay = normalized.map((event, index) => ({
     id: Number(event.record?.id || 0),
