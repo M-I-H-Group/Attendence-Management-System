@@ -22,7 +22,7 @@ const {
 } = require('../services/attendanceContracts');
 const { buildDaySummary } = require('../services/attendanceDayService');
 const { isPresentLike } = require('../services/dayStatus');
-const { validatePunchSequence } = require('../services/punchSequenceValidator');
+const { validatePunchSequence, newlyIntroducedIssues } = require('../services/punchSequenceValidator');
 const { normalizePagination, paginationMeta } = require('../services/pagination');
 const {
   getFormattedAttendance,
@@ -32,6 +32,28 @@ const {
 
 async function resyncEmployee(employeeId, anchorStart, anchorEnd) {
   try { await syncEmployee(employeeId, { anchorStart, anchorEnd }); } catch (err) { console.error('Sandwich resync failed:', err.message); }
+}
+
+function assertNoNewSequenceIssues(beforeRecords, afterRecords, date) {
+  const settings = getCachedSettings();
+  const options = {
+    date,
+    timezone: settings.timezone || 'Asia/Kathmandu',
+    doublePressWindowSeconds: Math.max(0, Number(settings.double_press_window_minutes ?? 2)) * 60,
+  };
+  const before = validatePunchSequence(beforeRecords, options);
+  const after = validatePunchSequence(afterRecords, options);
+  const introduced = newlyIntroducedIssues(before, after);
+  if (introduced.length) {
+    throw Object.assign(new Error('This change would create an invalid IN/OUT sequence: ' +
+      introduced.map((issue) => issue.message).join(' ')),
+    { statusCode: 409, code: 'ATTENDANCE_SEQUENCE_INVALID' });
+  }
+}
+
+function regularPunchesForDay(employeeId, date) {
+  return attendanceRepository.list({ employee_id: employeeId, date })
+    .filter((record) => !Number(record.is_overtime));
 }
 
 
@@ -310,6 +332,11 @@ async function addAttendance(req, res) {
     if (attendanceRepository.findExactDuplicate(value.employee_id, value.check_time, value.check_type, null, value.is_overtime)) {
       return res.status(409).json({ error: 'Duplicate attendance record.' });
     }
+    if (!Number(value.is_overtime)) {
+      const day = value.check_time.slice(0, 10);
+      const before = regularPunchesForDay(value.employee_id, day);
+      assertNoNewSequenceIssues(before, [...before, value], day);
+    }
 
     const reason = normalizeOverrideReason(req.body?.override_reason);
     if (!reason.valid) return res.status(400).json({ error: reason.error });
@@ -339,8 +366,8 @@ async function addAttendance(req, res) {
     await resyncEmployee(value.employee_id, day, day);
     res.status(201).json({ message: 'Attendance added', record: rec });
   } catch (error) {
-    console.error('Add attendance error:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    if (error.statusCode !== 409) console.error('Add attendance error:', error);
+    res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Internal server error', ...(error.code ? { code: error.code } : {}) });
   }
 }
 
@@ -537,9 +564,33 @@ async function updateAttendance(req, res) {
     assertPunchSnapshot(req.body.expected_record, existing);
     const nextCheckTime = check_time || existing.check_time;
     const nextCheckType = check_type || existing.check_type;
+    const nextOvertime = is_overtime !== undefined ? (is_overtime ? 1 : 0) : Number(existing.is_overtime);
+    const nextNotes = notes !== undefined ? notes : existing.notes;
+    const oldDay = String(existing.check_time).split(' ')[0].split('T')[0];
+    const newDay = String(nextCheckTime).split(' ')[0].split('T')[0];
 
-    if (attendanceRepository.findExactDuplicate(existing.employee_id, nextCheckTime, nextCheckType, id, is_overtime !== undefined ? is_overtime : existing.is_overtime)) {
+    if (attendanceRepository.findExactDuplicate(existing.employee_id, nextCheckTime, nextCheckType, id, nextOvertime)) {
       return res.status(409).json({ error: 'Duplicate record.' });
+    }
+
+    if (!Number(existing.is_overtime) || !Number(nextOvertime)) {
+      if (oldDay === newDay) {
+        const before = regularPunchesForDay(existing.employee_id, oldDay);
+        const after = before
+          .filter((record) => Number(record.id) !== Number(id) || Number(nextOvertime))
+          .concat(Number(nextOvertime) ? [] : [{ ...existing, check_time: nextCheckTime, check_type: nextCheckType, notes: nextNotes, is_overtime: 0 }]);
+        assertNoNewSequenceIssues(before, after, oldDay);
+      } else {
+        if (!Number(existing.is_overtime)) {
+          const beforeOld = regularPunchesForDay(existing.employee_id, oldDay);
+          const afterOld = beforeOld.filter((record) => Number(record.id) !== Number(id));
+          assertNoNewSequenceIssues(beforeOld, afterOld, oldDay);
+        }
+        if (!Number(nextOvertime)) {
+          const beforeNew = regularPunchesForDay(existing.employee_id, newDay);
+          assertNoNewSequenceIssues(beforeNew, [...beforeNew, { ...existing, check_time: nextCheckTime, check_type: nextCheckType, notes: nextNotes, is_overtime: 0 }], newDay);
+        }
+      }
     }
 
     let updated;
@@ -548,8 +599,8 @@ async function updateAttendance(req, res) {
       attendanceRepository.update(id, {
         check_time: nextCheckTime,
         check_type: nextCheckType,
-        notes: notes !== undefined ? notes : existing.notes,
-        is_overtime: is_overtime !== undefined ? (is_overtime ? 1 : 0) : existing.is_overtime,
+        notes: nextNotes,
+        is_overtime: nextOvertime,
       });
       updated = attendanceRepository.findById(id);
       attendanceAuditRepository.recordMutation({
@@ -562,9 +613,7 @@ async function updateAttendance(req, res) {
         metadata: { source: 'attendance-api' },
         actor: auditActor(req),
       });
-      const oldDay = String(existing.check_time).split(' ')[0].split('T')[0];
-      const newDay = String(nextCheckTime).split(' ')[0].split('T')[0];
-      if (oldDay !== newDay || existing.check_type !== nextCheckType || (is_overtime !== undefined && Number(!!is_overtime) !== Number(existing.is_overtime))) {
+      if (oldDay !== newDay || existing.check_type !== nextCheckType || nextOvertime !== Number(existing.is_overtime)) {
         releaseAttendanceRecordSelection(id, auditActor(req));
       }
       db().exec('COMMIT');
@@ -573,8 +622,6 @@ async function updateAttendance(req, res) {
       throw error;
     }
 
-    const oldDay = String(existing.check_time).split(' ')[0].split('T')[0];
-    const newDay = String(nextCheckTime).split(' ')[0].split('T')[0];
     await Promise.all([
       resyncEmployee(existing.employee_id, oldDay, oldDay),
       newDay === oldDay ? Promise.resolve() : resyncEmployee(existing.employee_id, newDay, newDay),
@@ -596,6 +643,12 @@ async function deleteAttendance(req, res) {
     if (!existing) return res.status(404).json({ error: 'Record not found.' });
 
     assertPunchSnapshot(req.body?.expected_record, existing);
+    if (!Number(existing.is_overtime)) {
+      const day = String(existing.check_time).split(' ')[0].split('T')[0];
+      const before = regularPunchesForDay(existing.employee_id, day);
+      const after = before.filter((record) => Number(record.id) !== Number(existing.id));
+      assertNoNewSequenceIssues(before, after, day);
+    }
     db().exec('BEGIN');
     try {
       attendanceAuditRepository.recordMutation({
@@ -640,6 +693,16 @@ async function bulkMarkAttendance(req, res) {
 
     const reason = normalizeOverrideReason(req.body?.override_reason);
     if (!reason.valid) return res.status(400).json({ error: reason.error });
+    for (const employeeId of employee_ids) {
+      if (entries.some((entry) => !Number(entry.is_overtime))) {
+        const before = regularPunchesForDay(employeeId, date);
+        const after = [...before, ...entries.filter((entry) => !Number(entry.is_overtime)).map((entry) => ({
+          employee_id: employeeId, check_time: entry.check_time, check_type: entry.check_type,
+          is_overtime: 0, notes,
+        }))];
+        assertNoNewSequenceIssues(before, after, date);
+      }
+    }
     const inserted = attendanceRepository.bulkInsertManual(rows, notes, (recordId) => {
       const record = attendanceRepository.findById(recordId);
       changeRepository.appendEvent({
