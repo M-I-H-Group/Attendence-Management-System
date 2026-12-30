@@ -7,60 +7,18 @@ import BsDatePicker from '../../components/ui/BsDatePicker';
 import Button from '../../components/ui/Button';
 import Modal from '../../components/ui/Modal';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
-import { DEFAULT_FORMATTED_SORT, nextFormattedSort, visibleFormattedRecords, employeesWithoutFormattedPunches, attendanceRangeError } from '../../utils/recordsPresentation';
+import { employeesWithoutFormattedPunches, attendanceRangeError } from '../../utils/recordsPresentation';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import EmptyState from '../../components/ui/EmptyState';
 import { LoadingScreen } from '../../components/ui/Spinner';
 import { useToast } from '../../context/ToastContext';
 import { punchSnapshot } from '../../utils/editSnapshots';
 import { safeFullMonth } from '../../utils/calendarPreference';
-import DayPunchTimelineDrawer from './DayPunchTimelineDrawer';
-
-const SLOT_META = {
-  check_in: { label: 'CHECK-IN', type: 'IN', optionKey: 'in' },
-  out1: { label: 'OUT 1', type: 'OUT', optionKey: 'out' },
-  in2: { label: 'IN 2', type: 'IN', optionKey: 'in' },
-  out2: { label: 'OUT 2', type: 'OUT', optionKey: 'out' },
-};
-
-const K40_STATUS_LABELS = {
-  0: 'Check In',
-  1: 'Check Out',
-  2: 'Break Out',
-  3: 'Break In',
-  4: 'Overtime In',
-  5: 'Overtime Out',
-};
-
-const SORTABLE_COLUMNS = [
-  ['employee', 'EMPLOYEE'],
-  ['date', 'DATE (AD)'],
-  ['date_bs', 'NEPALI DATE (BS)'],
-  ['day', 'DAY'],
-  ['check_in', 'CHECK-IN'],
-  ['out1', 'OUT 1'],
-  ['in2', 'IN 2'],
-  ['out2', 'OUT 2'],
-  ['d1', 'D1'],
-  ['d2', 'D2'],
-  ['d3', 'D3'],
-  ['e', 'E'],
-  ['working_hour_excl', 'WORKING HOUR (EXCL. LUNCH)'],
-  ['working_hour_incl', 'TOTAL WORKING HOUR (INCL. LUNCH)'],
-  ['total_diff', 'TOTAL DIFF'],
-];
 
 function isoToDisplay(date) {
   if (!date) return '—';
-  const [year, month, day] = date.split('-');
-  return `${day}/${month}/${year}`;
-}
-
-function signedTone(value) {
-  if (!value || value === '—') return 'text-slate-400';
-  if (String(value).startsWith('-')) return 'text-red-600';
-  if (String(value).startsWith('0h')) return 'text-slate-400';
-  return 'text-emerald-600';
+  const parts = String(date).split('-');
+  return parts.length === 3 ? parts[2] + '/' + parts[1] + '/' + parts[0] : date;
 }
 
 function timeInput(value) {
@@ -68,133 +26,6 @@ function timeInput(value) {
   return match ? match[1] : '';
 }
 
-function sortIndicator(sort, field) {
-  if (sort.field !== field) return '↕';
-  return sort.direction === 'asc' ? '↑' : '↓';
-}
-
-function TableHead({ field, label, sort, onSort, className = '' }) {
-  return (
-    <th className={`border-b border-r border-slate-200 bg-slate-50 px-3 py-3 text-center text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500 ${className}`}>
-      <button
-        type="button"
-        onClick={() => onSort(field)}
-        className={`inline-flex items-center gap-1 whitespace-nowrap hover:text-blue-700 ${sort.field === field ? 'text-blue-700' : ''}`}
-      >
-        {label}
-        <span className={sort.field === field ? 'text-blue-500' : 'text-slate-300'}>{sortIndicator(sort, field)}</span>
-      </button>
-    </th>
-  );
-}
-
-function SlotTimeInput({ record, slot, saving, onSaveTime, onToggleUnused }) {
-  const meta = SLOT_META[slot];
-  const selected = record.selection_values?.[slot] ?? -1;
-  const autoId = Number(record.auto_selected_slots?.[slot] || 0);
-  const activeRecordId = selected > 0 ? Number(selected) : autoId;
-  const currentTime = record[slot] || '';
-  const [draftTime, setDraftTime] = useState(currentTime);
-  const [dirty, setDirty] = useState(false);
-
-  useEffect(() => {
-    setDraftTime(currentTime);
-    setDirty(false);
-  }, [currentTime, selected, activeRecordId]);
-
-  const isUnused = selected === 0;
-  const activePunch = (record.punches || []).find((punch) => Number(punch.id) === activeRecordId);
-  const sourceLabel = isUnused
-    ? 'Unused'
-    : activePunch?.verification_type || (currentTime ? 'Device' : 'Missing');
-
-  async function commitTime() {
-    if (!dirty) return;
-    if (!draftTime) {
-      setDraftTime(currentTime);
-      setDirty(false);
-      return;
-    }
-    await onSaveTime(slot, draftTime, activeRecordId);
-    setDirty(false);
-  }
-
-  return (
-    <div className="flex min-w-[154px] items-center justify-center gap-1.5">
-      <span className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-extrabold ${
-        meta.type === 'IN' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-600'
-      }`}>
-        {meta.type}
-      </span>
-
-      <div className="min-w-0">
-        <input
-          type="time"
-          value={isUnused ? '' : draftTime}
-          disabled={saving || isUnused}
-          onChange={(event) => {
-            setDraftTime(event.target.value);
-            setDirty(true);
-          }}
-          onBlur={commitTime}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.preventDefault();
-              event.currentTarget.blur();
-            }
-            if (event.key === 'Escape') {
-              setDraftTime(currentTime);
-              setDirty(false);
-              event.currentTarget.blur();
-            }
-          }}
-          className={`w-[108px] rounded-lg border px-2 py-2 font-mono text-xs font-semibold outline-none transition-colors focus:ring-2 focus:ring-blue-100 disabled:opacity-60 ${
-            isUnused
-              ? 'border-amber-300 bg-amber-50 text-amber-700'
-              : activePunch?.source === 'manual'
-                ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
-                : currentTime
-                  ? 'border-slate-200 bg-white text-slate-700'
-                  : 'border-dashed border-slate-300 bg-white text-slate-700'
-          }`}
-          aria-label={`${meta.label} time for ${record.employee_name} on ${record.date}`}
-        />
-        <div className="mt-0.5 text-center text-[9px] font-medium text-slate-400">
-          {sourceLabel}
-        </div>
-      </div>
-
-      <button
-        type="button"
-        disabled={saving}
-        onClick={() => onToggleUnused(slot, isUnused)}
-        title={isUnused ? 'Return this slot to automatic mapping' : 'Mark this slot as not used'}
-        aria-label={isUnused ? `Return ${meta.label} to automatic mapping` : `Mark ${meta.label} as not used`}
-        aria-pressed={isUnused}
-        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:opacity-50 ${
-          isUnused
-            ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
-            : 'border-slate-200 bg-white text-slate-400 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700'
-        }`}
-      >
-        {isUnused ? (
-          <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h5M5.6 9A7.5 7.5 0 1112 19.5" />
-          </svg>
-        ) : (
-          <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="8.5" strokeWidth="2" />
-            <path strokeLinecap="round" strokeWidth="2" d="M6 6l12 12" />
-          </svg>
-        )}
-      </button>
-    </div>
-  );
-}
-
-
-// One date input per field. The organization-wide AD/BS preference controls all
-// date inputs, while API state remains canonical YYYY-MM-DD (AD).
 function RecordDateField({ label, value, onChange, disabled = false, required = false }) {
   const { isBs } = useDateSystem();
   return (
@@ -211,7 +42,7 @@ function RecordDateField({ label, value, onChange, disabled = false, required = 
         />
       ) : (
         <input
-          aria-label={`${label} (AD)`}
+          aria-label={label + ' (AD)'}
           type="date"
           value={value || ''}
           onChange={(event) => onChange(event.target.value)}
@@ -222,6 +53,28 @@ function RecordDateField({ label, value, onChange, disabled = false, required = 
       )}
     </div>
   );
+}
+
+function minutesLabel(value) {
+  if (value == null || !Number.isFinite(Number(value))) return '—';
+  const total = Math.trunc(Math.abs(Number(value)));
+  const prefix = Number(value) < 0 ? '-' : '';
+  return prefix + Math.floor(total / 60) + 'h ' + String(total % 60).padStart(2, '0') + 'm';
+}
+
+function statusStyle(record) {
+  if (record.needs_review) return 'border-amber-200 bg-amber-50 text-amber-800';
+  if (record.in_progress) return 'border-sky-200 bg-sky-50 text-sky-800';
+  if (record.upcoming) return 'border-slate-200 bg-slate-50 text-slate-600';
+  if (record.attendance_mode === 'half_day') return 'border-orange-200 bg-orange-50 text-orange-800';
+  return 'border-emerald-200 bg-emerald-50 text-emerald-800';
+}
+
+function punchTone(punch) {
+  if (punch.ignored) return 'border-slate-200 bg-slate-100 text-slate-500';
+  return punch.check_type === 'check_in'
+    ? 'border-red-200 bg-red-50 text-red-700'
+    : 'border-blue-200 bg-blue-50 text-blue-700';
 }
 
 export default function FormattedAttendanceTable({
@@ -237,7 +90,6 @@ export default function FormattedAttendanceTable({
   refreshToken = 0,
 }) {
   const toast = useToast();
-  const { dateSystem } = useDateSystem();
   const [filters, setFilters] = useState({
     from: initialFrom || '',
     to: initialTo || '',
@@ -246,22 +98,19 @@ export default function FormattedAttendanceTable({
   });
   const [payload, setPayload] = useState(null);
   const [loading, setLoading] = useState(true);
-  const requestSequence = useRef(0);
-  const lastRefreshToken = useRef(refreshToken);
-  const [tableTab, setTableTab] = useState('table');
-  const [sort, setSort] = useState(DEFAULT_FORMATTED_SORT);
-  const [needsReviewOnly, setNeedsReviewOnly] = useState(false);
-  const [savingRow, setSavingRow] = useState('');
-  const [exporting, setExporting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [addModal, setAddModal] = useState({ open: false, row: null, slot: null });
+  const [exporting, setExporting] = useState(false);
+  const [needsFixOnly, setNeedsFixOnly] = useState(false);
   const [manageRow, setManageRow] = useState(null);
-  const [timelineRow, setTimelineRow] = useState(null);
-  const [editingPunch, setEditingPunch] = useState(null);
+  const [addOpen, setAddOpen] = useState(false);
   const [savingPunch, setSavingPunch] = useState(false);
+  const [editingPunch, setEditingPunch] = useState(null);
   const [editReason, setEditReason] = useState('');
   const [deleteReason, setDeleteReason] = useState('');
   const [confirmPunchDeletion, setConfirmPunchDeletion] = useState(false);
+  const [savingDayType, setSavingDayType] = useState(false);
+  const [dayType, setDayType] = useState('');
+  const [dayTypeNote, setDayTypeNote] = useState('');
   const [addForm, setAddForm] = useState({
     employee_id: '',
     date: '',
@@ -276,34 +125,29 @@ export default function FormattedAttendanceTable({
     check_type: 'check_in',
     notes: '',
   });
+  const requestSequence = useRef(0);
+  const lastRefreshToken = useRef(refreshToken);
 
   useEffect(() => {
-    setFilters((current) => (
-      current.from === (initialFrom || '') && current.to === (initialTo || '')
-        ? current
-        : { ...current, from: initialFrom || '', to: initialTo || '' }
-    ));
+    setFilters((current) => current.from === (initialFrom || '') && current.to === (initialTo || '')
+      ? current
+      : { ...current, from: initialFrom || '', to: initialTo || '' });
   }, [initialFrom, initialTo]);
 
   useEffect(() => {
-    setFilters((current) => (
-      current.employeeId === (initialEmployeeId || '') && current.departmentId === (initialDepartmentId || '')
-        ? current
-        : { ...current, employeeId: initialEmployeeId || '', departmentId: initialDepartmentId || '' }
-    ));
+    setFilters((current) => current.employeeId === (initialEmployeeId || '') &&
+      current.departmentId === (initialDepartmentId || '')
+      ? current
+      : { ...current, employeeId: initialEmployeeId || '', departmentId: initialDepartmentId || '' });
   }, [initialEmployeeId, initialDepartmentId]);
 
   const rangeError = attendanceRangeError(filters.from, filters.to, 93);
-  const selectedMonth = safeFullMonth(filters.from, dateSystem);
-
-  function updateRange(boundary, value) {
-    // Move the other endpoint when needed; every valid selection is applied immediately.
-    const next = { ...filters, [boundary]: value };
-    if (boundary === 'from' && value && next.to && value > next.to) next.to = value;
-    if (boundary === 'to' && value && next.from && value < next.from) next.from = value;
-    setFilters(next);
-    onDateRangeChange?.(next.from, next.to);
-  }
+  const selectedMonth = safeFullMonth(filters.from);
+  const sortedEmployees = useMemo(() => [...employees].sort((left, right) => {
+    const leftName = (left.first_name || '') + ' ' + (left.last_name || '');
+    const rightName = (right.first_name || '') + ' ' + (right.last_name || '');
+    return leftName.localeCompare(rightName, undefined, { numeric: true, sensitivity: 'base' });
+  }), [employees]);
 
   const loadData = useCallback(async ({ silent = false } = {}) => {
     const requestId = ++requestSequence.current;
@@ -317,12 +161,7 @@ export default function FormattedAttendanceTable({
         setLoading(true);
         setPayload(null);
       }
-      const params = {
-        from: filters.from,
-        to: filters.to,
-        sort_by: sort.field,
-        sort_dir: sort.direction,
-      };
+      const params = { from: filters.from, to: filters.to };
       if (filters.employeeId) params.employee_id = filters.employeeId;
       if (filters.departmentId) params.department_id = filters.departmentId;
       const response = await api.get('/attendance/formatted', { params });
@@ -331,15 +170,13 @@ export default function FormattedAttendanceTable({
       return true;
     } catch (error) {
       if (requestId !== requestSequence.current) return false;
-      toast.error(error.response?.data?.error || 'Could not load formatted attendance.');
+      toast.error(error.response?.data?.error || 'Could not load attendance records.');
       if (!silent) setPayload(null);
       return false;
     } finally {
-      // A silent refresh may supersede a pending full load; always release
-      // the spinner when the most recent request settles.
       if (requestId === requestSequence.current) setLoading(false);
     }
-  }, [filters, sort, toast]);
+  }, [filters, toast]);
 
   useEffect(() => {
     loadData();
@@ -351,15 +188,20 @@ export default function FormattedAttendanceTable({
     loadData({ silent: true });
   }, [refreshToken, loadData]);
 
+  function updateRange(boundary, value) {
+    const next = { ...filters, [boundary]: value };
+    if (boundary === 'from' && value && next.to && value > next.to) next.to = value;
+    if (boundary === 'to' && value && next.from && value < next.from) next.from = value;
+    setFilters(next);
+    onDateRangeChange?.(next.from, next.to);
+  }
+
   async function refreshData() {
     setRefreshing(true);
     try {
-      const [recordsLoaded, metaLoaded = true] = await Promise.all([
-        loadData({ silent: true }),
-        onRefresh ? onRefresh() : Promise.resolve(true),
-      ]);
-      if (recordsLoaded && metaLoaded !== false) toast.success('Attendance refreshed.');
-      else if (metaLoaded === false) toast.error('Some attendance data could not be refreshed.');
+      const values = await Promise.all([loadData({ silent: true }), onRefresh ? onRefresh() : true]);
+      if (values.every((value) => value !== false)) toast.success('Attendance refreshed.');
+      else toast.error('Some attendance data could not be refreshed.');
     } catch (error) {
       toast.error(error.response?.data?.error || 'Could not refresh attendance.');
     } finally {
@@ -367,130 +209,40 @@ export default function FormattedAttendanceTable({
     }
   }
 
-
-  function toggleSort(field) {
-    setSort((current) => nextFormattedSort(current, field));
-  }
-
-  async function saveSlot(record, slot, value) {
-    const rowKey = `${record.employee_id}|${record.date}`;
-    setSavingRow(rowKey);
-    try {
-      const values = { ...record.selection_values, [slot]: value };
-      await api.put('/attendance/formatted/selection', {
-        employee_id: record.employee_id,
-        date: record.date,
-        expected_selection_values: record.selection_values,
-        check_in: values.check_in ?? -1,
-        out1: values.out1 ?? -1,
-        in2: values.in2 ?? -1,
-        out2: values.out2 ?? -1,
-      });
-      await loadData({ silent: true });
-    } catch (error) {
-      toast.error(error.response?.data?.error || 'Could not save attendance mapping.');
-      await loadData({ silent: true });
-    } finally {
-      setSavingRow('');
-    }
-  }
-
-  async function saveDirectSlotTime(record, slot, time, activeRecordId) {
-    const checkType = SLOT_META[slot]?.type === 'OUT' ? 'check_out' : 'check_in';
-    if (!(activeRecordId > 0)) {
-      // Missing punch: show existing explicitly audited Add Time form.
-      openAddPunch(record, slot);
-      setAddForm((current) => ({ ...current, time, check_type: checkType }));
-      return;
-    }
-
-    // An existing physical punch must never be silently overwritten by
-    // changing a clock field. Open the explicit correction form with the
-    // selected time prefilled and require an operator-entered reason.
-    const existing = (record.punches || []).find((punch) => Number(punch.id) === Number(activeRecordId));
-    if (!existing) {
-      toast.error('Original punch is not available. Refresh before editing it.');
-      return;
-    }
-    startPunchEdit(existing, record);
-    setEditForm((current) => ({ ...current, date: record.date, time, check_type: checkType }));
-  }
-
-  async function toggleUnusedSlot(record, slot, isUnused) {
-    await saveSlot(record, slot, isUnused ? -1 : 0);
-  }
-
-  function openAddPunch(row = null, slot = null) {
-    const type = slot && SLOT_META[slot]?.type === 'OUT' ? 'check_out' : 'check_in';
-    const fallbackTime = type === 'check_out'
-      ? (row?.shift_end || payload?.settings?.standard_check_out || '18:00')
-      : (row?.shift_start || payload?.settings?.standard_check_in || '10:00');
-
+  function openAddPunch(row = null) {
     setAddForm({
       employee_id: row ? String(row.employee_id) : (filters.employeeId || ''),
       date: row?.date || filters.to || filters.from,
-      time: fallbackTime,
-      check_type: type,
+      time: '10:00',
+      check_type: 'check_in',
       notes: '',
       override_reason: '',
     });
-    setAddModal({ open: true, row, slot });
+    setAddOpen(true);
   }
 
   async function addPunch(event) {
     event.preventDefault();
-    if (!addForm.override_reason.trim()) {
-      toast.error('An audit reason is required for a new punch.');
-      return;
-    }
-    if (!addForm.employee_id || !addForm.date || !addForm.time) {
-      toast.error('Employee, date and time are required.');
+    if (!addForm.employee_id || !addForm.date || !addForm.time || !addForm.override_reason.trim()) {
+      toast.error('Employee, date, time and audit reason are required.');
       return;
     }
     setSavingPunch(true);
-    let punchCreated = false;
     try {
-      const response = await api.post('/attendance', {
+      await api.post('/attendance', {
         employee_id: Number(addForm.employee_id),
-        check_time: `${addForm.date} ${addForm.time}:00`,
+        check_time: addForm.date + ' ' + addForm.time + ':00',
         check_type: addForm.check_type,
         is_overtime: false,
-        notes: addForm.notes.trim() || 'Manual attendance entry from formatted Records table',
-        override_reason: addForm.override_reason,
+        notes: addForm.notes.trim() || 'Manual attendance punch',
+        override_reason: addForm.override_reason.trim(),
       });
-
-      punchCreated = true;
-      if (addModal.row && addModal.slot && response.data?.record?.id) {
-        const values = {
-          ...addModal.row.selection_values,
-          [addModal.slot]: Number(response.data.record.id),
-        };
-        await api.put('/attendance/formatted/selection', {
-          employee_id: addModal.row.employee_id,
-          date: addModal.row.date,
-          expected_selection_values: addModal.row.selection_values,
-          check_in: values.check_in ?? -1,
-          out1: values.out1 ?? -1,
-          in2: values.in2 ?? -1,
-          out2: values.out2 ?? -1,
-        });
-      }
-
-      setManageRow(null);
-      setEditingPunch(null);
-      setAddModal({ open: false, row: null, slot: null });
+      setAddOpen(false);
       toast.success('Attendance punch added.');
       await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
+      if (manageRow) await refreshManagedRow();
     } catch (error) {
-      if (punchCreated) {
-        setManageRow(null);
-        setEditingPunch(null);
-        setAddModal({ open: false, row: null, slot: null });
-        toast.warning('Punch saved, but slot mapping was not saved. Review the refreshed row before trying again.');
-        await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
-      } else {
-        toast.error(error.response?.data?.error || 'Could not add attendance punch.');
-      }
+      toast.error(error.response?.data?.error || 'Could not add attendance punch.');
     } finally {
       setSavingPunch(false);
     }
@@ -508,18 +260,25 @@ export default function FormattedAttendanceTable({
     });
   }
 
+  async function refreshManagedRow() {
+    if (!manageRow) return;
+    const response = await api.get('/attendance/formatted', {
+      params: { from: manageRow.date, to: manageRow.date, employee_id: manageRow.employee_id },
+    });
+    setManageRow(response.data.records?.[0] || null);
+  }
 
   async function savePunchEdit(event) {
     event.preventDefault();
     if (!editingPunch || !manageRow || !editForm.date || !editForm.time || !editReason.trim()) {
-      toast.error('Date, time, and your reason for the correction are required.');
+      toast.error('Date, time and correction reason are required.');
       return;
     }
     setSavingPunch(true);
     try {
-      await api.put(`/attendance/${editingPunch.id}`, {
+      await api.put('/attendance/' + editingPunch.id, {
         expected_record: punchSnapshot(editingPunch),
-        check_time: `${editForm.date} ${editForm.time}:00`,
+        check_time: editForm.date + ' ' + editForm.time + ':00',
         check_type: editForm.check_type,
         notes: editForm.notes,
         is_overtime: false,
@@ -527,21 +286,15 @@ export default function FormattedAttendanceTable({
       });
       setEditingPunch(null);
       setEditReason('');
-      toast.success('Attendance punch corrected with an audit reason.');
+      toast.success('Punch corrected and audit-logged.');
       await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
-      const fresh = await api.get('/attendance/formatted', {
-        params: {
-          from: editForm.date,
-          to: editForm.date,
-          employee_id: manageRow.employee_id,
-        },
-      });
-      setManageRow(fresh.data.records?.[0] || null);
+      await refreshManagedRow();
     } catch (error) {
       toast.error(error.response?.data?.error || 'Could not update attendance punch.');
       if (error.response?.data?.code === 'ATTENDANCE_RECORD_CONFLICT') {
-        setEditingPunch(null); setConfirmPunchDeletion(false); setManageRow(null);
-        await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
+        setEditingPunch(null);
+        setManageRow(null);
+        await loadData({ silent: true });
       }
     } finally {
       setSavingPunch(false);
@@ -552,78 +305,83 @@ export default function FormattedAttendanceTable({
     if (!editingPunch || !confirmPunchDeletion || !deleteReason.trim() || savingPunch) return;
     setSavingPunch(true);
     try {
-      await api.delete(`/attendance/${editingPunch.id}`, {
+      await api.delete('/attendance/' + editingPunch.id, {
         data: { expected_record: punchSnapshot(editingPunch), override_reason: deleteReason.trim() },
       });
       setEditingPunch(null);
       setConfirmPunchDeletion(false);
       setDeleteReason('');
-      toast.success('Attendance punch deleted with an audit reason.');
+      toast.success('Punch deleted and audit-logged.');
       await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
-      setManageRow(null);
+      await refreshManagedRow();
     } catch (error) {
       toast.error(error.response?.data?.error || 'Could not delete attendance punch.');
-      if (error.response?.data?.code === 'ATTENDANCE_RECORD_CONFLICT') {
-        setEditingPunch(null); setConfirmPunchDeletion(false); setManageRow(null);
-        await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
-      }
     } finally {
       setSavingPunch(false);
     }
   }
 
+  async function saveDayType(event) {
+    event.preventDefault();
+    if (!manageRow || !dayTypeNote.trim()) {
+      toast.error('An audit reason is required for a day correction.');
+      return;
+    }
+    setSavingDayType(true);
+    try {
+      await api.put('/attendance/day-status', {
+        employee_id: manageRow.employee_id,
+        date: manageRow.date,
+        status: dayType || null,
+        note: dayTypeNote.trim(),
+        expected_day_status: {
+          status: manageRow.day_status_correction || null,
+          note: manageRow.day_status_note || null,
+        },
+      });
+      toast.success(dayType ? 'Day status corrected.' : 'Day status override cleared.');
+      await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
+      await refreshManagedRow();
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Could not update day status.');
+    } finally {
+      setSavingDayType(false);
+    }
+  }
 
-  async function exportTable() {
+  async function exportRecords() {
     setExporting(true);
     try {
-      const params = {
-        startDate: filters.from,
-        endDate: filters.to,
-        format: 'xlsx',
-        sort_by: sort.field,
-        sort_dir: sort.direction,
-      };
+      const params = { startDate: filters.from, endDate: filters.to, format: 'xlsx' };
       if (filters.employeeId) params.employee_id = filters.employeeId;
       if (filters.departmentId) params.department_id = filters.departmentId;
-      const response = await api.get('/reports/export-formatted-attendance', {
-        params, responseType: 'blob',
-      });
-      await downloadExcelResponse(response, `attendance_table_${filters.from}_to_${filters.to}.xlsx`);
-      toast.success('Excel attendance table downloaded.');
+      const response = await api.get('/reports/export-formatted-attendance', { params, responseType: 'blob' });
+      await downloadExcelResponse(response, 'mih_attendance_' + filters.from + '_to_' + filters.to + '.xlsx');
+      toast.success('Attendance export downloaded.');
     } catch (error) {
-      toast.error(await excelExportError(error, 'Attendance table Excel export failed.'));
-    } finally { setExporting(false); }
+      toast.error(await excelExportError(error, 'Attendance export failed.'));
+    } finally {
+      setExporting(false);
+    }
   }
 
   const allRows = payload?.records || [];
-  const rows = visibleFormattedRecords(allRows, needsReviewOnly);
+  const visibleRows = needsFixOnly ? allRows.filter((record) => record.needs_review) : allRows;
   const summary = payload?.summary || {};
   const total = payload?.total_row || {};
   const exceptions = payload?.exceptions || [];
-
-  const sortedEmployees = useMemo(() => [...employees].sort((left, right) => {
-    const leftName = `${left.first_name || ''} ${left.last_name || ''}`.trim();
-    const rightName = `${right.first_name || ''} ${right.last_name || ''}`.trim();
-    return leftName.localeCompare(rightName, undefined, { numeric: true, sensitivity: 'base' });
-  }), [employees]);
-
-  // Do not manufacture attendance rows for users who have no punches.
   const employeesWithoutPunches = employeesWithoutFormattedPunches(allRows, sortedEmployees, filters);
-  const hasEmployeeFilter = Boolean(filters.employeeId || filters.departmentId);
-
-  function clearEmployeeFilters() {
-    setDraftEmployee('');
-    setDraftDepartment('');
-    setFilters((current) => ({ ...current, employeeId: '', departmentId: '' }));
-  }
+  const requiredMinutes = allRows.reduce((sum, record) => (
+    !record.incomplete && record.workday?.counted ? sum + Number(record.workday.requiredMinutes || 0) : sum
+  ), 0);
 
   return (
     <div className="space-y-4">
-      <div className="relative z-20 rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className="grid gap-3 rounded-t-xl p-5 md:grid-cols-2 xl:grid-cols-4">
+      <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="grid gap-3 p-4 md:grid-cols-2 xl:grid-cols-4">
           <RecordDateField label="From" value={filters.from} onChange={(value) => updateRange('from', value)} />
           <RecordDateField label="To" value={filters.to} onChange={(value) => updateRange('to', value)} />
-          <div className="min-w-0">
+          <div>
             <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">Employee</label>
             <select
               value={filters.employeeId}
@@ -638,7 +396,7 @@ export default function FormattedAttendanceTable({
               ))}
             </select>
           </div>
-          <div className="min-w-0">
+          <div>
             <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">Department</label>
             <select
               value={filters.departmentId}
@@ -652,419 +410,310 @@ export default function FormattedAttendanceTable({
             </select>
           </div>
         </div>
-        {selectedMonth && <div className="px-5 pb-3"><Button variant="secondary" size="sm" onClick={() => { setFilters(current => ({ ...current, ...selectedMonth })); onDateRangeChange?.(selectedMonth.from, selectedMonth.to); }}>Full month of From date ({dateSystem})</Button></div>}
-        {rangeError && <p role="alert" className="border-t border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-800">{rangeError}</p>}
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5">
-          <div className="flex flex-wrap">
-            {[
-              ['table', 'Attendance Table'],
-              ['exceptions', 'Exceptions / Anomalies'],
-            ].map(([key, label]) => (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+            <span>Office <strong className="text-slate-800">10:00–18:00</strong></span>
+            <span>·</span>
+            <span>Required <strong className="text-slate-800">7h 30m</strong></span>
+            <span>·</span>
+            <span>Lunch allowance <strong className="text-slate-800">30m</strong></span>
+            {selectedMonth && (
               <button
-                key={key}
                 type="button"
-                onClick={() => setTableTab(key)}
-                className={`border-b-2 px-4 py-3 text-sm font-semibold transition-colors ${
-                  tableTab === key
-                    ? 'border-blue-600 text-blue-700'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
+                onClick={() => {
+                  setFilters((current) => ({ ...current, ...selectedMonth }));
+                  onDateRangeChange?.(selectedMonth.from, selectedMonth.to);
+                }}
+                className="ml-1 rounded-lg border border-slate-200 px-2.5 py-1.5 font-semibold text-slate-600 hover:bg-slate-50"
               >
-                {label}
-                {key === 'exceptions' && exceptions.length > 0 && (
-                  <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-700">{exceptions.length}</span>
-                )}
+                Full month
               </button>
-            ))}
+            )}
           </div>
-
-          <div className="flex items-center gap-2 py-2">
-            <Button size="sm" variant="secondary" onClick={refreshData} loading={refreshing}>
-              {!refreshing && (
-                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                </svg>
-              )}
-              {refreshing ? 'Refreshing...' : 'Refresh'}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={exportTable}
-              loading={exporting}
-              disabled={loading || !!rangeError || allRows.length === 0}
-            >
-              Export Excel (.xlsx)
-            </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" onClick={refreshData} loading={refreshing}>Refresh</Button>
+            <Button size="sm" variant="secondary" onClick={exportRecords} loading={exporting} disabled={loading || !!rangeError || allRows.length === 0}>Export Excel</Button>
+            <Button size="sm" onClick={() => openAddPunch()}>+ Add punch</Button>
           </div>
         </div>
-      </div>
+        {rangeError && <p role="alert" className="border-t border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{rangeError}</p>}
+      </section>
 
-      {tableTab === 'table' && (
-        <>
-          {!loading && (
-            <div className="rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p>
-                  <strong className="text-slate-900">{summary.total_employees || 0}</strong> employees with saved punches
-                  {employeesWithoutPunches.length > 0 && (
-                    <> · <strong className="text-amber-800">{employeesWithoutPunches.length}</strong> employees without punches in this range</>
-                  )}.
-                  Only days with actual punches appear in the editable table. Use Monthly Summary → Attendance coverage to review holidays, weekends and missing regular punches.
-                </p>
-                {hasEmployeeFilter && (
-                  <button
-                    type="button"
-                    onClick={clearEmployeeFilters}
-                    className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
-                  >
-                    Clear employee / department filters
-                  </button>
-                )}
-              </div>
-              {employeesWithoutPunches.length > 0 && (
-                <details open={employeesWithoutPunches.length <= 20} className="mt-2 border-t border-slate-100 pt-2">
-                  <summary className="cursor-pointer select-none text-xs font-semibold text-amber-800">
-                    Show {employeesWithoutPunches.length} employee{employeesWithoutPunches.length === 1 ? '' : 's'} without attendance punches
-                  </summary>
-                  <div className="mt-3 grid max-h-48 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2 xl:grid-cols-3">
-                    {employeesWithoutPunches.map((employee) => (
-                      <div key={employee.id} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
-                        <span className="font-semibold text-slate-800">{employee.first_name} {employee.last_name}</span>
-                        <span className="ml-2 font-mono text-slate-500">{employee.employee_id}</span>
-                        <span className="block text-slate-500">No attendance punches in selected dates</span>
-                      </div>
-                    ))}
-                  </div>
-                </details>
-              )}
-            </div>
-          )}
-          <div className="rounded-xl border border-slate-200 bg-white">
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-slate-200 px-5 py-3 text-sm text-slate-500">
-              <span><strong className="text-slate-900">{summary.total_records || 0}</strong> records</span>
-              <span><strong className="text-slate-900">{summary.complete_records || 0}</strong> complete</span>
-              <span className="text-amber-700"><strong>{summary.needs_review_records || 0}</strong> needs review</span>
-              {(summary.in_progress_records || 0) > 0 && <span className="text-sky-700"><strong>{summary.in_progress_records}</strong> in progress</span>}
-              {(summary.upcoming_records || 0) > 0 && <span><strong>{summary.upcoming_records}</strong> upcoming</span>}
-              <span><strong className="text-slate-900">{summary.half_days || 0}</strong> half-days</span>
-              <span><strong className="text-slate-900">{summary.manual_records || 0}</strong> manual mappings</span>
-              <span><strong className="text-slate-900">{summary.total_employees || 0}</strong> employees</span>
-              {needsReviewOnly && <span role="status"><strong className="text-amber-800">{rows.length}</strong> shown of {allRows.length}</span>}
-              <button
-                type="button"
-                aria-pressed={needsReviewOnly}
-                onClick={() => setNeedsReviewOnly((current) => !current)}
-                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${needsReviewOnly ? 'border-amber-400 bg-amber-100 text-amber-900' : 'border-amber-200 bg-white text-amber-800 hover:bg-amber-50'}`}
-              >
-                {needsReviewOnly ? 'Show all records' : `Needs review only (${summary.needs_review_records || 0})`}
-              </button>
-              <span>Range: <strong className="text-slate-900">{summary.date_range?.from || filters.from} → {summary.date_range?.to || filters.to}</strong></span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 bg-slate-50 px-5 py-3 text-xs text-slate-500">
-              <span><strong className="text-emerald-700">● IN fields</strong> show only IN logs.</span>
-              <span><strong className="text-red-600">● OUT fields</strong> show only OUT logs.</span>
-              <span>The crossed-circle button excludes a slot; the restore button returns it to automatic mapping.</span>
-              <span>To show a first-half day, exclude <strong>In 2</strong> and <strong>Out 2</strong>; for a second-half day, exclude <strong>Check-in</strong> and <strong>Out 1</strong>. This changes slot mapping, not leave approval.</span>
-              {needsReviewOnly && <span>Export still includes all records in the selected date range, not only review rows.</span>}
-            </div>
+      {!loading && (
+        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Required hours</p>
+            <p className="mt-1 font-mono text-xl font-bold text-slate-900">{minutesLabel(requiredMinutes)}</p>
           </div>
-
-          {rangeError ? (
-            <div className="card p-6 text-sm text-slate-600">Choose a valid From and To range to display attendance.</div>
-          ) : loading ? (
-            <div className="card"><LoadingScreen message="Loading formatted attendance..." /></div>
-          ) : rows.length === 0 ? (
-            <div className="card">
-              <EmptyState
-                title={needsReviewOnly ? 'No records need review' : 'No formatted attendance rows'}
-                message={needsReviewOnly
-                  ? 'No incomplete attendance days were found for the selected filters. Select Show all records to see complete days.'
-                  : 'This table is built from saved attendance punches, not the employee directory. Imported employees without punches, or punches outside this selected date range, will not appear. Choose the correct dates, or open Punch Details to view all saved punches.'}
-              />
-            </div>
-          ) : (
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-              <div className="overflow-x-auto">
-                <table className="min-w-[2140px] w-full border-collapse">
-                  <thead>
-                    <tr>
-                      {SORTABLE_COLUMNS.slice(0, 4).map(([field, label]) => (
-                        <TableHead
-                          key={field}
-                          field={field}
-                          label={label}
-                          sort={sort}
-                          onSort={toggleSort}
-                          className={field === 'employee' ? 'sticky left-0 z-20 min-w-[230px] !bg-slate-50/95 backdrop-blur-xl shadow-[8px_0_18px_-16px_rgba(15,23,42,0.8)]' : ''}
-                        />
-                      ))}
-                      {SORTABLE_COLUMNS.slice(4).map(([field, label]) => (
-                        <TableHead key={field} field={field} label={label} sort={sort} onSort={toggleSort} />
-                      ))}
-                      <th className="border-b border-slate-200 bg-slate-50 px-3 py-3 text-right text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500">ACTIONS</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((record) => {
-                      const rowKey = `${record.employee_id}|${record.date}`;
-                      const saving = savingRow === rowKey;
-                      const rowTone = record.needs_review
-                        ? 'bg-amber-100/70'
-                        : record.in_progress
-                          ? 'bg-sky-50/70'
-                          : record.selection_manual
-                            ? 'bg-indigo-50/60'
-                            : 'bg-white';
-                      const employeeStickyTone = record.needs_review
-                        ? 'bg-amber-50/95'
-                        : record.in_progress
-                          ? 'bg-sky-50/95'
-                          : record.selection_manual
-                            ? 'bg-indigo-50/95'
-                            : 'bg-white/95';
-
-                      return (
-                        <tr key={rowKey} className={`${rowTone} hover:bg-blue-50/40`}>
-                          <td className={`sticky left-0 z-10 border-b border-r border-slate-200 ${employeeStickyTone} px-4 py-3 backdrop-blur-xl shadow-[8px_0_18px_-16px_rgba(15,23,42,0.8)]`}>
-                            <div className="flex items-center gap-3">
-                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-600">
-                                {(record.employee_name || '?')[0]?.toUpperCase()}
-                              </div>
-                              <div className="min-w-0">
-                                <p className="truncate text-sm font-semibold text-slate-900">{record.employee_name}</p>
-                                <p className="mt-0.5 font-mono text-[10px] text-slate-400">
-                                  ID {record.emp_code}{record.department_name ? <span className="font-sans"> · {record.department_name}</span> : null}
-                                </p>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="border-b border-r border-slate-200 px-3 py-3 text-center">
-                            <p className="font-mono text-xs font-semibold text-slate-700">{isoToDisplay(record.date)}</p>
-                            <span className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                              record.needs_review ? 'bg-amber-50 text-amber-700' : record.in_progress ? 'bg-sky-100 text-sky-800' : 'bg-blue-50 text-blue-700'
-                            }`}>
-                              {record.selection_note}
-                            </span>
-                            {record.regular_evidence && (
-                              <p className="mt-1 text-[10px] text-slate-600" title="Paired time from the original regular punches, before manual slot selection or policy adjustments. Uncertain sequences may only have partial paired time.">
-                                Raw paired: {record.regular_evidence.paired_seconds == null ? '—' : Math.floor(record.regular_evidence.paired_seconds / 3600) + 'h ' + String(Math.floor(record.regular_evidence.paired_seconds / 60) % 60).padStart(2, '0') + 'm'}
-                                {record.regular_evidence.state === 'needs_review' && <span className="block text-amber-700">Evidence needs review</span>}
-                              </p>
-                            )}
-                            {(Number(record.punch_count || 0) > 4 || (record.anomalies || []).length > 0) && (
-                              <button
-                                type="button"
-                                onClick={() => setTimelineRow(record)}
-                                className="mt-1 inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 hover:bg-amber-100"
-                              >
-                                {Number(record.punch_count || 0) > 4
-                                  ? `${record.punch_count} punches (+${record.punch_count - 4})`
-                                  : record.anomalies[0]?.label}
-                              </button>
-                            )}
-                          </td>
-                          <td className="border-b border-r border-slate-200 px-3 py-3 text-center font-mono text-xs font-semibold text-slate-700">{record.date_bs}</td>
-                          <td className="border-b border-r border-slate-200 px-3 py-3 text-center text-xs text-slate-600">{record.day}</td>
-
-                          {['check_in', 'out1', 'in2', 'out2'].map((slot) => (
-                            <td key={slot} className="border-b border-r border-slate-200 px-2 py-2 text-center">
-                              <SlotTimeInput
-                                record={record}
-                                slot={slot}
-                                saving={saving}
-                                onSaveTime={(changedSlot, time, recordId) => saveDirectSlotTime(record, changedSlot, time, recordId)}
-                                onToggleUnused={(changedSlot, isUnused) => toggleUnusedSlot(record, changedSlot, isUnused)}
-                              />
-                            </td>
-                          ))}
-
-                          {[
-                            ['d1', record.d1],
-                            ['d2', record.d2],
-                            ['d3', record.d3],
-                            ['e', record.e],
-                            ['working_hour_excl', record.working_hour_excl],
-                            ['working_hour_incl', record.working_hour_incl],
-                            ['total_diff', record.total_diff],
-                          ].map(([key, value]) => (
-                            <td key={key} className={`border-b border-r border-slate-200 px-3 py-3 text-center font-mono text-xs font-bold ${record.incomplete ? 'text-slate-400' : signedTone(value)}`}>
-                              {record.incomplete ? '—' : (value || '—')}
-                            </td>
-                          ))}
-
-                          <td className="border-b border-slate-200 px-3 py-3 text-right">
-                            <Button size="xs" variant="secondary" onClick={() => setManageRow(record)}>
-                              Manage
-                            </Button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                  <tfoot>
-                    <tr className="bg-slate-900 text-white">
-                      <td colSpan="8" className="px-4 py-3 text-sm font-bold">TOTAL</td>
-                      {[total.d1, total.d2, total.d3, total.e, total.working_hour_excl, total.working_hour_incl, total.total_diff].map((value, index) => (
-                        <td key={index} className={`border-l border-slate-700 px-3 py-3 text-center font-mono text-xs font-bold ${signedTone(value).replace('text-slate-400', 'text-slate-200')}`}>
-                          {value || '—'}
-                        </td>
-                      ))}
-                      <td />
-                    </tr>
-                  </tfoot>
-                </table>
-              </div>
-            </div>
-          )}
-        </>
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Worked hours</p>
+            <p className="mt-1 font-mono text-xl font-bold text-slate-900">{total.working_hour_excl || '0h 00m'}</p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Total difference</p>
+            <p className={'mt-1 font-mono text-xl font-bold ' + (String(total.total_diff || '').startsWith('-') ? 'text-red-600' : 'text-emerald-700')}>
+              {total.total_diff || '0h 00m'}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Needs fix</p>
+            <p className="mt-1 font-mono text-xl font-bold text-amber-700">{summary.needs_review_records || 0}</p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">In progress</p>
+            <p className="mt-1 font-mono text-xl font-bold text-sky-700">{summary.in_progress_records || 0}</p>
+          </div>
+        </section>
       )}
 
-      {tableTab === 'exceptions' && (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-          <p className="border-b border-slate-100 px-5 py-3 text-xs text-slate-600">
-            Device status is the original K40 punch state saved during import (0 = Check In, 1 = Check Out).
-            An anomaly means the stored punch differs from the table’s expected sequence;
-            it does not prove a user pressed the wrong button.
-            If the K40 state was Check Out but the stored type is Check In, report a mapping discrepancy.
-          </p>
-          {exceptions.length === 0 ? (
-            <EmptyState title="No attendance anomalies" message="The automatic four-slot mapping found no anomalies in this range." />
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="table min-w-[900px]">
-                <thead>
-                  <tr>
-                    <th className="th">Date</th>
-                    <th className="th">Employee</th>
-                    <th className="th">Time</th>
-                    <th className="th">Stored Type</th>
-                    <th className="th">K40 Raw State</th>
-                    <th className="th">Slot</th>
-                    <th className="th">Reason</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {exceptions.map((exception, index) => (
-                    <tr key={`${exception.employee_id}-${exception.date}-${exception.timestamp}-${index}`} className="tr-hover">
-                      <td className="td font-mono text-xs">{exception.date}<span className="block text-[10px] text-slate-400">{exception.date_bs}</span></td>
-                      <td className="td"><span className="font-medium text-slate-800">{exception.employee_name}</span><span className="ml-2 font-mono text-[10px] text-slate-400">{exception.emp_code}</span></td>
-                      <td className="td font-mono text-xs">{timeInput(exception.timestamp) || '—'}</td>
-                      <td className="td text-xs">{exception.type || '—'}</td>
-                      <td className="td text-xs">
-                        {exception.device_raw_state === null || exception.device_raw_state === undefined
-                          ? 'Not available'
-                          : `${exception.device_raw_state} · ${K40_STATUS_LABELS[Number(exception.device_raw_state)] || 'Unknown'}`}
-                      </td>
-                      <td className="td font-mono text-xs">{exception.slot || '—'}</td>
-                      <td className="td text-sm text-slate-600">{exception.reason}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+      <section className="rounded-xl border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Attendance timeline</h3>
+            <p className="mt-0.5 text-xs text-slate-500">Every saved IN and OUT is shown in time order. Red means IN; blue means OUT.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 text-xs text-slate-600"><span className="h-2.5 w-2.5 rounded-full bg-red-500" /> IN</span>
+            <span className="inline-flex items-center gap-1 text-xs text-slate-600"><span className="h-2.5 w-2.5 rounded-full bg-blue-500" /> OUT</span>
+            <button
+              type="button"
+              aria-pressed={needsFixOnly}
+              onClick={() => setNeedsFixOnly((value) => !value)}
+              className={'rounded-lg border px-3 py-1.5 text-xs font-semibold ' + (needsFixOnly ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50')}
+            >
+              {needsFixOnly ? 'Show all days' : 'Needs fix only (' + (summary.needs_review_records || 0) + ')'}
+            </button>
+          </div>
         </div>
+
+        {loading ? (
+          <div className="p-6"><LoadingScreen message="Loading attendance records..." /></div>
+        ) : rangeError ? (
+          <div className="p-6 text-sm text-slate-600">Choose a valid date range to display attendance.</div>
+        ) : visibleRows.length === 0 ? (
+          <div className="p-6">
+            <EmptyState
+              title={needsFixOnly ? 'No days need fixing' : 'No attendance punches in this range'}
+              message={needsFixOnly ? 'All visible attendance days are currently valid.' : 'No saved punches match these dates and filters.'}
+            />
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {visibleRows.map((record) => (
+              <article key={String(record.employee_id) + '|' + record.date} className="p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-bold text-slate-600">
+                      {(record.employee_name || '?').slice(0, 1).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-slate-900">{record.employee_name}</p>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        ID {record.emp_code} · {isoToDisplay(record.date)} · {record.day}
+                        {record.department_name ? ' · ' + record.department_name : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={'rounded-full border px-2.5 py-1 text-[11px] font-bold ' + statusStyle(record)}>
+                      {record.selection_note || 'OK'}
+                    </span>
+                    <Button size="xs" variant="secondary" onClick={() => {
+                      setManageRow(record);
+                      setDayType(record.day_status_correction || '');
+                      setDayTypeNote(record.day_status_note || '');
+                      setEditingPunch(null);
+                    }}>Manage day</Button>
+                  </div>
+                </div>
+
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  <div className="rounded-lg bg-slate-50 px-3 py-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Worked</p>
+                    <p className="mt-1 font-mono text-sm font-bold text-slate-900">{record.workday?.workedLabel || '—'}</p>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 px-3 py-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Required</p>
+                    <p className="mt-1 font-mono text-sm font-bold text-slate-900">{record.workday?.requiredLabel || '—'}</p>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 px-3 py-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Difference</p>
+                    <p className={'mt-1 font-mono text-sm font-bold ' + (String(record.workday?.differenceLabel || '').startsWith('-') ? 'text-red-600' : 'text-emerald-700')}>
+                      {record.workday?.differenceLabel || '—'}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 px-3 py-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Punches</p>
+                    <p className="mt-1 font-mono text-sm font-bold text-slate-900">{record.punch_count || record.punches?.length || 0}</p>
+                  </div>
+                </div>
+
+                <div className="relative mt-5 overflow-x-auto pb-1">
+                  <div className="absolute left-5 right-5 top-5 h-px bg-slate-200" />
+                  <div className="relative flex min-w-max flex-wrap items-start gap-x-3 gap-y-3">
+                    {(record.punches || []).map((punch) => (
+                      <button
+                        key={punch.id}
+                        type="button"
+                        onClick={() => {
+                          setManageRow(record);
+                          setDayType(record.day_status_correction || '');
+                          setDayTypeNote(record.day_status_note || '');
+                          startPunchEdit(punch, record);
+                        }}
+                        title={punch.ignored ? (punch.ignored_reason || 'Ignored consecutive double press') : (punch.source || 'Attendance punch')}
+                        className={'relative z-10 flex min-w-[76px] flex-col items-center rounded-lg border px-2 py-2 text-center transition hover:shadow-sm ' + (punch.ignored ? 'border-slate-200 bg-slate-50 text-slate-500 opacity-75' : 'border-slate-100 bg-white text-slate-700')}
+                      >
+                        <span className={'flex h-7 w-7 items-center justify-center rounded-full border-2 text-[10px] font-black ' + punchTone(punch)}>
+                          {punch.ignored ? '×' : '●'}
+                        </span>
+                        <span className={'mt-1 text-[10px] font-extrabold ' + (punch.ignored ? 'text-slate-500' : punch.check_type === 'check_in' ? 'text-red-700' : 'text-blue-700')}>
+                          {punch.check_type === 'check_in' ? 'IN' : 'OUT'}
+                        </span>
+                        <span className="mt-0.5 font-mono text-xs font-semibold">{punch.time || timeInput(punch.check_time)}</span>
+                        {punch.ignored && <span className="mt-0.5 text-[9px] font-semibold">Ignored</span>}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+                  <span>Late: <strong className="font-mono text-slate-800">{record.workday?.lateMinutes == null ? '—' : minutesLabel(-record.workday.lateMinutes)}</strong></span>
+                  <span>Break beyond lunch: <strong className="font-mono text-slate-800">{record.workday?.excessAwayMinutes == null ? '—' : minutesLabel(-record.workday.excessAwayMinutes)}</strong></span>
+                  <span>Early leaving: <strong className="font-mono text-slate-800">{record.workday?.earlyMinutes == null ? '—' : minutesLabel(-record.workday.earlyMinutes)}</strong></span>
+                  <span>Free lunch used: <strong className="font-mono text-slate-800">{record.workday?.freeLunchMinutes == null ? '—' : minutesLabel(record.workday.freeLunchMinutes)}</strong></span>
+                </div>
+
+                {record.needs_review && record.workday?.errors?.length > 0 && (
+                  <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5">
+                    <p className="text-xs font-bold text-amber-900">This day is excluded from working-hour totals until corrected.</p>
+                    <ul className="mt-1 space-y-1 text-xs text-amber-800">
+                      {record.workday.errors.map((error, index) => <li key={index}>• {error}</li>)}
+                    </ul>
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+        {!loading && employeesWithoutPunches.length > 0 && (
+          <div className="border-t border-slate-100 bg-slate-50 px-4 py-3 text-xs text-slate-600">
+            {employeesWithoutPunches.length} employee(s) have no saved punches in this range. They are not silently included as zero-hour attendance days.
+          </div>
+        )}
+      </section>
+
+      {exceptions.length > 0 && (
+        <section className="rounded-xl border border-amber-200 bg-white">
+          <div className="border-b border-amber-100 px-4 py-3">
+            <h3 className="text-sm font-bold text-slate-900">Attendance issues ({exceptions.length})</h3>
+            <p className="mt-0.5 text-xs text-slate-500">Review the original punch sequence and correct it with an audit reason.</p>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {exceptions.map((item, index) => (
+              <div key={String(item.employee_id) + '|' + item.date + '|' + index} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+                <div>
+                  <p className="text-sm font-semibold text-slate-800">{item.employee_name} <span className="font-mono text-xs text-slate-500">({item.emp_code})</span></p>
+                  <p className="mt-0.5 text-xs text-slate-500">{isoToDisplay(item.date)}{item.timestamp ? ' · ' + timeInput(item.timestamp) : ''}</p>
+                  <p className="mt-1 text-sm text-amber-800">{item.reason}</p>
+                </div>
+                <span className="rounded-full bg-amber-50 px-2 py-1 text-[10px] font-bold uppercase text-amber-800">Needs fix</span>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       <Modal
-        open={!!manageRow && !addModal.open}
-        title="Manage attendance punches"
-        subtitle={manageRow ? `${manageRow.employee_name} · ${manageRow.emp_code} · ${manageRow.date}` : ''}
+        open={!!manageRow && !addOpen}
+        title="Manage attendance day"
+        subtitle={manageRow ? manageRow.employee_name + ' · ' + manageRow.emp_code + ' · ' + isoToDisplay(manageRow.date) : ''}
         onClose={() => {
-          if (!savingPunch) {
+          if (!savingPunch && !savingDayType) {
             setManageRow(null);
             setEditingPunch(null);
           }
         }}
-        width="max-w-3xl"
+        width="max-w-4xl"
       >
         {manageRow && (
           <div className="space-y-5">
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-slate-500">Edit an existing time/type or manually add a time the device missed.</p>
-              <Button size="sm" onClick={() => {
-                 setEditingPunch(null);
-                 openAddPunch(manageRow);
-               }}>+ Add Manual Time</Button>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold text-slate-900">Original punch events</p>
+                <p className="mt-0.5 text-xs text-slate-500">Add a missed punch or edit the original time/type. Every change requires an audit reason.</p>
+              </div>
+              <Button size="sm" onClick={() => openAddPunch(manageRow)}>+ Add missed punch</Button>
+            </div>
+            <div className="space-y-2">
+              {(manageRow.punches || []).map((punch) => (
+                <div key={punch.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5">
+                  <div className="flex items-center gap-3">
+                    <span className={'flex h-8 w-8 items-center justify-center rounded-full text-[10px] font-black ' + (punch.ignored ? 'bg-slate-100 text-slate-500' : punch.check_type === 'check_in' ? 'bg-red-100 text-red-700' : 'bg-blue-100 text-blue-700')}>
+                      {punch.ignored ? '×' : punch.check_type === 'check_in' ? 'IN' : 'OUT'}
+                    </span>
+                    <div>
+                      <p className="font-mono text-sm font-semibold text-slate-900">{punch.time || timeInput(punch.check_time)}</p>
+                      <p className="text-[11px] text-slate-500">{punch.source || 'device'} · {punch.verification_type || 'Unverified'}{punch.ignored ? ' · ignored double press' : ''}</p>
+                    </div>
+                  </div>
+                  <Button size="xs" variant="secondary" onClick={() => startPunchEdit(punch, manageRow)}>Edit punch</Button>
+                </div>
+              ))}
+              {(manageRow.punches || []).length === 0 && <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">No punches exist for this day.</p>}
             </div>
 
-            <div className="overflow-hidden rounded-xl border border-slate-200">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th className="th">Time</th>
-                    <th className="th">Type</th>
-                    <th className="th">Source</th>
-                    <th className="th">Notes</th>
-                    <th className="th text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(manageRow.punches || []).map((punch) => (
-                    <tr key={punch.id} className="tr-hover">
-                      <td className="td font-mono text-xs">{punch.time}</td>
-                      <td className="td"><span className={punch.check_type === 'check_in' ? 'badge-green' : 'badge-blue'}>{punch.check_type === 'check_in' ? 'Check In' : 'Check Out'}</span></td>
-                      <td className="td text-xs text-slate-500">{punch.verification_type} · {punch.source}</td>
-                      <td className="td text-xs text-slate-500">{punch.notes || '—'}</td>
-                      <td className="td text-right"><Button size="xs" variant="secondary" onClick={() => startPunchEdit(punch)}>Edit</Button></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <form onSubmit={saveDayType} className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div>
+                <h4 className="text-sm font-bold text-slate-900">HR day-status override</h4>
+                <p className="mt-0.5 text-xs text-slate-500">Use this for an approved half day, leave, absent day or credited official duty. A reason is saved in the audit history.</p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Select label="Day type" value={dayType} onChange={(event) => setDayType(event.target.value)}>
+                  <option value="">Automatic from punches</option>
+                  <option value="present">Full day</option>
+                  <option value="half_day">Half day</option>
+                  <option value="absent">Absent</option>
+                  <option value="leave">Leave</option>
+                  <option value="official_duty">Official duty</option>
+                  <option value="work_from_home">Work from home</option>
+                  <option value="training">Training</option>
+                  <option value="business_trip">Business trip</option>
+                </Select>
+                <Input
+                  label="Correction reason *"
+                  value={dayTypeNote}
+                  onChange={(event) => setDayTypeNote(event.target.value)}
+                  placeholder="Approved half day / HR correction reason"
+                  required
+                />
+              </div>
+              <div className="flex justify-end">
+                <Button size="sm" type="submit" loading={savingDayType}>Save day status</Button>
+              </div>
+            </form>
 
             {editingPunch && (
-              <form onSubmit={savePunchEdit} className="space-y-4 rounded-xl border border-blue-100 bg-blue-50/50 p-4">
+              <form onSubmit={savePunchEdit} className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/40 p-4">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-semibold text-slate-900">Correct punch #{editingPunch.id}</h4>
-                  <button type="button" onClick={() => setEditingPunch(null)} className="text-xs font-medium text-slate-500 hover:text-slate-800">Close editor</button>
+                  <h4 className="text-sm font-bold text-slate-900">Correct punch #{editingPunch.id}</h4>
+                  <button type="button" onClick={() => setEditingPunch(null)} className="text-xs font-semibold text-slate-500 hover:text-slate-800">Close</button>
                 </div>
-                <div className="grid gap-4 sm:grid-cols-3">
-                  <RecordDateField
-                    label="Date"
-                    value={editForm.date}
-                    onChange={(value) => setEditForm((current) => ({ ...current, date: value }))}
-                    required
-                  />
-                  <Input
-                    label="Time *"
-                    type="time"
-                    value={editForm.time}
-                    onChange={(event) => setEditForm((current) => ({ ...current, time: event.target.value }))}
-                    required
-                  />
-                  <Select
-                    label="Punch type *"
-                    value={editForm.check_type}
-                    onChange={(event) => setEditForm((current) => ({ ...current, check_type: event.target.value }))}
-                  >
-                    <option value="check_in">Check In</option>
-                    <option value="check_out">Check Out</option>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <RecordDateField label="Date" value={editForm.date} onChange={(value) => setEditForm((current) => ({ ...current, date: value }))} required />
+                  <Input label="Time *" type="time" value={editForm.time} onChange={(event) => setEditForm((current) => ({ ...current, time: event.target.value }))} required />
+                  <Select label="Punch type *" value={editForm.check_type} onChange={(event) => setEditForm((current) => ({ ...current, check_type: event.target.value }))}>
+                    <option value="check_in">IN · Check in</option>
+                    <option value="check_out">OUT · Check out</option>
                   </Select>
                 </div>
-                <Textarea
-                  label="Notes"
-                  rows={2}
-                  value={editForm.notes}
-                  onChange={(event) => setEditForm((current) => ({ ...current, notes: event.target.value }))}
-                />
-                <Input
-                  label="Reason for correction *"
-                  required
-                  value={editReason}
-                  onChange={(event) => setEditReason(event.target.value)}
-                  placeholder="Explain why this saved K40 punch must be corrected"
-                />
-                <div className="flex flex-wrap items-end justify-between gap-3 border-t border-blue-100 pt-3">
-                  <p className="text-xs text-slate-500">
-                    Original K40 evidence remains in the raw device-event log; this correction is audit-logged.
-                  </p>
+                <Textarea label="Notes" rows={2} value={editForm.notes} onChange={(event) => setEditForm((current) => ({ ...current, notes: event.target.value }))} />
+                <Input label="Reason for correction *" value={editReason} onChange={(event) => setEditReason(event.target.value)} placeholder="Explain why this original punch is being corrected" required />
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-blue-100 pt-3">
+                  <p className="text-[11px] text-slate-500">The original K40 event remains preserved in the raw device-event log.</p>
                   <div className="flex gap-2">
-                    <Button type="button" variant="danger" onClick={() => { setDeleteReason(''); setConfirmPunchDeletion(true); }} disabled={savingPunch}>Delete Punch</Button>
-                    <Button type="submit" loading={savingPunch}>Save Correction</Button>
+                    <Button type="button" size="sm" variant="danger" onClick={() => { setDeleteReason(''); setConfirmPunchDeletion(true); }} disabled={savingPunch}>Delete</Button>
+                    <Button type="submit" size="sm" loading={savingPunch}>Save correction</Button>
                   </div>
                 </div>
               </form>
@@ -1073,23 +722,10 @@ export default function FormattedAttendanceTable({
         )}
       </Modal>
 
-      <DayPunchTimelineDrawer
-        record={timelineRow}
-        onClose={() => setTimelineRow(null)}
-        onAddPunch={(row) => {
-          setTimelineRow(null);
-          openAddPunch(row, null);
-        }}
-        onEditPunch={(punch, row) => {
-          setTimelineRow(null);
-          startPunchEdit(punch, row);
-        }}
-      />
-
       <ConfirmDialog
         open={confirmPunchDeletion}
-        title={`Delete attendance punch #${editingPunch?.id || ''}?`}
-        message="This will remove the stored attendance punch and recalculate attendance. Enter the exact reason for this irreversible change."
+        title={'Delete attendance punch #' + (editingPunch?.id || '') + '?'}
+        message="This removes the stored attendance record and recalculates the day. The raw device event remains available. Enter the exact reason for this change."
         confirmLabel="Delete punch"
         confirmColor="red"
         inputRequired
@@ -1102,71 +738,32 @@ export default function FormattedAttendanceTable({
       />
 
       <Modal
-        open={addModal.open}
-        title="Add manual attendance time"
-        subtitle={addModal.row ? `${addModal.row.employee_name} · ${addModal.row.date}` : 'Create a punch that was not logged by the device'}
-        onClose={() => !savingPunch && setAddModal({ open: false, row: null, slot: null })}
+        open={addOpen}
+        title="Add missed attendance punch"
+        subtitle={addForm.date ? isoToDisplay(addForm.date) : 'Manual attendance entry'}
+        onClose={() => !savingPunch && setAddOpen(false)}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setAddModal({ open: false, row: null, slot: null })} disabled={savingPunch}>Cancel</Button>
-            <Button type="submit" form="formattedAddPunch" loading={savingPunch}>Add Time</Button>
+            <Button variant="secondary" onClick={() => setAddOpen(false)} disabled={savingPunch}>Cancel</Button>
+            <Button type="submit" form="attendanceAddPunch" loading={savingPunch}>Add punch</Button>
           </>
         }
       >
-        <form id="formattedAddPunch" onSubmit={addPunch} className="space-y-4">
-          <Select
-            label="Employee *"
-            value={addForm.employee_id}
-            onChange={(event) => setAddForm((current) => ({ ...current, employee_id: event.target.value }))}
-            disabled={!!addModal.row}
-            required
-          >
+        <form id="attendanceAddPunch" onSubmit={addPunch} className="space-y-3">
+          <Select label="Employee *" value={addForm.employee_id} onChange={(event) => setAddForm((current) => ({ ...current, employee_id: event.target.value }))} disabled={!!manageRow} required>
             <option value="">Select employee</option>
-            {sortedEmployees.map((employee) => (
-              <option key={employee.id} value={employee.id}>
-                {employee.first_name} {employee.last_name} ({employee.employee_id})
-              </option>
-            ))}
+            {sortedEmployees.map((employee) => <option key={employee.id} value={employee.id}>{employee.first_name} {employee.last_name} ({employee.employee_id})</option>)}
           </Select>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <RecordDateField
-              label="Date"
-              value={addForm.date}
-              onChange={(value) => setAddForm((current) => ({ ...current, date: value }))}
-              disabled={!!addModal.row}
-              required
-            />
-            <Input
-              label="Time *"
-              type="time"
-              value={addForm.time}
-              onChange={(event) => setAddForm((current) => ({ ...current, time: event.target.value }))}
-              required
-            />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <RecordDateField label="Date" value={addForm.date} onChange={(value) => setAddForm((current) => ({ ...current, date: value }))} disabled={!!manageRow} required />
+            <Input label="Time *" type="time" value={addForm.time} onChange={(event) => setAddForm((current) => ({ ...current, time: event.target.value }))} required />
           </div>
-          <Select
-            label="Punch type *"
-            value={addForm.check_type}
-            onChange={(event) => setAddForm((current) => ({ ...current, check_type: event.target.value }))}
-            disabled={!!addModal.slot}
-          >
-            <option value="check_in">Check In</option>
-            <option value="check_out">Check Out</option>
+          <Select label="Punch type *" value={addForm.check_type} onChange={(event) => setAddForm((current) => ({ ...current, check_type: event.target.value }))}>
+            <option value="check_in">IN · Check in</option>
+            <option value="check_out">OUT · Check out</option>
           </Select>
-          <Textarea
-            label="Notes (optional)"
-            rows={3}
-            value={addForm.notes}
-            onChange={(event) => setAddForm((current) => ({ ...current, notes: event.target.value }))}
-            placeholder="Optional note"
-          />
-          <Input
-            label="Audit reason *"
-            required
-            value={addForm.override_reason}
-            onChange={(event) => setAddForm((current) => ({ ...current, override_reason: event.target.value }))}
-            placeholder="Why is this missing punch being added?"
-          />
+          <Textarea label="Notes (optional)" rows={2} value={addForm.notes} onChange={(event) => setAddForm((current) => ({ ...current, notes: event.target.value }))} />
+          <Input label="Audit reason *" value={addForm.override_reason} onChange={(event) => setAddForm((current) => ({ ...current, override_reason: event.target.value }))} placeholder="Why was this punch missed?" required />
         </form>
       </Modal>
     </div>
