@@ -37,7 +37,7 @@ test('Attendance Table has immediately applied date, department and employee fil
   assert.match(attendanceTable, /value=\{filters\.to\} onChange=\{\(value\) => updateRange\('to', value\)\}/);
   assert.match(attendanceTable, /employeeId: event\.target\.value/);
   assert.match(attendanceTable, /departmentId: event\.target\.value/);
-  assert.match(attendanceTable, /\[filters, sort, toast\]/);
+  assert.match(attendanceTable, /\[filters, toast\]/);
   assert.match(attendanceTable, /onDateRangeChange\?\.\(next\.from, next\.to\)/);
 });
 
