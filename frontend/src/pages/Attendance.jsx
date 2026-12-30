@@ -16,7 +16,8 @@ import { LoadingScreen } from '../components/ui/Spinner';
 import { useToast } from '../context/ToastContext';
 import FormattedAttendanceTable from '../features/attendance/FormattedAttendanceTable';
 import AttendanceHistoryPanel from '../features/attendance/AttendanceHistoryPanel';
-import { getSocket } from '../services/socket';
+import { getSocket, POLLING_MODE } from '../services/socket';
+import { useAutoRefresh } from '../hooks/useAutoRefresh';
 import { attendanceSourceLabel, attendanceRangeError } from '../utils/recordsPresentation';
 import { downloadExcelResponse, excelExportError } from '../utils/downloadExcel';
 import { punchSnapshot } from '../utils/editSnapshots';
@@ -341,6 +342,15 @@ export default function Attendance() {
       socket.off('device:user-unmapped', handleEmployeeMapping);
     };
   }, []);
+  useAutoRefresh(() => {
+    if (recordView === 'day') return loadDailySummary();
+    if (recordView === 'formatted') {
+      setFormattedRefreshToken((token) => token + 1);
+      return Promise.resolve(true);
+    }
+    return loadRecords();
+  }, 60000);
+
   useEffect(() => { setSelected(new Set()); }, [customFrom, customTo, filterDept, filterEmp, recordPage]);
   useEffect(() => {
     if (settings) {
@@ -796,7 +806,7 @@ export default function Attendance() {
               </button>
             </div>
             <span role="status" aria-live="polite" className="shrink-0 text-xs font-medium text-slate-500">
-              {liveConnected ? '● Live updates connected' : '○ Live updates unavailable · use Refresh'}
+              {POLLING_MODE ? '● Auto-refresh enabled · every 60 seconds' : liveConnected ? '● Live updates connected' : '○ Live updates unavailable · use Refresh'}
             </span>
             </div>
             <p className="w-full max-w-3xl text-xs leading-5 text-slate-500">

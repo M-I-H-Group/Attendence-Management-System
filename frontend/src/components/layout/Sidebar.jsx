@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { NavLink } from 'react-router-dom';
 
@@ -45,17 +45,28 @@ const navItems = [
 
 export default function Sidebar({ isOpen, onClose }) {
   const reduceMotion = useReducedMotion();
+  const asideRef = useRef(null);
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches
   );
 
   useEffect(() => {
     const media = window.matchMedia('(min-width: 1024px)');
-    const handleChange = (event) => setIsDesktop(event.matches);
+    const handleChange = (event) => {
+      if (!event.matches && !isOpen && asideRef.current?.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+      setIsDesktop(event.matches);
+    };
     setIsDesktop(media.matches);
     media.addEventListener('change', handleChange);
     return () => media.removeEventListener('change', handleChange);
-  }, []);
+  }, [isOpen]);
+
+  const closeSidebar = () => {
+    if (asideRef.current?.contains(document.activeElement)) document.activeElement.blur();
+    onClose();
+  };
 
   const mobileDrawerHidden = !isDesktop && !isOpen;
 
@@ -66,7 +77,7 @@ export default function Sidebar({ isOpen, onClose }) {
           <motion.button
             type="button"
             className="fixed inset-0 z-40 cursor-default bg-slate-950/35 lg:hidden"
-            onClick={onClose}
+            onClick={closeSidebar}
             aria-label="Close navigation"
             initial={reduceMotion ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -76,8 +87,8 @@ export default function Sidebar({ isOpen, onClose }) {
       </AnimatePresence>
 
       <aside
+        ref={asideRef}
         className={`fixed inset-y-0 left-0 z-50 flex h-screen w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 ${isOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}
-        aria-hidden={mobileDrawerHidden || undefined}
         inert={mobileDrawerHidden ? true : undefined}
       >
         <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 px-4">

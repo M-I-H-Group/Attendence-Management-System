@@ -9,6 +9,7 @@ import {
   YAxis,
 } from 'recharts';
 import api from '../services/api';
+import { useAutoRefresh } from '../hooks/useAutoRefresh';
 import { getSocket } from '../services/socket';
 import { useDateSystem } from '../context/DateSystemContext';
 import { todayLocal, toDateStrLocal } from '../utils/date';
@@ -162,6 +163,8 @@ export default function Dashboard() {
   useEffect(() => {
     loadDashboardData();
   }, [loadDashboardData]);
+
+  useAutoRefresh(loadDashboardData, 60000);
 
   useEffect(() => {
     const socket = getSocket();

@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { normalizeApiError } from '../lib/error-message';
 
 function isDesktopRuntime() {
   return typeof window !== 'undefined' && !!window.amsDesktop?.request;
@@ -56,6 +57,7 @@ const api = axios.create({
 api.interceptors.response.use(
   (response) => response,
   (error) => {
+    normalizeApiError(error);
     const requestUrl = String(error.config?.url || '');
     const isAuthRequest = requestUrl.startsWith('/auth/');
     if (error.response?.status === 401 && !isAuthRequest) {

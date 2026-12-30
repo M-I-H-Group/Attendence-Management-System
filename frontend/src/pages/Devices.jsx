@@ -6,6 +6,7 @@ import { adToBs, bsToAd } from '../utils/bikramSambat';
 import BsDatePicker from '../components/ui/BsDatePicker';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
 import { getSocket } from '../services/socket';
+import { useAutoRefresh } from '../hooks/useAutoRefresh';
 import Modal from '../components/ui/Modal';
 import Button from '../components/ui/Button';
 import PageHeader from '../components/ui/PageHeader';
@@ -187,6 +188,11 @@ export default function Devices() {
   useEffect(() => {
     if (feedRef.current) feedRef.current.scrollTop = 0;
   }, [liveFeed]);
+
+  useAutoRefresh(async () => {
+    if (deviceAccessMode !== 'local') return;
+    await Promise.all([loadDevices(), loadBridgeStatus()]);
+  }, 60000, deviceAccessMode === 'local');
 
   function openCreate() {
     setEditingId(null);

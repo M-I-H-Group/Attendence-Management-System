@@ -1,6 +1,7 @@
 import { io } from 'socket.io-client';
 
 let socket = null;
+export const POLLING_MODE = import.meta.env?.VITE_REALTIME === 'polling';
 let desktopBridgeReady = false;
 const desktopHandlers = new Map();
 
@@ -16,6 +17,28 @@ function emitDesktopEvent(event, data) {
       console.error('[Desktop Events] Handler failed:', error);
     }
   }
+}
+
+function createPollingSocket() {
+  const handlers = new Map();
+  return {
+    connected: false,
+    on(event, handler) {
+      if (!handlers.has(event)) handlers.set(event, new Set());
+      handlers.get(event).add(handler);
+      return this;
+    },
+    off(event, handler) {
+      const listeners = handlers.get(event);
+      if (!listeners) return this;
+      if (handler) listeners.delete(handler);
+      else listeners.clear();
+      if (listeners.size === 0) handlers.delete(event);
+      return this;
+    },
+    connect() { return this; },
+    disconnect() { return this; },
+  };
 }
 
 function createDesktopSocket() {
@@ -71,6 +94,11 @@ export function connectSocket() {
     if (!socket) socket = createDesktopSocket();
     socket.connect();
     ensureDesktopEventBridge();
+    return socket;
+  }
+
+  if (POLLING_MODE) {
+    if (!socket) socket = createPollingSocket();
     return socket;
   }
 
