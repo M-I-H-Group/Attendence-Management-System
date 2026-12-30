@@ -10,7 +10,7 @@ const { emitEvent } = require('../services/device/syncService');
 const { buildAttendanceSocketPayload } = require('../services/attendanceEventDto');
 const { syncEmployee } = require('../services/sandwichSync');
 const { parseId } = require('../utils/validate');
-const { assertPunchSnapshot, assertDaySnapshot, punchSnapshot, conflict } = require('../services/editPreconditions');
+const { assertPunchSnapshot, assertDaySnapshot, conflict } = require('../services/editPreconditions');
 const {
   isStrictDate,
   normalizeAttendanceCreatePayload,
