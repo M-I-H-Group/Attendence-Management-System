@@ -14,13 +14,10 @@ function getZIndex(source, name, expression) {
   return Number(match[1]);
 }
 
-test('sticky employee names never paint over the dashboard navbar', () => {
-  const navbar = getZIndex(topbar, 'topbar', /<header className="sticky top-0 z-(\d+)/);
-  const heading = getZIndex(formatted, 'employee column heading', /'sticky left-0 z-(\d+) min-w-\[230px\]/);
-  const cells = getZIndex(formatted, 'employee data cells', /`sticky left-0 z-(\d+) border-b border-r/);
-  assert.ok(navbar > heading, 'Navbar must be above sticky employee heading');
-  assert.ok(navbar > cells, 'Navbar must be above sticky employee names');
-  assert.ok(heading > cells, 'Employee heading must appear above the names during table scroll');
+test('records timeline does not create sticky table columns above the dashboard navbar', () => {
+  assert.match(topbar, /<header className="sticky top-0 z-\\d+/);
+  assert.doesNotMatch(formatted, /sticky left-0 z-\\d+/);
+  assert.doesNotMatch(formatted, /<table|<Table/);
   assert.match(formatted, /overflow-x-auto/);
 });
 
