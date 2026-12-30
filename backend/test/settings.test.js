@@ -30,5 +30,6 @@ test('IANA timezone offsets respect daylight saving time', () => {
 test('settings metadata hides controls that have no implementation', () => {
   assert.equal(Object.hasOwn(SETTINGS_META, 'require_leave_approval'), false);
   assert.equal(Object.hasOwn(SETTINGS_META, 'email_notifications_enabled'), false);
-  assert.equal(SETTINGS_GROUPS.some((group) => group.id === 'notification'), false);
+  assert.equal(Object.hasOwn(SETTINGS_META, 'notify_on_invalid_punch'), true);
+  assert.equal(SETTINGS_GROUPS.some((group) => group.id === 'notification'), true);
 });
