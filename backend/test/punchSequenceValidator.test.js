@@ -26,7 +26,7 @@ test('requires first IN and rejects two consecutive same-type punches', () => {
     date, ...now, doublePressWindowSeconds: 0,
   });
   assert.ok(firstOut.issues.some((issue) => issue.code === 'first_must_be_in'));
-  assert.ok(firstOut.issues.some((issue) => issue.code === 'must_alternate'));
+  assert.equal(firstOut.accepted.length, 2, 'OUT followed by IN alternates; only the first-OUT rule is violated.');
 });
 
 test('ignores an immediate repeated button press within two minutes', () => {
