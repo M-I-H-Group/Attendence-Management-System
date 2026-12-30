@@ -28,10 +28,11 @@ if (-not (Test-Path $EnvFile)) {
 }
 
 $frontendUrl = Get-DotEnvValue 'FRONTEND_URL'
-$authVerifyUrl = Get-DotEnvValue 'AMS_AUTH_VERIFY_URL'
-if ($frontendUrl -ne 'https://mih-ams-attendance.vercel.app' -or
-    $authVerifyUrl -ne 'https://mih-ams-attendance.vercel.app/api/auth/me') {
-  throw 'Set FRONTEND_URL and AMS_AUTH_VERIFY_URL in backend\.env to the exact values shown in backend\.env.office.example.'
+if ($frontendUrl -ne 'https://mih-ams-attendance.pages.dev') {
+  throw 'Set FRONTEND_URL in backend\.env to https://mih-ams-attendance.pages.dev.'
+}
+if (-not [string]::IsNullOrWhiteSpace((Get-DotEnvValue 'AMS_AUTH_VERIFY_URL'))) {
+  throw 'Remove AMS_AUTH_VERIFY_URL from backend\.env. The Cloudflare Pages setup uses the office SQLite login session.'
 }
 
 $nodeCommand = Get-Command node -ErrorAction SilentlyContinue
@@ -90,8 +91,15 @@ if ([string]::IsNullOrWhiteSpace($configuredDbPath)) {
 }
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $configuredDbPath) | Out-Null
 
+$adminPassword = Get-DotEnvValue 'AUTH_ADMIN_PASSWORD'
+if ($adminPassword.Length -lt 8) {
+  throw 'Set AUTH_ADMIN_PASSWORD (at least 8 characters) in backend\.env. Use the existing local admin password if the selected SQLite DB already has an admin account; otherwise this creates the first admin account.'
+}
+
 $env:AMS_DB_PATH = $configuredDbPath
 $env:PORT = '5001'
+$env:AMS_BIND_HOST = '127.0.0.1'
+$env:AMS_AUTH_VERIFY_URL = ''
 $env:AMS_BIND_HOST = '127.0.0.1'
 $env:DEVICE_TRANSPORT = 'direct'
 $env:AMS_DEFAULT_DEVICE_IP = '192.168.1.201'
@@ -160,10 +168,10 @@ try {
   Write-Host 'OFFICE API IS REACHABLE' -ForegroundColor Green
   Write-Host ('Backend URL: ' + $publicUrl) -ForegroundColor Cyan
   Write-Host ''
-  Write-Host 'Add this Vercel Production environment variable:'
+  Write-Host 'Add this Cloudflare Pages Production environment variable:'
   Write-Host ('AMS_BACKEND_URL=' + $publicUrl) -ForegroundColor Yellow
-  Write-Host 'Then redeploy mih-ams-attendance. Keep this PowerShell window open.'
-  Write-Host 'The Quick Tunnel address changes when restarted; use a Named Tunnel for a stable production hostname.'
+  Write-Host 'Then redeploy mih-ams-attendance on Cloudflare Pages. Keep this PowerShell window open.'
+  Write-Host 'Quick Tunnel URLs change after restart and are intended for testing. Use a Named Tunnel and a company domain on Cloudflare for a stable production hostname.'
   Write-Host ''
 
   while (-not $backendProcess.HasExited -and -not $tunnelProcess.HasExited) { Start-Sleep -Seconds 2 }
