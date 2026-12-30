@@ -26,6 +26,12 @@ function timeInput(value) {
   return match ? match[1] : '';
 }
 
+function dateTimeLocalInput(value) {
+  const text = String(value || '').replace(' ', 'T');
+  const match = text.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/);
+  return match ? match[1] : '';
+}
+
 function RecordDateField({ label, value, onChange, disabled = false, required = false }) {
   const { isBs } = useDateSystem();
   return (
@@ -106,6 +112,10 @@ export default function FormattedAttendanceTable({
   const [savingPunch, setSavingPunch] = useState(false);
   const [editingPunch, setEditingPunch] = useState(null);
   const [editReason, setEditReason] = useState('');
+  const [batchEditing, setBatchEditing] = useState(false);
+  const [batchDrafts, setBatchDrafts] = useState([]);
+  const [batchReason, setBatchReason] = useState('');
+  const [batchSaving, setBatchSaving] = useState(false);
   const [deleteReason, setDeleteReason] = useState('');
   const [confirmPunchDeletion, setConfirmPunchDeletion] = useState(false);
   const [savingDayType, setSavingDayType] = useState(false);
@@ -318,6 +328,79 @@ export default function FormattedAttendanceTable({
       toast.error(error.response?.data?.error || 'Could not delete attendance punch.');
     } finally {
       setSavingPunch(false);
+    }
+  }
+
+  function startBatchCorrection() {
+    if (!manageRow) return;
+    setEditingPunch(null);
+    setBatchDrafts((manageRow.punches || []).map((punch) => ({
+      id: Number(punch.id),
+      check_time: dateTimeLocalInput(punch.check_time),
+      check_type: punch.check_type,
+      notes: punch.notes || '',
+    })));
+    setBatchReason('');
+    setBatchEditing(true);
+  }
+
+  function addBatchDraft() {
+    setBatchDrafts((current) => [...current, {
+      id: null,
+      check_time: (manageRow?.date || filters.to) + 'T10:00',
+      check_type: current.length % 2 === 0 ? 'check_in' : 'check_out',
+      notes: '',
+    }]);
+  }
+
+  async function saveBatchCorrection(event) {
+    event.preventDefault();
+    if (!manageRow || !batchReason.trim()) {
+      toast.error('A correction reason is required.');
+      return;
+    }
+    if (batchDrafts.some((item) => !item.check_time || !item.check_type)) {
+      toast.error('Every punch needs a date, time and IN/OUT type.');
+      return;
+    }
+    setBatchSaving(true);
+    try {
+      const expectedPunches = (manageRow.punches || []).map((punch) => ({
+        id: Number(punch.id),
+        check_time: punch.check_time,
+        check_type: punch.check_type,
+        is_overtime: 0,
+        notes: punch.notes || '',
+      }));
+      const punches = batchDrafts.map((item) => ({
+        id: item.id,
+        check_time: item.check_time.replace('T', ' ') + ':00',
+        check_type: item.check_type,
+        notes: item.notes || null,
+      }));
+      await api.put('/attendance/day-correction', {
+        employee_id: Number(manageRow.employee_id),
+        date: manageRow.date,
+        punches,
+        expected_punches: expectedPunches,
+        override_reason: batchReason.trim(),
+      });
+      setBatchEditing(false);
+      setBatchDrafts([]);
+      setBatchReason('');
+      toast.success('Whole-day punch sequence corrected and audit-logged.');
+      await Promise.all([loadData({ silent: true }), onAttendanceChanged?.()]);
+      await refreshManagedRow();
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Could not correct this attendance day.');
+      if (error.response?.data?.code === 'ATTENDANCE_DAY_CONFLICT' ||
+          error.response?.data?.code === 'ATTENDANCE_RECORD_CONFLICT') {
+        setBatchEditing(false);
+        await loadData({ silent: true });
+        await refreshManagedRow();
+      }
+    } finally {
+      setBatchSaving(false);
     }
   }
 
@@ -643,7 +726,10 @@ export default function FormattedAttendanceTable({
                 <p className="text-sm font-semibold text-slate-900">Original punch events</p>
                 <p className="mt-0.5 text-xs text-slate-500">Add a missed punch or edit the original time/type. Every change requires an audit reason.</p>
               </div>
-              <Button size="sm" onClick={() => openAddPunch(manageRow)}>+ Add missed punch</Button>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" onClick={startBatchCorrection} disabled={batchSaving}>Fix whole day</Button>
+                <Button size="sm" onClick={() => openAddPunch(manageRow)}>+ Add missed punch</Button>
+              </div>
             </div>
             <div className="space-y-2">
               {(manageRow.punches || []).map((punch) => (
@@ -662,6 +748,64 @@ export default function FormattedAttendanceTable({
               ))}
               {(manageRow.punches || []).length === 0 && <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">No punches exist for this day.</p>}
             </div>
+
+            {batchEditing && (
+              <form onSubmit={saveBatchCorrection} className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/40 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900">Fix entire punch sequence</h4>
+                    <p className="mt-0.5 text-xs text-slate-500">Edit all punch times and IN/OUT types, add missing events or remove mistaken events, then validate the whole day together.</p>
+                  </div>
+                  <Button type="button" size="xs" variant="secondary" onClick={addBatchDraft} disabled={batchSaving}>+ Add event</Button>
+                </div>
+                <div className="space-y-2">
+                  {batchDrafts.map((item, index) => (
+                    <div key={item.id || 'new-' + index} className="grid gap-2 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-[minmax(0,1fr)_140px_minmax(0,1fr)_auto] sm:items-end">
+                      <div>
+                        <label className="mb-1 block text-[10px] font-bold uppercase text-slate-500">Date and time</label>
+                        <input
+                          type="datetime-local"
+                          value={item.check_time}
+                          onChange={(event) => setBatchDrafts((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, check_time: event.target.value } : row))}
+                          className="w-full rounded-lg border border-slate-200 px-2 py-2 text-xs"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10px] font-bold uppercase text-slate-500">Type</label>
+                        <select
+                          value={item.check_type}
+                          onChange={(event) => setBatchDrafts((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, check_type: event.target.value } : row))}
+                          className="w-full rounded-lg border border-slate-200 px-2 py-2 text-xs"
+                        >
+                          <option value="check_in">IN · Check in</option>
+                          <option value="check_out">OUT · Check out</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10px] font-bold uppercase text-slate-500">Notes</label>
+                        <input
+                          value={item.notes}
+                          onChange={(event) => setBatchDrafts((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, notes: event.target.value } : row))}
+                          className="w-full rounded-lg border border-slate-200 px-2 py-2 text-xs"
+                          placeholder="Optional"
+                        />
+                      </div>
+                      <Button type="button" size="xs" variant="danger" onClick={() => setBatchDrafts((current) => current.filter((_, rowIndex) => rowIndex !== index))} disabled={batchSaving}>Remove</Button>
+                    </div>
+                  ))}
+                  {batchDrafts.length === 0 && <p className="rounded-lg bg-white p-3 text-sm text-slate-500">No punch events. Add the corrected IN/OUT events before saving.</p>}
+                </div>
+                <Input label="Reason for this complete-day correction *" value={batchReason} onChange={(event) => setBatchReason(event.target.value)} placeholder="Explain why this whole day is being corrected" required />
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-100 pt-3">
+                  <p className="max-w-xl text-[11px] text-slate-500">All edits are validated and saved in one transaction. Original biometric events and the audit history remain available.</p>
+                  <div className="flex gap-2">
+                    <Button type="button" size="sm" variant="secondary" onClick={() => setBatchEditing(false)} disabled={batchSaving}>Cancel</Button>
+                    <Button type="submit" size="sm" loading={batchSaving}>Validate and save day</Button>
+                  </div>
+                </div>
+              </form>
+            )}
 
             <form onSubmit={saveDayType} className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
               <div>
