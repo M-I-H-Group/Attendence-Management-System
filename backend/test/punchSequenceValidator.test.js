@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { validatePunchSequence } = require('../src/services/punchSequenceValidator');
 
 const date = '2026-12-29';
-const now = { date: '2026-12-30', currentSeconds: 20 * 3600, timezone: 'Asia/Kathmandu' };
+const now = { businessDate: '2026-12-30', currentSeconds: 20 * 3600, timezone: 'Asia/Kathmandu' };
 const IN = 'check_in';
 const OUT = 'check_out';
 const punches = (items, day = date) => items.map(([time, check_type], index) => ({
