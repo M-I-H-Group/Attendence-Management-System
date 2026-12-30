@@ -726,6 +726,7 @@ export default function FormattedAttendanceTable({
                   <p className="text-sm font-semibold text-slate-800">{item.employee_name} <span className="font-mono text-xs text-slate-500">({item.emp_code})</span></p>
                   <p className="mt-0.5 text-xs text-slate-500">{isoToDisplay(item.date)}{item.timestamp ? ' · ' + timeInput(item.timestamp) : ''}</p>
                   <p className="mt-1 text-sm text-amber-800">{item.reason}</p>
+                  {item.device_raw_state != null && <p className="mt-1 text-[11px] text-slate-500">K40 Raw State: <strong className="font-mono">{String(item.device_raw_state)}</strong> · Original punch type: {item.type}</p>}
                 </div>
                 <span className="rounded-full bg-amber-50 px-2 py-1 text-[10px] font-bold uppercase text-amber-800">Needs fix</span>
               </div>
@@ -767,7 +768,7 @@ export default function FormattedAttendanceTable({
                     </span>
                     <div>
                       <p className="font-mono text-sm font-semibold text-slate-900">{punch.time || timeInput(punch.check_time)}</p>
-                      <p className="text-[11px] text-slate-500">{punch.source || 'device'} · {punch.verification_type || 'Unverified'}{punch.ignored ? ' · ignored double press' : ''}</p>
+                      <p className="text-[11px] text-slate-500">{punch.source || 'device'} · {punch.verification_type || 'Unverified'}{punch.device_raw_state != null ? ' · K40 Raw State: ' + punch.device_raw_state : ''}{punch.ignored ? ' · ignored double press' : ''}</p>
                     </div>
                   </div>
                   <Button size="xs" variant="secondary" onClick={() => startPunchEdit(punch, manageRow)}>Edit punch</Button>
