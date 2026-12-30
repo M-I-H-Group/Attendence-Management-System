@@ -191,7 +191,8 @@ async function buildDaySummary(targetDate, department_id) {
       fullDayMinutes: Math.round((Number(shift.working_hours_full_day) || 7.5) * 60),
       halfDayMinutes: Math.round((Number(shift.working_hours_half_day) || 3.75) * 60),
       lunchAllowanceMinutes: Math.max(0, Number(globalSettings.standard_lunch_minutes || 30)),
-      halfDayLunchAllowanceMinutes: Math.min(15, Number(globalSettings.standard_lunch_minutes || 30)),
+      halfDayLunchAllowanceMinutes: Math.max(0, Number(globalSettings.half_day_lunch_allowance_minutes ?? 15)),
+      automaticHalfDayEnabled: globalSettings.automatic_half_day_enabled !== 'false',
       doublePressWindowSeconds: Math.max(0, Number(globalSettings.double_press_window_minutes ?? 2)) * 60,
       manualDayType: correctionStatus,
     });
