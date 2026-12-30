@@ -79,7 +79,9 @@ export function connectSocket() {
     return socket;
   }
 
-  socket = io(window.location.origin, {
+  const apiBaseUrl = String(import.meta.env?.VITE_API_BASE_URL || window.location.origin).trim() || window.location.origin;
+  const socketOrigin = new URL(apiBaseUrl, window.location.origin).origin;
+  socket = io(socketOrigin, {
     transports: ['websocket', 'polling'],
     withCredentials: true,
     reconnection: true,
