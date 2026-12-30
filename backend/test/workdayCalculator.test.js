@@ -85,8 +85,9 @@ test('checkout after 18:00 is shown but not credited as overtime', () => {
   assert.equal(result.differenceMinutes, 0);
 });
 
-test('arrival after 18:00 receives no work credit', () => {
+test('arrival after 18:00 receives no work credit and does not trigger an automatic half day', () => {
   const result = calculateWorkday(punches([['18:30', IN], ['19:00', OUT]]), options);
+  assert.equal(result.dayType, 'full_day');
   assert.equal(result.workedMinutes, 0);
   assert.equal(result.differenceMinutes, -450);
 });
