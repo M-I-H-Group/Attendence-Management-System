@@ -555,24 +555,19 @@ const FORMATTED_EXPORT_HEADERS = [
   'Employee ID',
   'Department',
   'Date (AD)',
-  'Status',
-  'Nepali Date (BS)',
+  'Date (BS)',
   'Day',
-  'Check In',
-  'Out 1',
-  'In 2',
-  'Out 2',
-  'D1',
-  'D2',
-  'D3',
-  'E',
-  'Working Hour (Excl. Lunch)',
-  'Total Working Hour (Incl. Lunch)',
-  'Total Diff',
+  'Status',
+  'Worked',
+  'Required',
+  'Difference',
+  'Late Arrival',
+  'Break Beyond Free Lunch',
+  'Early Leaving',
+  'Free Lunch Used',
   'Punch Count',
   'All Punches',
 ];
-
 function formatAdDisplay(date) {
   const match = String(date || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   return match ? `${match[3]}/${match[2]}/${match[1]}` : String(date || '');
@@ -583,27 +578,23 @@ function calendarFields(date) {
 }
 
 function projectFormattedAttendanceRow(record) {
-  // Re-derive display labels from the canonical AD date, not stale labels.
   const dates = calendarFields(record.date);
+  const workday = record.workday || {};
   return {
     'Employee': record.employee_name || '',
     'Employee ID': record.emp_code || '',
     'Department': record.department_name || '',
     'Date (AD)': formatAdDisplay(record.date),
-    'Status': record.selection_note || '',
-    'Nepali Date (BS)': dates.date_bs,
+    'Date (BS)': dates.date_bs,
     'Day': dates.day,
-    'Check In': record.check_in || '—',
-    'Out 1': record.out1 || '—',
-    'In 2': record.in2 || '—',
-    'Out 2': record.out2 || '—',
-    'D1': record.incomplete ? '—' : (record.d1 || '—'),
-    'D2': record.incomplete ? '—' : (record.d2 || '—'),
-    'D3': record.incomplete ? '—' : (record.d3 || '—'),
-    'E': record.incomplete ? '—' : (record.e || '—'),
-    'Working Hour (Excl. Lunch)': record.incomplete ? '—' : (record.working_hour_excl || '—'),
-    'Total Working Hour (Incl. Lunch)': record.incomplete ? '—' : (record.working_hour_incl || '—'),
-    'Total Diff': record.incomplete ? '—' : (record.total_diff || '—'),
+    'Status': record.selection_note || '',
+    'Worked': workday.workedLabel || '—',
+    'Required': workday.requiredLabel || '—',
+    'Difference': workday.differenceLabel || '—',
+    'Late Arrival': workday.lateMinutes == null ? '—' : fmtDuration(-Number(workday.lateMinutes)),
+    'Break Beyond Free Lunch': workday.excessAwayMinutes == null ? '—' : fmtDuration(-Number(workday.excessAwayMinutes)),
+    'Early Leaving': workday.earlyMinutes == null ? '—' : fmtDuration(-Number(workday.earlyMinutes)),
+    'Free Lunch Used': workday.freeLunchMinutes == null ? '—' : fmtDuration(Number(workday.freeLunchMinutes)),
     'Punch Count': Number(record.punch_count || 0),
     'All Punches': formatAllPunchesText(record.all_punches || []),
   };
