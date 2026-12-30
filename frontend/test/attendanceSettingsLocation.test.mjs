@@ -18,6 +18,9 @@ test('Records uses unlimited red and blue punch timelines with whole-day correct
 
   assert.ok(formatted.includes('Fix whole day'));
   assert.ok(formatted.includes('Validate and save day'));
+  assert.ok(formatted.includes('punch.display_time || punch.time'));
+  assert.ok(formatted.includes('punch.display_time_capped'));
+  assert.ok(formatted.includes('Actual device checkout: '));
   assert.ok(formatted.includes('needsFixOnly'));
   assert.doesNotMatch(formatted, /<table|<Table/);
   assert.doesNotMatch(formatted, /settingsForm|onSettingsChanged/);
