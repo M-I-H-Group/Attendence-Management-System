@@ -397,6 +397,12 @@ function buildFormattedRecord(records, selection, settings, dayStatus = null, bu
       check_time: record.check_time,
       time,
       check_type: record.check_type,
+      display_time: record.check_type === 'check_out' &&
+        timeMinutes(record.check_time) > parseClock(standardCheckOut)
+        ? standardCheckOut.slice(0, 5)
+        : time,
+      display_time_capped: record.check_type === 'check_out' &&
+        timeMinutes(record.check_time) > parseClock(standardCheckOut),
       source: record.source || 'device',
       notes: record.notes || '',
       verification_type: verificationLabel(record),
