@@ -9,7 +9,7 @@ const formatted = readFileSync(resolve(root, 'features/attendance/FormattedAtten
 const settings = readFileSync(resolve(root, 'pages/Settings.jsx'), 'utf8');
 const attendance = readFileSync(resolve(root, 'pages/Attendance.jsx'), 'utf8');
 
-test('Records presents unlimited punches as red and blue timelines rather than tables', () => {
+test('Records uses unlimited red and blue punch timelines with whole-day correction', () => {
   assert.ok(formatted.includes('Attendance timeline'));
   assert.ok(formatted.includes('Red means IN; blue means OUT'));
   assert.ok(formatted.includes("punch.check_type === 'check_in'"));
@@ -19,15 +19,15 @@ test('Records presents unlimited punches as red and blue timelines rather than t
   assert.ok(formatted.includes('needsFixOnly'));
   assert.doesNotMatch(formatted, /<table|<Table/);
   assert.doesNotMatch(formatted, /settingsForm|onSettingsChanged/);
-  assert.doesNotMatch(formatted, /api\\.put\\(['"]\\/settings/);
+  assert.equal(formatted.includes("api.put('/settings'"), false);
 });
 
-test('main Settings exposes a discoverable shared Attendance Calculation section', () => {
+test('main Settings exposes attendance calculation and dedicated SMTP notification settings', () => {
   assert.ok(settings.includes('formatted_attendance'));
   assert.ok(settings.includes('One shared attendance calculation powers the Records timeline'));
   assert.ok(settings.includes('Open Attendance Records'));
   assert.ok(settings.includes('SMTPNotificationSettings'));
-  assert.match(settings, /api\\.put\\(['"]\\/settings['"]/);
+  assert.ok(settings.includes("api.put('/settings', settingsPatch"));
 });
 
 test('Attendance parent does not pass stale settings callback after form removal', () => {
