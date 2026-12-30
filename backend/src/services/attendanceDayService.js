@@ -123,8 +123,9 @@ async function buildDaySummary(targetDate, department_id) {
       };
     }
 
+    const hasAnyRegularPunch = Boolean(row.first_check_in || row.first_check_out || row.check_ins || row.check_outs);
     const hasCheckedIn = !!row.first_check_in;
-    const isAbsent = !hasCheckedIn && !manualStatus;
+    const isAbsent = !hasAnyRegularPunch && !manualStatus;
 
     if (isAbsent && isHoliday) {
       return {
@@ -163,6 +164,41 @@ async function buildDaySummary(targetDate, department_id) {
     }
 
     if (isAbsent && !isHoliday && !isWeekendDay) {
+      if (targetDate === businessToday) {
+        const workday = calculateWorkday([], {
+          date: targetDate,
+          businessDate: businessToday,
+          timezone: globalSettings.timezone || 'Asia/Kathmandu',
+          shiftStart: shift.shift_start || '10:00',
+          shiftEnd: shift.shift_end || '18:00',
+          halfDayStart: globalSettings.half_day_start_time || '14:00',
+          halfDayCutoff: globalSettings.half_day_cutoff_time || '13:00',
+          fullDayMinutes: Math.round((Number(shift.working_hours_full_day) || 7.5) * 60),
+          halfDayMinutes: Math.round((Number(shift.working_hours_half_day) || 3.75) * 60),
+          lunchAllowanceMinutes: Math.max(0, Number(globalSettings.standard_lunch_minutes || 30)),
+          halfDayLunchAllowanceMinutes: Math.max(0, Number(globalSettings.half_day_lunch_allowance_minutes ?? 15)),
+          automaticHalfDayEnabled: globalSettings.automatic_half_day_enabled !== 'false',
+        });
+        return {
+          ...row,
+          check_ins: null,
+          check_outs: null,
+          sessions: [],
+          ot_sessions: [],
+          regular_hours: 0,
+          ot_hours: 0,
+          working_hours: 0,
+          workday,
+          is_absent: false,
+          attendance_in_progress: true,
+          attendance_needs_fix: false,
+          status: 'in_progress',
+          is_late: false,
+          working_minutes: 0,
+          required_minutes: 0,
+          difference_minutes: 0,
+        };
+      }
       return {
         ...row,
         check_ins: null,
