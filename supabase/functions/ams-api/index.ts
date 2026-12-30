@@ -869,7 +869,7 @@ Deno.serve(async (req:Request)=>{
  if(!path.startsWith("/api/"))path="/api"+(path.startsWith("/")?path:"/"+path);
  try{
   if(req.method==="GET"&&path==="/api/health"){const r=await db.from("device_configs").select("id").limit(1);if(r.error)throw r.error;return json(200,{success:true,status:"ok",database:"connected",device_transport:"adms-push",utcOffsetMinutes:345},h);}
-  if(path.startsWith("/api/iclock/"))return await handleAdms(req,path,url);
+  if(path.startsWith("/api/iclock/"))return await handleAdms(req,path,incoming);
   if(path==="/api/auth/login"&&req.method==="POST"){const response=await login(req,await req.json().catch(()=>({})));const headers=new Headers(response.headers);for(const [k,v] of Object.entries(h))headers.set(k,v);return new Response(response.body,{status:response.status,headers});}
   if(path==="/api/auth/login"&&req.method==="POST"){const response=await login(req,await req.json().catch(()=>({})));const headers=new Headers(response.headers);for(const [k,v] of Object.entries(h))headers.set(k,v);return new Response(response.body,{status:response.status,headers});}
   if(path==="/api/auth/me"&&req.method==="GET"){const s=await session(req);return s?json(200,{user:s.user,session:{expires_at:s.expiresAt}},h):json(401,{error:"Authentication required.",code:"AUTH_REQUIRED"},h);}
