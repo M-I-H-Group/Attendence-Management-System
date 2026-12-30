@@ -149,6 +149,7 @@ function calculateWorkday(records = [], options = {}) {
     result.counted = !isToday;
     return result;
   }
+  if (!events.length && isToday) return emptyResult(date, 'in_progress');
   if (!events.length && manualType === 'half_day') {
     const required = Math.max(0, Number(rules.halfDayMinutes) || DEFAULTS.halfDayMinutes);
     const result = emptyResult(date, isToday ? 'in_progress' : 'ok');
