@@ -367,8 +367,8 @@ function buildFormattedRecord(records, selection, settings, dayStatus = null, bu
   if (!records.length) return null;
   const first = records[0];
   const date = String(first.check_time).slice(0, 10);
-  const standardCheckIn = settings.shift_start || settings.formatted_standard_check_in || '10:00';
-  const standardCheckOut = settings.shift_end || settings.formatted_standard_check_out || '18:00';
+  const standardCheckIn = first.shift_start || settings.shift_start || settings.formatted_standard_check_in || '10:00';
+  const standardCheckOut = first.shift_end || settings.shift_end || settings.formatted_standard_check_out || '18:00';
   const standardLunch = Math.max(0, Number(settings.standard_lunch_minutes || 30));
   const manualDayType = dayStatus && dayStatus.status ? String(dayStatus.status) : null;
 
@@ -380,8 +380,9 @@ function buildFormattedRecord(records, selection, settings, dayStatus = null, bu
     shiftEnd: standardCheckOut,
     halfDayStart: settings.half_day_start_time || '14:00',
     halfDayCutoff: settings.half_day_cutoff_time || '13:00',
-    fullDayMinutes: Math.round((Number(settings.working_hours_full_day) || 7.5) * 60),
-    halfDayMinutes: Math.round((Number(settings.working_hours_half_day) || 3.75) * 60),
+    fullDayMinutes: Math.round((Number(first.working_hours_full_day) || Number(settings.working_hours_full_day) || 7.5) * 60),
+    halfDayMinutes: Math.round((Number(first.working_hours_half_day) || Number(settings.working_hours_half_day) || 3.75) * 60),
+    doublePressWindowSeconds: Math.max(0, Number(settings.double_press_window_minutes ?? 2)) * 60,
     lunchAllowanceMinutes: standardLunch,
     halfDayLunchAllowanceMinutes: Math.min(15, standardLunch),
     manualDayType,
@@ -399,6 +400,8 @@ function buildFormattedRecord(records, selection, settings, dayStatus = null, bu
       notes: record.notes || '',
       verification_type: verificationLabel(record),
       device_raw_state: record.device_raw_state == null ? null : record.device_raw_state,
+      ignored: Boolean(workday.events?.find((event) => Number(event.id) === Number(record.id))?.ignored),
+      ignored_reason: workday.events?.find((event) => Number(event.id) === Number(record.id))?.ignored_reason || null,
       sequence: index + 1,
       label: (time || '—') + ' · ' + type,
     };
@@ -748,8 +751,8 @@ function getFormattedAttendance({ from, to, employeeId, departmentId, sortBy, so
     total_row: totals,
     exceptions,
     settings: {
-      standard_check_in: settings.formatted_standard_check_in || '10:00',
-      standard_check_out: settings.formatted_standard_check_out || '18:00',
+      standard_check_in: settings.shift_start || settings.formatted_standard_check_in || '10:00',
+      standard_check_out: settings.shift_end || settings.formatted_standard_check_out || '18:00',
       standard_lunch_minutes: Number(settings.standard_lunch_minutes || 30),
       correction_window_minutes: Number(settings.formatted_correction_window_minutes || 10),
     },
