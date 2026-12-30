@@ -5,7 +5,9 @@ function db() { return getDb(); }
 const RECORD_SELECT = `
   SELECT ar.*, e.employee_id AS emp_code,
     e.first_name || ' ' || e.last_name AS emp_name,
-    d.name AS department_name
+    d.name AS department_name,
+    (SELECT rde.raw_state FROM raw_device_events rde WHERE rde.attendance_record_id = ar.id ORDER BY rde.id DESC LIMIT 1) AS device_raw_state,
+    (SELECT rde.verify_mode FROM raw_device_events rde WHERE rde.attendance_record_id = ar.id ORDER BY rde.id DESC LIMIT 1) AS verify_mode
   FROM attendance_records ar
   JOIN employees e ON ar.employee_id = e.id
   LEFT JOIN departments d ON e.department_id = d.id
