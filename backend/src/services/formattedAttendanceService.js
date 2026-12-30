@@ -384,7 +384,8 @@ function buildFormattedRecord(records, selection, settings, dayStatus = null, bu
     halfDayMinutes: Math.round((Number(first.working_hours_half_day) || Number(settings.working_hours_half_day) || 3.75) * 60),
     doublePressWindowSeconds: Math.max(0, Number(settings.double_press_window_minutes ?? 2)) * 60,
     lunchAllowanceMinutes: standardLunch,
-    halfDayLunchAllowanceMinutes: Math.min(15, standardLunch),
+    halfDayLunchAllowanceMinutes: Math.max(0, Number(settings.half_day_lunch_allowance_minutes ?? 15)),
+    automaticHalfDayEnabled: settings.automatic_half_day_enabled !== 'false',
     manualDayType,
   });
 
