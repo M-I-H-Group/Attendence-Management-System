@@ -11,6 +11,9 @@ const ALERTABLE_ISSUES = new Set([
   'must_alternate',
   'duplicate_time',
   'future_punch',
+  'future_date',
+  'invalid_time',
+  'missing_final_out',
   'wrong_date',
   'unsupported_type',
 ]);
@@ -38,8 +41,6 @@ async function notifyInvalidPunchSequence(employeeId, date) {
     if (now - sentAt > 24 * 60 * 60 * 1000) sentAlerts.delete(key);
   }
   if (sentAlerts.has(signature)) return { skipped: true, duplicateAlert: true };
-  sentAlerts.set(signature, now);
-
   try {
     const result = await sendAttendanceIssueAlert({
       employeeName: rows[0].emp_name,
@@ -48,7 +49,9 @@ async function notifyInvalidPunchSequence(employeeId, date) {
       issues,
       punches: rows,
     });
-    return { sent: !result?.skipped, issues };
+    if (result?.skipped) return { skipped: true };
+    sentAlerts.set(signature, now);
+    return { sent: true, issues };
   } catch (error) {
     sentAlerts.delete(signature);
     throw error;
