@@ -67,6 +67,7 @@ const DEFAULT_SETTINGS = {
   device_retry_attempts: '2',
 
   email_notifications_enabled: 'false',
+  notify_on_invalid_punch: 'true',
   notify_on_late_arrival: 'false',
   notify_on_absent: 'false',
   notify_on_leave_request: 'true',
@@ -334,7 +335,7 @@ const SETTINGS_META = {
   default_device_model: { label: 'Default Device Model', type: 'text', group: 'device' },
   connection_timeout_seconds: { label: 'Connection Timeout (seconds)', type: 'number', group: 'device', min: 1, max: 60 },
   device_retry_attempts: { label: 'Device Retry Attempts', type: 'number', group: 'device', min: 0, max: 10 },
-  email_notifications_enabled: { label: 'Enable Email Notifications', type: 'toggle', group: 'notification' },
+  notify_on_invalid_punch: { label: 'Notify Admin on Invalid Punch Sequences', type: 'toggle', group: 'notification', help: 'Send an email when a biometric device produces a repeated or out-of-order IN/OUT sequence. Quick consecutive double presses are ignored.' },
   notify_on_late_arrival: { label: 'Notify on Late Arrival', type: 'toggle', group: 'notification' },
   notify_on_absent: { label: 'Notify on Absence', type: 'toggle', group: 'notification' },
   notify_on_leave_request: { label: 'Notify on Leave Request', type: 'toggle', group: 'notification' },
