@@ -7,7 +7,7 @@ import { LoadingScreen } from '../../components/ui/Spinner';
 import SpotlightCard from '../../components/effects/SpotlightCard';
 
 function displayValue(value) {
-  if (value === null || value === undefined || value === '') return '—';
+  if (value === null || value === undefined || value === '') return 'Not reported by device';
   if (value instanceof Date) return value.toLocaleString();
   if (typeof value === 'object') return JSON.stringify(value);
   return String(value);
@@ -91,16 +91,22 @@ export default function DeviceOverviewPanel({ device, onError, embedded = false,
         <div className="p-5">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             {[
+              ['Network Endpoint', [device.ip_address, Number(device.port || 4370)].join(':')],
+              ['Connection Status', info?.connection?.status || 'Connected'],
               ['Connection Type', info?.transport === 'bridge' ? 'Office Bridge' : 'Direct TCP'],
               ['Bridge Status', info?.transport === 'bridge' ? (info?.bridge?.connected ? 'Connected' : 'Offline') : 'Not required'],
+              ['Bridge Machine', info?.bridge?.bridge?.machine_name || info?.bridge?.bridge?.machineName],
+              ['Bridge Protocol', info?.bridge?.bridge?.protocol_version],
               ['Configured Model', device.model],
               ['Device Name', info?.device_name],
-              ['Firmware', info?.version],
+              ['Serial Number', info?.serial_number || info?.capacity?.serialNumber || info?.capacity?.serial_number],
+              ['Firmware / Version', info?.version],
               ['Platform', info?.platform],
               ['Operating System', info?.os],
               ['Vendor', info?.vendor],
               ['MAC Address', info?.mac_address],
-              ['Attendance Records', info?.attendance_size],
+              ['Attendance Records', info?.attendance_size ?? info?.capacity?.logCounts ?? info?.capacity?.logCount],
+              ['Last Connection Error', info?.connection?.lastError],
             ].map(([label, value]) => (
               <SpotlightCard key={label} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 min-w-0">
                 <p className="text-[11px] uppercase tracking-wide font-semibold text-slate-400">{label}</p>
@@ -109,6 +115,12 @@ export default function DeviceOverviewPanel({ device, onError, embedded = false,
             ))}
           </div>
 
+          {info?.bridge?.last_seen_at && (
+            <div className="mt-4 rounded-2xl border border-gray-200 bg-white p-4">
+              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Office bridge last seen</p>
+              <p className="text-sm font-medium text-gray-800 mt-1">{new Date(info.bridge.last_seen_at).toLocaleString()}</p>
+            </div>
+          )}
           <div className="mt-4 rounded-2xl border border-gray-200 bg-white p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>

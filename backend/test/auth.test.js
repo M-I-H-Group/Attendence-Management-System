@@ -38,15 +38,41 @@ test('invalid password hashes still fail safely', async () => {
   assert.equal(await verifyPassword('anything', 'not-a-valid-hash'), false);
 });
 
-test('auth cookie is HttpOnly and SameSite Lax', () => {
-  const cookie = buildSessionCookie('token-value');
-  const clear = buildClearSessionCookie();
+test('auth cookie defaults to HttpOnly and SameSite Lax', () => {
+  const previousSameSite = process.env.AUTH_COOKIE_SAME_SITE;
+  delete process.env.AUTH_COOKIE_SAME_SITE;
+  try {
+    const cookie = buildSessionCookie('token-value');
+    const clear = buildClearSessionCookie();
+    assert.match(cookie, /ams_session=/);
+    assert.match(cookie, /HttpOnly/);
+    assert.match(cookie, /SameSite=Lax/);
+    assert.match(cookie, /Path=\//);
+    assert.match(clear, /Max-Age=0/);
+  } finally {
+    if (previousSameSite === undefined) delete process.env.AUTH_COOKIE_SAME_SITE;
+    else process.env.AUTH_COOKIE_SAME_SITE = previousSameSite;
+  }
+});
 
-  assert.match(cookie, /ams_session=/);
-  assert.match(cookie, /HttpOnly/);
-  assert.match(cookie, /SameSite=Lax/);
-  assert.match(cookie, /Path=\//);
-  assert.match(clear, /Max-Age=0/);
+test('cross-site auth cookies use SameSite None and always require Secure', () => {
+  const previousSameSite = process.env.AUTH_COOKIE_SAME_SITE;
+  const previousSecure = process.env.AUTH_COOKIE_SECURE;
+  process.env.AUTH_COOKIE_SAME_SITE = 'none';
+  process.env.AUTH_COOKIE_SECURE = 'false';
+  try {
+    const cookie = buildSessionCookie('token-value');
+    const clear = buildClearSessionCookie();
+    assert.match(cookie, /SameSite=None/);
+    assert.match(cookie, /Secure/);
+    assert.match(clear, /SameSite=None/);
+    assert.match(clear, /Secure/);
+  } finally {
+    if (previousSameSite === undefined) delete process.env.AUTH_COOKIE_SAME_SITE;
+    else process.env.AUTH_COOKIE_SAME_SITE = previousSameSite;
+    if (previousSecure === undefined) delete process.env.AUTH_COOKIE_SECURE;
+    else process.env.AUTH_COOKIE_SECURE = previousSecure;
+  }
 });
 
 test('cookie parsing and session token hashing are deterministic', () => {

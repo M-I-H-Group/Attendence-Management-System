@@ -45,7 +45,16 @@ function sessionTtlSeconds() {
   return safeHours * 60 * 60;
 }
 
+function sessionCookieSameSite() {
+  const value = String(process.env.AUTH_COOKIE_SAME_SITE || 'lax').trim().toLowerCase();
+  if (value === 'strict') return 'Strict';
+  if (value === 'none') return 'None';
+  return 'Lax';
+}
+
 function secureCookieEnabled() {
+  // SameSite=None requires Secure. Never let an explicit false weaken this.
+  if (sessionCookieSameSite() === 'None') return true;
   if (process.env.AUTH_COOKIE_SECURE != null && process.env.AUTH_COOKIE_SECURE !== '') {
     return String(process.env.AUTH_COOKIE_SECURE).toLowerCase() === 'true';
   }
@@ -364,7 +373,7 @@ function buildSessionCookie(token) {
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
-    'SameSite=Lax',
+    `SameSite=${sessionCookieSameSite()}`,
     `Max-Age=${sessionTtlSeconds()}`,
   ];
   if (secureCookieEnabled()) parts.push('Secure');
@@ -376,7 +385,7 @@ function buildClearSessionCookie() {
     `${SESSION_COOKIE_NAME}=`,
     'Path=/',
     'HttpOnly',
-    'SameSite=Lax',
+    `SameSite=${sessionCookieSameSite()}`,
     'Max-Age=0',
   ];
   if (secureCookieEnabled()) parts.push('Secure');
