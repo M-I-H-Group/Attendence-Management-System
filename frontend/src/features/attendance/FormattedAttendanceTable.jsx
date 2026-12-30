@@ -550,7 +550,7 @@ export default function FormattedAttendanceTable({
 
                 <div className="relative mt-5 overflow-x-auto pb-1">
                   <div className="absolute left-5 right-5 top-5 h-px bg-slate-200" />
-                  <div className="relative flex min-w-max flex-wrap items-start gap-x-3 gap-y-3">
+                  <div className="relative flex w-full min-w-0 flex-wrap items-start gap-x-3 gap-y-3">
                     {(record.punches || []).map((punch) => (
                       <button
                         key={punch.id}
