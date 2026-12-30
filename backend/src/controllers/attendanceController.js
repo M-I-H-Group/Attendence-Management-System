@@ -10,7 +10,7 @@ const { emitEvent } = require('../services/device/syncService');
 const { buildAttendanceSocketPayload } = require('../services/attendanceEventDto');
 const { syncEmployee } = require('../services/sandwichSync');
 const { parseId } = require('../utils/validate');
-const { assertPunchSnapshot, assertDaySnapshot, conflict } = require('../services/editPreconditions');
+const { assertPunchSnapshot, assertDaySnapshot, punchSnapshot, conflict } = require('../services/editPreconditions');
 const {
   isStrictDate,
   normalizeAttendanceCreatePayload,
@@ -22,6 +22,7 @@ const {
 } = require('../services/attendanceContracts');
 const { buildDaySummary } = require('../services/attendanceDayService');
 const { isPresentLike } = require('../services/dayStatus');
+const { validatePunchSequence } = require('../services/punchSequenceValidator');
 const { normalizePagination, paginationMeta } = require('../services/pagination');
 const {
   getFormattedAttendance,
@@ -343,6 +344,184 @@ async function addAttendance(req, res) {
   }
 }
 
+async function correctAttendanceDay(req, res) {
+  try {
+    const employeeId = normalizePositiveId(req.body?.employee_id);
+    const date = String(req.body?.date || '');
+    const reason = normalizeOverrideReason(req.body?.override_reason);
+    const desired = req.body?.punches;
+    const expected = req.body?.expected_punches;
+
+    if (!employeeId) return res.status(400).json({ error: 'A valid employee_id is required.' });
+    if (!isStrictDate(date)) return res.status(400).json({ error: 'A valid correction date is required.' });
+    if (!reason.valid) return res.status(400).json({ error: reason.error });
+    if (!Array.isArray(desired) || desired.length > 100) {
+      return res.status(400).json({ error: 'punches must be an array containing at most 100 events.' });
+    }
+    if (!Array.isArray(expected)) {
+      return res.status(400).json({ error: 'A complete expected_punches snapshot is required. Refresh the day before correcting it.' });
+    }
+
+    const employee = employeeRepository.findById(employeeId);
+    if (!employee) return res.status(404).json({ error: 'Employee not found.' });
+
+    const existing = attendanceRepository.list({ employee_id: employeeId, date })
+      .filter((record) => !Number(record.is_overtime));
+    if (expected.length !== existing.length) {
+      return res.status(409).json({ error: 'Attendance punches changed in another session. Reload this day before correcting it.', code: 'ATTENDANCE_DAY_CONFLICT' });
+    }
+    const existingById = new Map(existing.map((record) => [Number(record.id), record]));
+    const expectedIds = new Set();
+    for (const snapshot of expected) {
+      const id = normalizePositiveId(snapshot?.id);
+      const current = id ? existingById.get(id) : null;
+      if (!current || expectedIds.has(id)) {
+        return res.status(409).json({ error: 'The expected punch snapshot is stale or incomplete. Reload this day before correcting it.', code: 'ATTENDANCE_DAY_CONFLICT' });
+      }
+      assertPunchSnapshot(snapshot, current);
+      expectedIds.add(id);
+    }
+
+    const seenIds = new Set();
+    const candidate = [];
+    for (const item of desired) {
+      const id = item?.id == null || item.id === '' ? null : normalizePositiveId(item.id);
+      if (item?.id != null && item.id !== '' && !id) return res.status(400).json({ error: 'Each punch id must be a valid positive integer or null.' });
+      if (id && (!existingById.has(id) || seenIds.has(id))) {
+        return res.status(400).json({ error: 'A punch id does not belong to this employee and date.' });
+      }
+      if (id) seenIds.add(id);
+      const checkTime = normalizeDateTime(item?.check_time);
+      if (!checkTime || checkTime.slice(0, 10) !== date) {
+        return res.status(400).json({ error: 'Every corrected punch must contain a valid time on the selected date.' });
+      }
+      if (!['check_in', 'check_out'].includes(item?.check_type)) {
+        return res.status(400).json({ error: 'Every corrected punch must be IN or OUT.' });
+      }
+      const notesValue = item?.notes == null ? null : String(item.notes).trim();
+      if (notesValue && notesValue.length > 2000) return res.status(400).json({ error: 'Punch notes must be 2000 characters or fewer.' });
+      candidate.push({
+        id,
+        employee_id: employeeId,
+        check_time: checkTime,
+        check_type: item.check_type,
+        is_overtime: 0,
+        notes: notesValue || null,
+      });
+    }
+
+    const settings = getCachedSettings();
+    const validation = validatePunchSequence(candidate, {
+      date,
+      timezone: settings.timezone || 'Asia/Kathmandu',
+      doublePressWindowSeconds: Math.max(0, Number(settings.double_press_window_minutes ?? 2)) * 60,
+    });
+    if (!validation.valid) {
+      return res.status(400).json({
+        error: 'This correction still contains an invalid IN/OUT sequence.',
+        code: 'ATTENDANCE_SEQUENCE_INVALID',
+        issues: validation.issues.map((issue) => issue.message),
+      });
+    }
+
+    const desiredIds = new Set(candidate.filter((item) => item.id).map((item) => item.id));
+    let created = 0;
+    let updated = 0;
+    let deleted = 0;
+    db().exec('BEGIN');
+    try {
+      for (const item of candidate) {
+        if (!item.id) {
+          const result = attendanceRepository.create({
+            employee_id: employeeId,
+            check_time: item.check_time,
+            check_type: item.check_type,
+            notes: item.notes,
+            is_overtime: 0,
+          });
+          if (!result.changes || !result.lastInsertRowid) throw conflict('A corrected punch duplicates an existing event.', 'ATTENDANCE_RECORD_CONFLICT');
+          const inserted = attendanceRepository.findById(result.lastInsertRowid);
+          changeRepository.appendEvent({
+            entityType: 'attendance_record',
+            entityKey: 'record:' + result.lastInsertRowid,
+            employeeId,
+            recordId: result.lastInsertRowid,
+            action: 'create',
+            reason: reason.value,
+            before: null,
+            after: attendanceAuditRepository.snapshot(inserted),
+            metadata: { source: 'attendance-day-correction' },
+            actor: auditActor(req),
+          });
+          created += 1;
+          continue;
+        }
+
+        const before = existingById.get(item.id);
+        const changed = before.check_time !== item.check_time ||
+          before.check_type !== item.check_type ||
+          (before.notes || null) !== item.notes;
+        if (!changed) continue;
+        if (attendanceRepository.findExactDuplicate(employeeId, item.check_time, item.check_type, item.id, 0)) {
+          throw conflict('A corrected punch duplicates another saved punch.', 'ATTENDANCE_RECORD_CONFLICT');
+        }
+        attendanceRepository.update(item.id, {
+          check_time: item.check_time,
+          check_type: item.check_type,
+          notes: item.notes,
+          is_overtime: 0,
+        });
+        const after = attendanceRepository.findById(item.id);
+        attendanceAuditRepository.recordMutation({
+          attendance_record_id: item.id,
+          employee_id: employeeId,
+          action: 'update',
+          reason: reason.value,
+          before,
+          after,
+          metadata: { source: 'attendance-day-correction', batch: true },
+          actor: auditActor(req),
+        });
+        releaseAttendanceRecordSelection(item.id, auditActor(req));
+        updated += 1;
+      }
+
+      for (const before of existing) {
+        if (desiredIds.has(Number(before.id))) continue;
+        attendanceAuditRepository.recordMutation({
+          attendance_record_id: Number(before.id),
+          employee_id: employeeId,
+          action: 'delete',
+          reason: reason.value,
+          before,
+          after: null,
+          metadata: { source: 'attendance-day-correction', batch: true },
+          actor: auditActor(req),
+        });
+        attendanceRepository.remove(before.id);
+        releaseAttendanceRecordSelection(before.id, auditActor(req));
+        deleted += 1;
+      }
+      db().exec('COMMIT');
+    } catch (error) {
+      try { db().exec('ROLLBACK'); } catch (_) {}
+      throw error;
+    }
+
+    await resyncEmployee(employeeId, date, date);
+    const records = attendanceRepository.list({ employee_id: employeeId, date })
+      .filter((record) => !Number(record.is_overtime))
+      .sort((left, right) => String(left.check_time).localeCompare(String(right.check_time)));
+    res.json({ message: 'Attendance day corrected and audit-logged.', created, updated, deleted, records });
+  } catch (error) {
+    if (error.statusCode !== 409) console.error('Correct attendance day error:', error);
+    res.status(error.statusCode || 500).json({
+      error: error.statusCode ? error.message : 'Internal server error',
+      ...(error.code ? { code: error.code } : {}),
+    });
+  }
+}
+
 async function updateAttendance(req, res) {
   try {
     const { id } = req.params;
@@ -606,7 +785,7 @@ module.exports = {
   putFormattedAttendanceSelection,
   listAttendance, getDailySummary, getPunctualitySummary,
   listDayStatuses, setDayStatus, getAttendanceRecordHistory, getAttendanceEmployeeDayHistory,
-  addAttendance, updateAttendance,
+  addAttendance, updateAttendance, correctAttendanceDay,
   deleteAttendance, bulkMarkAttendance, bulkDeleteAttendance,
   getDailyStats, syncFromDevice,
 };
