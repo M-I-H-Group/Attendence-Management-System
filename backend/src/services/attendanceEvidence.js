@@ -83,12 +83,8 @@ function historicalReviewReasons({ row, category, day, today, onManualLeave }) {
   const evidence = row.regular_evidence;
   if (!evidence || evidence.punch_count === 0) return [];
   const reasons = [...evidence.issues];
-  if (['present', 'late'].includes(category)) {
-    if (row.status === 'half_day') reasons.push('Daily half-day classification differs from the monthly classification.');
-    if (evidence.paired_seconds != null && evidence.paired_seconds < Number(row.expected_half_day_hours) * 3600) {
-      reasons.push('Paired regular time is below the configured half-day threshold.');
-    }
-  }
+  // A valid short day is a measured attendance deficit, not a malformed punch sequence.
+  // The canonical calculator reports its exact difference instead of relabelling it for review.
   if (onManualLeave) reasons.push('Regular attendance evidence overlaps an approved leave date.');
   return reasons;
 }
