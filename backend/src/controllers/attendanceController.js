@@ -577,7 +577,7 @@ async function updateAttendance(req, res) {
       if (oldDay === newDay) {
         const before = regularPunchesForDay(existing.employee_id, oldDay);
         const after = before
-          .filter((record) => Number(record.id) !== Number(id) || Number(nextOvertime))
+          .filter((record) => Number(record.id) !== Number(id))
           .concat(Number(nextOvertime) ? [] : [{ ...existing, check_time: nextCheckTime, check_type: nextCheckType, notes: nextNotes, is_overtime: 0 }]);
         assertNoNewSequenceIssues(before, after, oldDay);
       } else {
