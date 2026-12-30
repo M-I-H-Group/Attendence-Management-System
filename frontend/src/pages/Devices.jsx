@@ -40,7 +40,7 @@ export default function Devices() {
   const [editingId, setEditingId] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState({ name: '', ip_address: '192.168.1.72', port: '4370', model: 'ZKTeco K40 Pro', location: '' });
+  const [form, setForm] = useState({ name: '', ip_address: '192.168.1.201', port: '4370', model: 'ZKTeco K40 Pro', location: '' });
   const [activeDevice, setActiveDevice] = useState(null);
   const [connecting, setConnecting] = useState(false);
   const [pulling, setPulling] = useState(false);
@@ -190,7 +190,7 @@ export default function Devices() {
 
   function openCreate() {
     setEditingId(null);
-    setForm({ name: '', ip_address: '192.168.1.72', port: '4370', model: 'ZKTeco K40 Pro', location: '' });
+    setForm({ name: '', ip_address: '192.168.1.201', port: '4370', model: 'ZKTeco K40 Pro', location: '' });
     setShowForm(true); setError('');
   }
 

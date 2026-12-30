@@ -240,6 +240,7 @@ async function startServer() {
   if (dbConnected) {
     if (isAcceptanceMode()) console.log('[AMS acceptance startup] running migrations');
     runMigrations();
+    require('./services/defaultOfficeDevice').ensureDefaultOfficeDevice();
     if (isAcceptanceMode()) console.log('[AMS acceptance startup] initializing temporary login');
     await bootstrapInitialUser();
     warmUpSettings();

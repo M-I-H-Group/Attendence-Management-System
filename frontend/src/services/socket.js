@@ -80,9 +80,13 @@ export function connectSocket() {
   }
 
   const apiBaseUrl = String(import.meta.env?.VITE_API_BASE_URL || window.location.origin).trim() || window.location.origin;
-  const socketOrigin = new URL(apiBaseUrl, window.location.origin).origin;
-  socket = io(socketOrigin, {
-    transports: ['websocket', 'polling'],
+  const apiUrl = new URL(apiBaseUrl, window.location.origin);
+  const sameOriginApi = apiUrl.origin === window.location.origin;
+  socket = io(apiUrl.origin, {
+    // Use long-polling through the same-origin Vercel proxy; direct API hosts
+    // continue using their native Socket.IO route.
+    path: sameOriginApi ? '/api/socket.io' : '/socket.io',
+    transports: ['polling'],
     withCredentials: true,
     reconnection: true,
     reconnectionAttempts: Infinity,
