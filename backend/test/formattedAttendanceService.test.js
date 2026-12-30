@@ -319,7 +319,7 @@ test('checkout after 18:00 is displayed at the cutoff while the original punch t
   const row = buildFormattedRecord(records, null, {
     timezone: 'Asia/Kathmandu',
     shift_start: '10:00',
-    shift_end: '18:00',
+    shift_end: '18:00:00',
     standard_lunch_minutes: '30',
     working_hours_full_day: '7.5',
     working_hours_half_day: '3.75',
