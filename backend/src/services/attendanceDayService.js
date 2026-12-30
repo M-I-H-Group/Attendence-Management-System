@@ -243,6 +243,10 @@ async function buildDaySummary(targetDate, department_id) {
       ot_sessions: otSessions,
       repairs: [],
       workday,
+      regular_evidence: assessRegularPunches(
+        regularPunches.filter((record) => !workday.events?.find((event) => Number(event.id) === Number(record.id))?.ignored),
+        { date: targetDate, minGapMs: 0 }
+      ),
       regular_hours: Math.round(totalRegularHours * 100) / 100,
       ot_hours: Math.round(totalOtHours * 100) / 100,
       working_hours: Math.round(totalRegularHours * 100) / 100,
