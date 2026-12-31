@@ -7,7 +7,7 @@ import { dirname, resolve } from 'node:path';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
 const modal = readFileSync(resolve(root, 'features/devices/DeviceBulkImportModal.jsx'), 'utf8');
 const devices = readFileSync(resolve(root, 'features/devices/DeviceUsersPanel.jsx'), 'utf8');
-const attendance = readFileSync(resolve(root, 'pages/Attendance.jsx'), 'utf8');
+const attendance = readFileSync(resolve(root, 'features/attendance/common.jsx'), 'utf8');
 const employees = readFileSync(resolve(root, 'pages/Employees.jsx'), 'utf8');
 
 test('bulk import displays the per-employee results and recovered attendance, not only the created count', () => {

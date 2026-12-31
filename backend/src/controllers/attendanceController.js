@@ -270,7 +270,7 @@ async function setDayStatus(req, res) {
     try {
       if (status) {
         db().prepare(`INSERT INTO attendance_day_status (employee_id, date, status, note) VALUES (?, ?, ?, ?)
-          ON CONFLICT(employee_id, date) DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = datetime('now')`
+          ON CONFLICT(employee_id, date) DO UPDATE SET status = excluded.status, note = excluded.note, half_session = NULL, updated_at = datetime('now')`
         ).run(employeeId, date, status, note);
       } else {
         db().prepare('DELETE FROM attendance_day_status WHERE employee_id = ? AND date = ?').run(employeeId, date);

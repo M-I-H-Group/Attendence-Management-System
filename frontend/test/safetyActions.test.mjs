@@ -35,18 +35,15 @@ test('K40 Add/Edit is an explicit warned hardware workflow, separate from AMS em
   assert.doesNotMatch(employees, /setDeviceUser|pushToDevices|confirm_device_write/);
 });
 
-test('formatted punch deletion demands explicit confirmation and typed audit reason', () => {
-  const table = read('features/attendance/FormattedAttendanceTable.jsx');
-  assert.match(table, /setConfirmPunchDeletion\(true\)/);
-  assert.match(table, /inputRequired/);
-  assert.match(table, /Reason for deletion \(required\)/);
-  assert.match(table, /override_reason: deleteReason\.trim\(\)/);
-  assert.doesNotMatch(table, /override_reason: 'Manual deletion from formatted Attendance Table'/);
-  assert.match(table, /startPunchEdit\(existing, record\)/);
-  assert.match(table, /override_reason: editReason\.trim\(\)/);
-  assert.match(table, /Reason for correction \*/);
-  assert.doesNotMatch(table, /Manual time edit from formatted Attendance Table/);
-  assert.doesNotMatch(table, /Manual correction from formatted Attendance Table/);
+test('punch deletion and correction demand explicit confirmation and a typed audit reason', () => {
+  const person = read('features/attendance/PersonView.jsx');
+  assert.match(person, /<ConfirmDialog/);
+  assert.match(person, /inputRequired/);
+  assert.match(person, /Reason for deletion/);
+  assert.match(person, /override_reason: deleteReason\.trim\(\)/);
+  const editor = read('features/attendance/DayEditor.jsx');
+  assert.match(editor, /reason\.trim\(\)/);
+  assert.match(editor, /expected/);
 });
 
 test('pull logs buttons use explicit POST instead of GET', () => {

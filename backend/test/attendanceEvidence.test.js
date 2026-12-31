@@ -64,7 +64,7 @@ test('real migrated SQLite: daily and formatted evidence agree; monthly exposes 
       ['in-only',[['10:00','in']]],
       ['out-only',[['18:00','out']]],
       ['half',[['10:00','in'],['15:00','out']]],
-      ['short',[['10:00','in'],['11:00','out'],['12:00','in'],['14:00','out']]],
+      ['short',[['10:00','in'],['11:00','out'],['15:00','in'],['16:00','out']]],
       ['normal',[['10:00','in'],['13:00','out'],['13:30','in'],['18:00','out']]],
       ['corrected',[],'half_day'],
       ['away',[['10:00','in'],['18:00','out']],'absent'],
@@ -85,7 +85,11 @@ test('real migrated SQLite: daily and formatted evidence agree; monthly exposes 
     assert.equal(detail('in-only').row.regular_evidence.paired_seconds,0);
     assert.ok(detail('in-only').review_reasons.length);
     assert.ok(detail('out-only').review_reasons.length);
-    assert.ok(detail('half').review_reasons.some(reason=>reason.includes('half-day classification')));
+    // Daily and monthly now share one rule: 10:00-15:00 is a short full day in both.
+    assert.equal(detail('half').category,'present');
+    assert.equal(detail('half').row.status,'present');
+    assert.equal(detail('half').row.short_hours,3);
+    assert.equal(summary('half').owed_hours,3);
     assert.ok(detail('short').review_reasons.some(reason=>reason.includes('below')));
     assert.equal(summary('short').review_days,1);
     assert.equal(detail('corrected').row.day_status_correction,'half_day');

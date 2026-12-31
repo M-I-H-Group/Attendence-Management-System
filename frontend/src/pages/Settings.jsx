@@ -12,6 +12,7 @@ import { useToast } from '../context/ToastContext';
 import RemoteAccessSettings from '../features/devices/RemoteAccessSettings';
 import ChangePasswordCard from '../components/settings/ChangePasswordCard';
 import DateConverter from '../features/settings/DateConverter';
+import EmailAlertsSettings from '../features/settings/EmailAlertsSettings';
 import { settingsPatch } from '../utils/editSnapshots';
 
 const WEEKDAYS = [
@@ -30,20 +31,15 @@ const GROUP_FALLBACKS = {
     label: 'Organization',
     icon: 'M3 21h18M6 21V5a2 2 0 012-2h8a2 2 0 012 2v16M9 7h1m-1 4h1m4-4h1m-1 4h1M9 15h1m4 0h1',
   },
-  work_schedule: {
-    id: 'work_schedule',
-    label: 'Work Schedule',
-    icon: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z',
-  },
   attendance_rules: {
     id: 'attendance_rules',
-    label: 'Attendance Rules',
+    label: 'Office hours and rules',
     icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7',
   },
-  formatted_attendance: {
-    id: 'formatted_attendance',
-    label: 'Attendance Table',
-    icon: 'M3 3h18v18H3zM3 9h18M9 3v18M15 3v18',
+  email_alerts: {
+    id: 'email_alerts',
+    label: 'Email alerts',
+    icon: 'M3 8l9 6 9-6M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z',
   },
   leave: {
     id: 'leave',
@@ -69,9 +65,8 @@ const GROUP_FALLBACKS = {
 
 const GROUP_ORDER = [
   'company',
-  'work_schedule',
   'attendance_rules',
-  'formatted_attendance',
+  'email_alerts',
   'leave',
   'device',
   'regional',
@@ -80,9 +75,8 @@ const GROUP_ORDER = [
 
 const GROUP_DESCRIPTIONS = {
   company: 'Organization identity used throughout the AMS interface and reports.',
-  work_schedule: 'Default shift timing, grace rules, working hours, weekends, and punch-session behavior.',
-  attendance_rules: 'How attendance corrections, duplicate punches, rounding, and cutoff rules are interpreted.',
-  formatted_attendance: 'Four-slot Attendance Table calculations only. These values change displayed D1/D2/D3 and working-hour results, not original punch records, K40 punch modes, or normal employee shifts.',
+  attendance_rules: 'Office hours, lunch, half days and how wrong punches are detected. Changes apply to all days, including past ones. Punches are never altered.',
+  email_alerts: 'Mail server and who receives a message about each wrong punch.',
   leave: 'Sandwich-leave behavior that affects attendance classification and deductions.',
   device: 'Connection, polling, retry, and synchronization defaults for biometric terminals.',
   regional: 'Timezone and calendar/date presentation used throughout the application.',
@@ -142,7 +136,7 @@ export default function Settings() {
     const groupsWithFields = new Set(Object.values(meta).map((field) => field.group).filter(Boolean));
 
     return GROUP_ORDER
-      .filter((id) => groupsWithFields.has(id))
+      .filter((id) => id === 'email_alerts' || groupsWithFields.has(id))
       .map((id) => ({
         ...(GROUP_FALLBACKS[id] || { id, label: id }),
         ...serverGroups.get(id),
@@ -151,7 +145,7 @@ export default function Settings() {
 
   useEffect(() => {
     if (effectiveGroups.length === 0) return;
-    if (!effectiveGroups.some((group) => group.id === activeGroup)) {
+    if (activeGroup !== 'account' && !effectiveGroups.some((group) => group.id === activeGroup)) {
       setActiveGroup(effectiveGroups[0].id);
     }
   }, [activeGroup, effectiveGroups]);
@@ -312,12 +306,7 @@ export default function Settings() {
     <div className="space-y-6">
       <PageHeader
         title="Settings"
-        subtitle="Configure organization-wide attendance behavior, calendar rules, regional preferences, and device defaults."
-        actions={
-          <Button onClick={handleSave} loading={saving} disabled={!dirty}>
-            Save changes
-          </Button>
-        }
+        subtitle="Choose a section, change it, then save."
       />
 
       {error && (
@@ -330,37 +319,24 @@ export default function Settings() {
         </Alert>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[250px_minmax(0,1fr)]">
-        <Card bodyClassName="p-2">
-          <nav className="space-y-1" aria-label="Settings sections">
-            {effectiveGroups.map((group) => {
-              const count = Object.values(meta).filter((field) => field.group === group.id).length;
-              const active = activeGroup === group.id;
+      <nav className="flex flex-wrap gap-2" aria-label="Settings sections">
+        {[...effectiveGroups, { id: 'account', label: 'My password' }].map((group) => (
+          <button
+            key={group.id}
+            type="button"
+            aria-current={activeGroup === group.id ? 'page' : undefined}
+            onClick={() => setActiveGroup(group.id)}
+            className={`tab ${activeGroup === group.id ? 'tab-active' : ''}`}
+          >
+            {group.label}
+          </button>
+        ))}
+      </nav>
 
-              return (
-                <button
-                  key={group.id}
-                  type="button"
-                  onClick={() => setActiveGroup(group.id)}
-                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${active
-                    ? 'bg-blue-50 text-blue-700'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950'}`}
-                >
-                  <svg className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7} d={group.icon || GROUP_FALLBACKS[group.id]?.icon} />
-                  </svg>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{group.label}</span>
-                    <span className="block text-[11px] opacity-60">{count} setting{count === 1 ? '' : 's'}</span>
-                  </span>
-                </button>
-              );
-            })}
-          </nav>
-        </Card>
-
-        <div className="min-w-0 space-y-6">
-          <Card
+        <div className="max-w-4xl space-y-4">
+          {activeGroup === 'account' && <ChangePasswordCard />}
+          {activeGroup === 'email_alerts' && <EmailAlertsSettings />}
+          {!['account', 'email_alerts'].includes(activeGroup) && <Card
             title={currentGroup?.label || 'Settings'}
             subtitle={GROUP_DESCRIPTIONS[activeGroup] || 'Organization-wide configuration.'}
           >
@@ -378,7 +354,7 @@ export default function Settings() {
                 ))}
               </div>
             )}
-          </Card>
+          </Card>}
 
           {activeGroup === 'regional' && (
             <>
@@ -392,91 +368,6 @@ export default function Settings() {
             </>
           )}
 
-          {activeGroup === 'work_schedule' && (
-            <Card
-              title="Schedule summary"
-              subtitle="A quick interpretation of the current organization defaults."
-            >
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                <div className="rounded-xl border border-slate-200 p-4">
-                  <p className="text-xs font-medium text-slate-500">Standard shift</p>
-                  <p className="mt-1 text-sm font-semibold text-slate-900">
-                    {settings.shift_start || '09:00'} – {settings.shift_end || '17:00'}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 p-4">
-                  <p className="text-xs font-medium text-slate-500">Full / half day</p>
-                  <p className="mt-1 text-sm font-semibold text-slate-900">
-                    {settings.working_hours_full_day || 8}h / {settings.working_hours_half_day || 4}h
-                  </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 p-4">
-                  <p className="text-xs font-medium text-slate-500">Late threshold</p>
-                  <p className="mt-1 text-sm font-semibold text-slate-900">
-                    {settings.late_threshold_minutes || 15} minutes
-                  </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 p-4">
-                  <p className="text-xs font-medium text-slate-500">Punch sessions</p>
-                  <p className="mt-1 text-sm font-semibold text-slate-900">
-                    {settings.enable_split_shift_punching === 'true'
-                      ? `Up to ${settings.max_daily_punch_sessions || 1}`
-                      : 'Single session'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-5 flex flex-col gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <p className="text-sm font-semibold text-blue-950">Holiday calendar</p>
-                  <p className="mt-1 text-xs leading-5 text-blue-800">
-                    Company holidays affect working-day calculations, attendance summaries, and sandwich rules.
-                  </p>
-                </div>
-                <Link to="/holidays" className="btn-secondary btn-sm shrink-0">Manage holidays</Link>
-              </div>
-            </Card>
-          )}
-
-          {activeGroup === 'formatted_attendance' && (
-            <Card
-              title="How these settings are used"
-              subtitle="Changing these values recalculates the formatted four-slot view when you reload Records."
-            >
-              <p className="text-sm leading-6 text-slate-600">
-                Standard Check-in and Standard Check-out affect attendance time differences;
-                Standard Lunch affects the lunch and working-hour calculations; and the
-                Correction Window checks for nearby scans when identifying anomalies.
-                These settings do not modify original K40 punches or the terminal's Check In/Out mode.
-              </p>
-              <Link to="/attendance?view=formatted" className="btn-secondary btn-sm mt-4 inline-flex">
-                Open Attendance Table
-              </Link>
-            </Card>
-          )}
-
-          {activeGroup === 'attendance_rules' && (
-            <Card
-              title="Attendance analysis"
-              subtitle="These tools inspect the results produced by the attendance rules above."
-            >
-              <div className="flex flex-wrap gap-2">
-                <Link to="/punctuality" className="btn-secondary btn-sm">Punctuality analysis</Link>
-                <Link to="/monthly-summary" className="btn-secondary btn-sm">Monthly summary</Link>
-                <Link to="/leaves" className="btn-secondary btn-sm">Leave & sandwich review</Link>
-              </div>
-            </Card>
-          )}
-
-          {activeGroup === 'leave' && (
-            <Card
-              title="Leave review"
-              subtitle="Sandwich rules are configured here; generated and approved leave records are reviewed separately."
-            >
-              <Link to="/leaves" className="btn-secondary btn-sm">Open leave & sandwich review</Link>
-            </Card>
-          )}
-
           {activeGroup === 'device' && (
             <>
               <Card
@@ -488,9 +379,7 @@ export default function Settings() {
               <RemoteAccessSettings />
             </>
           )}
-          <ChangePasswordCard />
         </div>
-      </div>
 
       {dirty && (
         <div className="sticky bottom-4 z-20 rounded-xl border border-blue-200 bg-white p-3 shadow-lg">

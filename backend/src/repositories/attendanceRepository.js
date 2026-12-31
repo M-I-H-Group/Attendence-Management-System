@@ -150,10 +150,13 @@ function findExistingKeys(chunks, includeOvertime = false) {
 }
 
 function findNearDuplicate(employee_id, check_type, windowStart, checkTime, isOvertime = 0) {
-  return db().prepare(
-    `SELECT id FROM attendance_records WHERE employee_id = ? AND check_type = ? AND is_overtime = ?
+  // A repeat press only: the LAST punch in the window must be the same key.
+  // IN, OUT, IN within a minute is three real presses, not a duplicate.
+  const last = db().prepare(
+    `SELECT id, check_type FROM attendance_records WHERE employee_id = ? AND is_overtime = ?
       AND check_time >= ? AND check_time <= ? ORDER BY check_time DESC, id DESC LIMIT 1`
-  ).get(employee_id, check_type, isOvertime ? 1 : 0, windowStart, checkTime) || null;
+  ).get(employee_id, isOvertime ? 1 : 0, windowStart, checkTime);
+  return last && last.check_type === check_type ? last : null;
 }
 
 function bulkInsertManual(rows, notes, onInserted = null) {

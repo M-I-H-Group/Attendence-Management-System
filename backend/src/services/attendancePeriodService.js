@@ -72,6 +72,8 @@ function makeEmployeeAggregate(employee) {
     od_wfh_days: 0,
     half_day_days: 0,
     review_days: 0,
+    needs_fix_days: 0,
+    short_hours: 0,
     regular_hours: 0,
     ot_hours: 0,
     total_hours: 0,
@@ -229,7 +231,18 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
         });
       }
 
+      // An automatic half day is a half day in the totals too.
+      if (!currentInProgress && ['present', 'late'].includes(category) && row.status === 'half_day') {
+        category = 'half_day';
+      }
+
       const reviewReasons = historicalReviewReasons({ row, category, day, today, onManualLeave });
+      if (row.workday?.status === 'needs_fix') {
+        aggregate.needs_fix_days += 1;
+        for (const item of row.workday.issues) {
+          if (!reviewReasons.includes(item.message)) reviewReasons.push(item.message);
+        }
+      }
       if (reviewReasons.length) aggregate.review_days += 1;
 
       if (!isWeekendDay && !isHolidayDay) aggregate.working_days += 1;
@@ -238,7 +251,7 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
         if (['present', 'late', 'half_day', 'special'].includes(category)) {
           aggregate.days_present += 1;
         }
-        if (category === 'late') {
+        if (category === 'late' || (category === 'half_day' && row.is_late)) {
           aggregate.late_count += 1;
           aggregate.late_hours += (Number(row.late_by_minutes) || 0) / 60;
         }
@@ -253,6 +266,7 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
       }
 
       aggregate.regular_hours += Number(row.regular_hours) || 0;
+      aggregate.short_hours += Number(row.short_hours) || 0;
       aggregate.ot_hours += Number(row.ot_hours) || 0;
       aggregate.total_check_ins += countCsv(row.check_ins) + countCsv(row.ot_check_ins);
       aggregate.total_check_outs += countCsv(row.check_outs) + countCsv(row.ot_check_outs);
@@ -313,7 +327,9 @@ async function buildAttendancePeriod({ startDate, endDate, department_id } = {})
     aggregate.ot_hours = roundHours(aggregate.ot_hours);
     aggregate.total_hours = roundHours(aggregate.regular_hours + aggregate.ot_hours);
     aggregate.late_hours = roundHours(aggregate.late_hours);
-    aggregate.owed_hours = roundHours(Math.max(0, aggregate.late_hours - aggregate.ot_hours));
+    // Owed = time missing inside office hours. Overtime does not cancel it.
+    aggregate.short_hours = roundHours(aggregate.short_hours);
+    aggregate.owed_hours = aggregate.short_hours;
     aggregate.unpaid_leave_days = aggregate.leaves_taken;
     aggregate.total_absent_days = aggregate.leaves_taken + aggregate.sandwich_unpaid_days;
     aggregate.deduction_days = aggregate.total_absent_days;

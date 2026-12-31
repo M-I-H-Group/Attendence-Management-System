@@ -505,7 +505,17 @@ async function reprocessUnmatchedEventsForDeviceUser(deviceId, deviceUserId, {
     ...(settings || {}),
     timezone: timezone || settings?.timezone || 'Asia/Kathmandu',
   };
-  const processed = await processDeviceLogs(logs, deviceConfig, effectiveSettings);
+  // Save the database once per 100 punches: importing someone later can mean
+  // months of waiting punches. A bad record falls back to one-by-one.
+  let processed;
+  try {
+    processed = await processDeviceLogs(logs, deviceConfig, effectiveSettings, {
+      atomicChunkSize: 100, emitAttendance: logs.length <= 50,
+    });
+  } catch (error) {
+    console.warn(`[SyncService] Batch reconciliation failed, retrying one by one: ${error.message}`);
+    processed = await processDeviceLogs(logs, deviceConfig, effectiveSettings);
+  }
   if (processed.importedRecords.length > 0) {
     try {
       await resyncPunchedEmployees(processed.importedRecords);
@@ -940,6 +950,8 @@ async function ensureRealtimeStream(deviceId, deviceConfig, connector, syncState
 
 
 async function startAutoSync(deviceId, { skipInitialRecovery = false } = {}) {
+  // In push mode the terminal sends by itself; there is nothing to poll.
+  if (String(process.env.DEVICE_TRANSPORT || '').toLowerCase() === 'push') return;
   if (autoSyncIntervals.has(deviceId)) return;
   const configured = db().prepare('SELECT * FROM device_configs WHERE id = ?').get(deviceId);
   if (!configured || Number(configured.is_active) !== 1 || Number(configured.auto_sync_enabled) !== 1) return;

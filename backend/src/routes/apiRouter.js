@@ -11,6 +11,8 @@ const deviceRoutes = require('./devices');
 const reportRoutes = require('./reports');
 const settingsRoutes = require('./settings');
 const deviceMappingRoutes = require('./deviceMappings');
+const workdayRoutes = require('./workdays');
+const alertRoutes = require('./alerts');
 
 /**
  * Single source of truth for all authenticated AMS business routes.
@@ -29,6 +31,8 @@ function createApiRouter() {
   router.use(reportRoutes);
   router.use(settingsRoutes);
   router.use(deviceMappingRoutes);
+  router.use(workdayRoutes);
+  router.use(alertRoutes);
   return router;
 }
 

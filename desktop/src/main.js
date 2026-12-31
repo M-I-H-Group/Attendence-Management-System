@@ -19,6 +19,7 @@ let desktopApi = null;
 let desktopLayout = null;
 let connectionManager = null;
 let syncService = null;
+let emailAlerts = null;
 let unsubscribeConnectionEvents = null;
 let unsubscribeSyncEvents = null;
 let runtimeShutdownComplete = false;
@@ -213,6 +214,8 @@ async function initializeRuntime() {
   if (!testConnection()) throw new Error('AMS Desktop could not open the local database.');
 
   runMigrations();
+  emailAlerts = requireBackend('services', 'alerts', 'emailAlerts');
+  emailAlerts.start();
   ensureAuthSchema();
 
   // Development can keep the existing .env bootstrap behavior. A packaged
@@ -851,6 +854,7 @@ async function shutdownRuntime() {
   try { await cloudRelayManager?.stop?.(); } catch (error) {
     console.warn('[AMS Desktop] Cloud relay shutdown failed:', error.message);
   }
+  try { emailAlerts?.stop?.(); } catch (_) {}
   try { await syncService?.shutdown?.(); } catch (error) {
     console.warn('[AMS Desktop] Sync shutdown failed:', error.message);
   }

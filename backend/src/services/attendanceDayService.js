@@ -6,6 +6,7 @@ const {
   getDuplicatePunchGapMs,
   isWeekend,
 } = require('./settings');
+const { evaluateDate } = require('./workday/workdayService');
 const { classifyPunctuality } = require('./punctuality');
 const { pairPunchSessions, normalizePunchSequence } = require('./punchSession');
 const { isHolidayDate } = require('./holidayCalendar');
@@ -49,6 +50,8 @@ function sumSessionHours(sessions = []) {
   return total;
 }
 
+const roundTwo = (value) => Math.round(value * 100) / 100;
+
 const STATUS_FLAGS = {
   present: 1,
   half_day: 2,
@@ -78,6 +81,10 @@ async function buildDaySummary(targetDate, department_id) {
     .prepare('SELECT employee_id, status, note FROM attendance_day_status WHERE date = ?')
     .all(targetDate);
   const dayStatusByEmp = new Map(dayStatusRows.map((row) => [row.employee_id, row]));
+  // Hours, lateness and mistakes come from the one shared calculation.
+  const workdays = evaluateDate(targetDate, {
+    employees: rows.map((row) => ({ ...row, id: row.employee_id, employee_id: row.emp_code, first_name: row.emp_name })),
+  });
 
   const summary = rows.map((rawRow) => {
     const manualStatus = dayStatusByEmp.get(rawRow.employee_id);
@@ -92,6 +99,7 @@ async function buildDaySummary(targetDate, department_id) {
       expected_half_day_hours: shift.working_hours_half_day || parseFloat(globalSettings.working_hours_half_day) || 4,
       // Compute before absence/holiday branches hide incomplete raw punches.
       regular_evidence: assessRegularPunches(regularRecordsFromDailyRow(rawRow), { date: targetDate, minGapMs }),
+      workday: workdays.get(Number(rawRow.employee_id)),
     };
     const joinStr = employeeJoinStr(row);
     if (joinStr && targetDate < joinStr) {
@@ -167,7 +175,6 @@ async function buildDaySummary(targetDate, department_id) {
       };
     }
 
-    const dayStatus = manualStatus ? manualStatus.status : 'present';
     const normalized = normalizePunchSequence({
       checkIns: parseCsvDates(row.check_ins),
       checkOuts: parseCsvDates(row.check_outs),
@@ -179,23 +186,14 @@ async function buildDaySummary(targetDate, department_id) {
 
     const sessions = pairPunchSessions(normalized.checkIns, normalized.checkOuts, minGapMs);
     const otSessions = pairPunchSessions(normalized.otCheckIns, normalized.otCheckOuts, minGapMs);
-    const totalRegularHours = sumSessionHours(sessions);
-    const totalOtHours = sumSessionHours(otSessions);
+    const { workday } = row;
+    const regularMinutes = workday.kind === 'off' ? workday.extraMinutes : (workday.workedMinutes || 0);
+    const regularHours = roundTwo(regularMinutes / 60);
+    const otHours = roundTwo(workday.otMinutes / 60);
 
-    const expectedFullHours =
-      shift.working_hours_full_day ||
-      parseFloat(globalSettings.working_hours_full_day) ||
-      8;
-    const expectedHalfHours =
-      shift.working_hours_half_day ||
-      parseFloat(globalSettings.working_hours_half_day) ||
-      4;
-
-    let status = dayStatus;
+    let status = 'present';
     if (correctionStatus && STATUS_FLAGS[correctionStatus]) status = correctionStatus;
-    else if (hasCheckedIn && totalRegularHours >= expectedFullHours) status = 'present';
-    else if (hasCheckedIn && totalRegularHours >= expectedHalfHours) status = 'half_day';
-    else if (hasCheckedIn) status = 'present';
+    else if (hasCheckedIn && workday.kind === 'working' && workday.dayType === 'half') status = 'half_day';
 
     const firstCheckInStr = row.first_check_in ? toTimeStr(row.first_check_in) : null;
     const lastCheckOutStr = row.last_check_out ? toTimeStr(row.last_check_out) : null;
@@ -204,27 +202,25 @@ async function buildDaySummary(targetDate, department_id) {
         ? classifyPunctuality({
             firstCheckIn: timeStringToDate(firstCheckInStr),
             lastCheckOut: timeStringToDate(lastCheckOutStr),
-            shiftStart: shift.shift_start,
-            shiftEnd: shift.shift_end,
+            shiftStart: workday.window?.start || shift.shift_start,
+            shiftEnd: workday.window?.end || shift.shift_end,
             lateThresholdMinutes:
               shift.late_threshold_minutes ?? globalSettings.late_threshold_minutes,
           })
         : null;
-
-    const isLate = punctuality?.check_in?.bucket === 'late';
-    const lateByMinutes = isLate ? Math.abs(punctuality.check_in.diff_minutes) : 0;
 
     return {
       ...row,
       sessions,
       ot_sessions: otSessions,
       repairs: normalized.repairs,
-      regular_hours: Math.round(totalRegularHours * 100) / 100,
-      ot_hours: Math.round(totalOtHours * 100) / 100,
-      working_hours: Math.round((totalRegularHours + totalOtHours) * 100) / 100,
+      regular_hours: regularHours,
+      ot_hours: otHours,
+      working_hours: roundTwo(regularHours + otHours),
+      short_hours: roundTwo((workday.shortMinutes || 0) / 60),
       status,
-      is_late: isLate,
-      late_by_minutes: lateByMinutes,
+      is_late: workday.isLate,
+      late_by_minutes: workday.isLate ? workday.lateMinutes : 0,
       punctuality,
     };
   });

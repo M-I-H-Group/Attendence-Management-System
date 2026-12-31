@@ -36,13 +36,13 @@ test('blob-shaped API failures show backend errors instead of saving JSON disgui
 
 test('Attendance bounded From/To Excel export and all report surfaces omit CSV controls', () => {
   const folder = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
-  const attendance = fs.readFileSync(path.join(folder, 'pages/Attendance.jsx'), 'utf8');
+  const person = fs.readFileSync(path.join(folder, 'features/attendance/PersonView.jsx'), 'utf8');
+  const monthlyReport = fs.readFileSync(path.join(folder, 'features/attendance/MonthlyView.jsx'), 'utf8');
   const monthly = fs.readFileSync(path.join(folder, 'pages/MonthlySummary.jsx'), 'utf8');
-  const formatted = fs.readFileSync(path.join(folder, 'features/attendance/FormattedAttendanceTable.jsx'), 'utf8');
-  assert.match(attendance, /params\.startDate = selectedRange\.from/);
-  assert.match(attendance, /params\.endDate = selectedRange\.to/);
-  assert.doesNotMatch(attendance, /params\.all = '1'/);
-  for (const code of [attendance, monthly, formatted]) {
+  assert.match(person, /params\.startDate = range\.from/);
+  assert.match(person, /params\.endDate = range\.to/);
+  assert.doesNotMatch(person, /params\.all = '1'/);
+  for (const code of [person, monthlyReport, monthly]) {
     assert.doesNotMatch(code, /handleExport\('csv'\)|exportTable\('csv'\)|handleExportAttendance\('csv'\)/);
     assert.match(code, /downloadExcelResponse\(/);
   }

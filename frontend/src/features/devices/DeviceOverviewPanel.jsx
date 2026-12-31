@@ -91,7 +91,7 @@ export default function DeviceOverviewPanel({ device, onError, embedded = false,
         <div className="p-5">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             {[
-              ['Connection Type', info?.transport === 'bridge' ? 'Office Bridge' : 'Direct TCP'],
+              ['Connection Type', info?.transport === 'bridge' ? 'Office Bridge' : info?.transport === 'push' ? 'Device push (ADMS)' : 'Direct TCP'],
               ['Bridge Status', info?.transport === 'bridge' ? (info?.bridge?.connected ? 'Connected' : 'Offline') : 'Not required'],
               ['Configured Model', device.model],
               ['Device Name', info?.device_name],

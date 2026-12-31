@@ -527,8 +527,6 @@ export default function Employees() {
               <Input label="Shift end" type="time" value={form.shift_end} onChange={(event) => setForm({ ...form, shift_end: event.target.value })} />
               <Input label="Grace period (minutes)" type="number" min="0" value={form.grace_period_minutes} onChange={(event) => setForm({ ...form, grace_period_minutes: event.target.value })} />
               <Input label="Late threshold (minutes)" type="number" min="0" value={form.late_threshold_minutes} onChange={(event) => setForm({ ...form, late_threshold_minutes: event.target.value })} />
-              <Input label="Full day hours" type="number" min="1" max="16" step="0.5" value={form.working_hours_full_day} onChange={(event) => setForm({ ...form, working_hours_full_day: event.target.value })} />
-              <Input label="Half day hours" type="number" min="1" max="16" step="0.5" value={form.working_hours_half_day} onChange={(event) => setForm({ ...form, working_hours_half_day: event.target.value })} />
             </div>
           </section>
         </form>

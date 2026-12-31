@@ -2,7 +2,7 @@ const { DEFAULT_SETTINGS, SETTINGS_META } = require('./settings');
 
 // Validate before saving anything: the Settings page submits all fields at
 // once. Reject the whole change set if any field is invalid.
-function validateSettingsUpdate(payload) {
+function validateSettingsUpdate(payload, current = {}) {
   if (!payload || Array.isArray(payload) || typeof payload !== 'object') {
     return { valid: false, error: 'Settings must be a JSON object.' };
   }
@@ -45,7 +45,26 @@ function validateSettingsUpdate(payload) {
     }
     values[key] = str;
   }
+  const orderError = checkTimeOrder({ ...current, ...values });
+  if (orderError) return { valid: false, error: orderError };
   return { valid: true, values };
+}
+
+// Times that only make sense together.
+function checkTimeOrder(all) {
+  const rules = [
+    ['shift_start', 'shift_end', 'Office end must be later than Office start.'],
+    ['lunch_window_start', 'lunch_window_end', 'Lunch time until must be later than Lunch time from.'],
+    ['half_day_auto_after', 'half_day_start_time', 'Half day start must be later than the half day Check In limit.'],
+    ['shift_start', 'half_day_start_time', 'Half day must start after Office start.'],
+    ['half_day_start_time', 'shift_end', 'Half day must start before Office end.'],
+    ['half_day_start_time', 'half_day_leave_before', 'The half day Check Out limit must be later than the half day start.'],
+    ['half_day_leave_before', 'shift_end', 'The half day Check Out limit must be before Office end.'],
+  ];
+  for (const [earlier, later, message] of rules) {
+    if (all[earlier] && all[later] && all[earlier] >= all[later]) return message;
+  }
+  return null;
 }
 
 module.exports = { validateSettingsUpdate };

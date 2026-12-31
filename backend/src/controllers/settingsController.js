@@ -1,5 +1,5 @@
 const settingsRepository = require('../repositories/settingsRepository');
-const { SETTINGS_META, SETTINGS_GROUPS, loadSettings } = require('../services/settings');
+const { VISIBLE_SETTINGS_META, SETTINGS_GROUPS, loadSettings } = require('../services/settings');
 const { syncOrg } = require('../services/sandwichSync');
 const { validateSettingsUpdate } = require('../services/validateSettings');
 const { assertSettingsSnapshot } = require('../services/editPreconditions');
@@ -16,7 +16,7 @@ const SANDWICH_SENSITIVE_KEYS = new Set([
 async function getSettings(req, res) {
   try {
     const settings = loadSettings({ strict: true });
-    res.json({ settings, meta: SETTINGS_META, groups: SETTINGS_GROUPS });
+    res.json({ settings, meta: VISIBLE_SETTINGS_META, groups: SETTINGS_GROUPS });
   } catch (error) {
     console.error('Get settings error:', error);
     res.status(503).json({ error: 'Unable to load saved settings. Do not edit until the database is available.' });
@@ -25,11 +25,11 @@ async function getSettings(req, res) {
 
 async function updateSettings(req, res) {
   try {
-    const validation = validateSettingsUpdate(req.body);
+    const current = loadSettings({ strict: true });
+    const validation = validateSettingsUpdate(req.body, current);
     if (!validation.valid) return res.status(400).json({ error: validation.error });
     const filtered = validation.values;
 
-    const current = loadSettings({ strict: true });
     assertSettingsSnapshot(req.body.expected_settings, current, filtered);
     const changed = Object.fromEntries(Object.entries(filtered).filter(([key,value]) => current[key] !== value));
     const affectsSandwich = Object.keys(changed).some(k => SANDWICH_SENSITIVE_KEYS.has(k));
@@ -41,7 +41,7 @@ async function updateSettings(req, res) {
       await syncOrg().catch(err => console.error('Sandwich resync after settings change failed:', err));
     }
 
-    res.json({ message: 'Settings updated', settings, meta: SETTINGS_META, groups: SETTINGS_GROUPS });
+    res.json({ message: 'Settings updated', settings, meta: VISIBLE_SETTINGS_META, groups: SETTINGS_GROUPS });
   } catch (error) {
     if (error.statusCode !== 409) console.error('Update settings error:', error);
     res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Internal server error', ...(error.code ? { code: error.code } : {}) });

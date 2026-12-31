@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { DEFAULT_SETTINGS, SETTINGS_META, SETTINGS_GROUPS } = require('../src/services/settings');
+const { DEFAULT_SETTINGS, SETTINGS_META, SETTINGS_GROUPS, VISIBLE_SETTINGS_META } = require('../src/services/settings');
 const { calculateDiffs, cleanPunches } = require('../src/services/formattedAttendanceService');
 
 const keys = [
@@ -13,12 +13,14 @@ const keys = [
   'formatted_correction_window_minutes',
 ];
 
-test('all functional formatted-table settings are exposed in dedicated global Settings section', () => {
-  assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'formatted_attendance'));
+test('old table settings are preserved and validated; lunch now lives with the office rules', () => {
   for (const key of keys) {
-    assert.equal(SETTINGS_META[key]?.group, 'formatted_attendance', key);
     assert.ok(Object.hasOwn(DEFAULT_SETTINGS, key), `Must preserve persisted key ${key}`);
+    assert.ok(SETTINGS_META[key], `Must still validate ${key}`);
   }
+  assert.ok(SETTINGS_GROUPS.some((group) => group.id === 'attendance_rules'));
+  assert.equal(VISIBLE_SETTINGS_META.standard_lunch_minutes.group, 'attendance_rules');
+  assert.equal(Object.hasOwn(VISIBLE_SETTINGS_META, 'formatted_standard_check_in'), false);
 });
 
 test('changing standard in/out and lunch inputs changes actual formatted attendance calculations', () => {

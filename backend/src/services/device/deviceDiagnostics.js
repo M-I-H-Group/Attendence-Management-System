@@ -44,6 +44,10 @@ async function testConnection({ ip_address, port = 4370, timeoutMs = 5000 }) {
     );
   }
 
+  if (String(process.env.DEVICE_TRANSPORT || '').toLowerCase() === 'push') {
+    throw new Error('This server never dials the terminal (push mode). The terminal shows as connected when it calls AMS: check COMM > Cloud Server Setting on the device.');
+  }
+
   const device = new ZKTecoDevice(ip_address, normalizedPort);
   const startedAt = Date.now();
 

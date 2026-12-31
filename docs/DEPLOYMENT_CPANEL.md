@@ -1,3 +1,5 @@
+> **Newer guide:** for ams.mihgroup.com.np follow [CPANEL_GUIDE.md](CPANEL_GUIDE.md). The page below describes the older Office Bridge method.
+
 # AMS cPanel Deployment
 
 This is the supported simple deployment path for the current AMS release.

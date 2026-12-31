@@ -276,6 +276,9 @@ async function pullLogsFromDevice(req, res) {
     const forceFull = String(req.query?.full || '').toLowerCase() === '1'
       || String(req.query?.full || '').toLowerCase() === 'true'
       || req.body?.full === true;
+    if (String(process.env.DEVICE_TRANSPORT || '').toLowerCase() === 'push') {
+      require('../services/push/admsService').requestHistory(id);
+    }
     const { pullLogsFromDevice } = require('../services/device/syncService');
     const result = await pullLogsFromDevice(id, { forceFull });
     res.json({ message: 'Logs pulled from device', ...result, result });

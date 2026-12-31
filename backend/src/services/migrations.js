@@ -380,6 +380,8 @@ function runMigrations() {
 
   // Backward-compatible upgrades for databases created before Phase A.
   ensureColumn('employees', 'archived_at', 'TEXT');
+  // Which half an admin chose for a half day: 'first', 'second' or NULL (detect).
+  ensureColumn('attendance_day_status', 'half_session', 'TEXT');
   ensureColumn('device_configs', 'auto_sync_enabled', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn('device_configs', 'connection_mode', "TEXT NOT NULL DEFAULT 'local'");
   ensureColumn('device_configs', 'transfer_key', 'TEXT');
@@ -411,6 +413,33 @@ function runMigrations() {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_device_transfer_history_outcome
       ON device_transfer_imports(package_id, checksum, selection_digest, outcome_digest)
       WHERE selection_digest IS NOT NULL AND outcome_digest IS NOT NULL;
+  `);
+
+  // The hours calculation looks up each punch's device key.
+  getDb().exec('CREATE INDEX IF NOT EXISTS idx_raw_events_record ON raw_device_events(attendance_record_id)');
+
+  // Mistake emails: one SMTP configuration and a queue so nothing is sent twice.
+  getDb().exec(`
+    CREATE TABLE IF NOT EXISTS notification_settings (
+      id INTEGER PRIMARY KEY CHECK(id = 1),
+      enabled INTEGER NOT NULL DEFAULT 0,
+      host TEXT, port INTEGER NOT NULL DEFAULT 587, security TEXT NOT NULL DEFAULT 'starttls',
+      username TEXT, password_enc TEXT, from_name TEXT, from_email TEXT, admin_emails TEXT,
+      send_to_employee INTEGER NOT NULL DEFAULT 1, send_to_admin INTEGER NOT NULL DEFAULT 1,
+      enabled_since TEXT
+    );
+    CREATE TABLE IF NOT EXISTS email_outbox (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      dedupe_key TEXT NOT NULL UNIQUE,
+      employee_id INTEGER, date TEXT, issue_key TEXT,
+      recipients TEXT, subject TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      next_attempt_at INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      sent_at TEXT
+    );
   `);
 
   // Backfill stable, per-record origin identities in a single transaction.
@@ -489,6 +518,10 @@ function runMigrations() {
     }
 
     console.log('Default settings seeded');
+  }
+
+  if (require('./workday/policyMigration').migrateAttendancePolicy(getDb())) {
+    console.log('Attendance rules upgraded (see Settings > Office hours and rules)');
   }
 
   console.log('Database tables ready');

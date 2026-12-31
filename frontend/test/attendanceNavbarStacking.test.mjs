@@ -6,7 +6,7 @@ import path from 'node:path';
 const root = path.resolve(import.meta.dirname, '../src');
 const topbar = fs.readFileSync(path.join(root, 'components/layout/Topbar.jsx'), 'utf8');
 const sidebar = fs.readFileSync(path.join(root, 'components/layout/Sidebar.jsx'), 'utf8');
-const formatted = fs.readFileSync(path.join(root, 'features/attendance/FormattedAttendanceTable.jsx'), 'utf8');
+const person = fs.readFileSync(path.join(root, 'features/attendance/PersonView.jsx'), 'utf8');
 
 function getZIndex(source, name, expression) {
   const match = source.match(expression);
@@ -14,14 +14,10 @@ function getZIndex(source, name, expression) {
   return Number(match[1]);
 }
 
-test('sticky employee names never paint over the dashboard navbar', () => {
+test('the sticky range total never paints over the dashboard navbar', () => {
   const navbar = getZIndex(topbar, 'topbar', /<header className="sticky top-0 z-(\d+)/);
-  const heading = getZIndex(formatted, 'employee column heading', /'sticky left-0 z-(\d+) min-w-\[230px\]/);
-  const cells = getZIndex(formatted, 'employee data cells', /`sticky left-0 z-(\d+) border-b border-r/);
-  assert.ok(navbar > heading, 'Navbar must be above sticky employee heading');
-  assert.ok(navbar > cells, 'Navbar must be above sticky employee names');
-  assert.ok(heading > cells, 'Employee heading must appear above the names during table scroll');
-  assert.match(formatted, /overflow-x-auto/);
+  const total = getZIndex(person, 'range total', /className="sticky bottom-3 z-(\d+)/);
+  assert.ok(navbar > total, 'Navbar must be above the sticky total');
 });
 
 test('mobile navigation overlay and drawer stay above the navbar', () => {

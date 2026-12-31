@@ -1,0 +1,8 @@
+# Add these lines at the TOP of the .htaccess file of ams.mihgroup.com.np
+# (keep the Passenger lines that cPanel wrote). They send browsers to HTTPS but
+# let the attendance device use plain HTTP on /iclock.
+RewriteEngine On
+RewriteCond %{HTTPS} off
+RewriteCond %{REQUEST_URI} !^/iclock
+RewriteCond %{REQUEST_URI} !^/\.well-known
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]

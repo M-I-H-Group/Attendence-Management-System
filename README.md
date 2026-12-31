@@ -2,6 +2,15 @@
 
 MIH Group Pvt Ltd attendance management platform with employee management, attendance records, reports, AD/BS date support, Socket.IO updates, and ZKTeco biometric-device integration.
 
+## New: accurate attendance
+
+Start with [START_HERE.md](START_HERE.md).
+
+- One rule engine for every screen: any number of check-ins and outs, time away subtracted, automatic half days.
+- Day, Person, Needs fix and Monthly report screens with a red (in) and blue (out) timeline.
+- Email alerts for wrong punches through your own SMTP server.
+- Guides: [features](docs/FEATURE_GUIDE.md), [upgrade and deploy](docs/UPGRADE_AND_DEPLOY.md), [Vercel and Supabase plan](docs/VERCEL_SUPABASE_GUIDE.md).
+
 ## Stack
 
 ### Backend
@@ -97,6 +106,8 @@ Device passwords are not returned to the browser.
 
 ## Device transport modes
 
+For cPanel use `DEVICE_TRANSPORT=push` (the terminal calls the server). Full steps: [docs/CPANEL_GUIDE.md](docs/CPANEL_GUIDE.md).
+
 ### Direct
 
 Default for an AMS backend that can reach the device on the office Wi-Fi/network:
@@ -180,7 +191,7 @@ On this experimental branch, a remote AMS Desktop can request a bounded, read-on
 
 ## Excel-only attendance exports — experimental feature branch
 
-Attendance, Punch Details, Monthly Summary and Formatted Attendance Table now offer **Excel (.xlsx)** export only. Punch Details exports use the currently selected **From** and **To** dates; the backend rejects oversized ranges instead of returning truncated data. The download verifies XLSX ZIP bytes before saving, waits before releasing the temporary URL (important for Firefox), and displays server errors instead of downloading JSON as a corrupted workbook. See [Excel export repair and testing](docs/EXCEL_EXPORT_FIX.md). These changes still require local tests and a real Excel open check.
+The Person screen, Monthly report and Monthly Summary offer **Excel (.xlsx)** export only. **Export punches** on the Person screen uses the selected **From** and **To** dates; the backend rejects oversized ranges instead of returning truncated data. The download verifies XLSX ZIP bytes before saving, waits before releasing the temporary URL (important for Firefox), and displays server errors instead of downloading JSON as a corrupted workbook. See [Excel export repair and testing](docs/EXCEL_EXPORT_FIX.md). These changes still require local tests and a real Excel open check.
 
 ## K40 roster management — experimental feature branch
 

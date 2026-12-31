@@ -97,9 +97,9 @@ test('formatted anomaly query loads original raw_device_events state for diagnos
   const source = fs.readFileSync(path.join(__dirname, '../src/services/formattedAttendanceService.js'), 'utf8');
   assert.match(source, /SELECT rde\.raw_state/);
   assert.match(source, /AS device_raw_state/);
-  const ui = fs.readFileSync(path.join(__dirname, '../../frontend/src/features/attendance/FormattedAttendanceTable.jsx'), 'utf8');
-  assert.match(ui, /K40 Raw State/);
-  assert.match(ui, /exception\.device_raw_state/);
+  // The daily screens get their diagnosis from the same original terminal state.
+  const workday = fs.readFileSync(path.join(__dirname, '../src/services/workday/workdayService.js'), 'utf8');
+  assert.match(workday, /raw_state/);
 });
 
 test('formatted attendance sorting keeps employee rows grouped by date', () => {

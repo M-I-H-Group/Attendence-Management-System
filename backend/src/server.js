@@ -28,6 +28,7 @@ const { frontendFallback } = require('./utils/frontendFallback');
 const { authenticate, authenticateSocket, enforceTrustedOrigin } = require('./middlewares/auth');
 const { bootstrapInitialUser } = require('./services/authService');
 const { runMigrations } = require('./services/migrations');
+const emailAlerts = require('./services/alerts/emailAlerts');
 const { logger } = require('./utils/logger');
 if (isAcceptanceMode()) console.log('[AMS acceptance startup] backend dependencies loaded');
 
@@ -43,6 +44,8 @@ if (process.env.TRUST_PROXY) {
 
 // Baseline HTTP hardening and CORS.
 app.use(securityHeaders);
+// Terminal push protocol. Before the body parsers: the device sends plain text.
+app.use('/iclock', require('./routes/iclock'));
 const corsMiddleware = configureCors();
 app.use(corsMiddleware);
 app.use(express.json({ limit: '1mb' }));
@@ -87,7 +90,7 @@ if (String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase() === 'bridge')
   });
   logger.info(`Device transport: bridge (${process.env.BRIDGE_PATH || '/device-bridge'})`);
 } else {
-  logger.info('Device transport: direct');
+  logger.info(`Device transport: ${String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase()}`);
 }
 
 // Public API routes.
@@ -99,6 +102,8 @@ app.use('/api', (_req, res, next) => {
   next();
 });
 app.use('/api', authRoutes);
+// The office agent signs in with AGENT_TOKEN, not a user session.
+app.use('/api/agent', require('./routes/agent'));
 
 // All normal AMS business APIs require a valid authenticated session. Mutating
 // browser requests must also originate from the configured frontend origin.
@@ -187,6 +192,7 @@ async function shutdown(signal) {
   shuttingDown = true;
   logger.info(`Received ${signal}, shutting down gracefully...`);
   try {
+    emailAlerts.stop();
     await shutdownSync();
     await connectionManager.shutdown();
     if (String(process.env.DEVICE_TRANSPORT || 'direct').toLowerCase() === 'bridge') {
@@ -257,6 +263,7 @@ async function startServer() {
   if (isAcceptanceMode()) console.log('ISOLATED ACCEPTANCE: loopback only, disposable SQLite, simulated K40; no live hardware');
   else if (dbConnected) startDailySandwichSync();
   if (!isAcceptanceMode()) autoConnectDevices();
+  emailAlerts.start();
 }
 
 let sandwichSyncRunning = false;

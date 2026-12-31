@@ -30,3 +30,6 @@ relay/data/
 
 # AMS local database writer ownership marker
 *.writer.lock
+
+.env.agent
+agent-state.json*

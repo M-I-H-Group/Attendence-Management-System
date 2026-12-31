@@ -14,14 +14,14 @@ const DEFAULT_SETTINGS = {
   date_system: 'AD',
   first_day_of_week: '0',
 
-  shift_start: '09:00',
-  shift_end: '17:00',
+  shift_start: '10:00',
+  shift_end: '18:00',
   grace_period_minutes: '15',
   late_threshold_minutes: '15',
   overtime_threshold_hours: '8',
   weekend_days: '0,6',
-  working_hours_full_day: '8',
-  working_hours_half_day: '4',
+  working_hours_full_day: '7.5',
+  working_hours_half_day: '3.5',
   enable_grace_period: 'true',
   enable_overtime_tracking: 'true',
   enable_split_shift_punching: 'false',
@@ -49,7 +49,17 @@ const DEFAULT_SETTINGS = {
   attendance_cutoff_days: '7',
   allow_future_attendance: 'false',
   rounding_rule: 'none',
-  duplicate_punch_interval_minutes: '0',
+  duplicate_punch_interval_minutes: '2',
+  lunch_window_start: '12:00',
+  lunch_window_end: '15:00',
+  half_day_auto_enabled: 'true',
+  half_day_auto_after: '13:00',
+  half_day_start_time: '14:00',
+  half_day_leave_before: '15:00',
+  half_day_lunch_minutes: '30',
+  missing_checkout_after: '19:00',
+  // Set by the one-time upgrade in services/workday/policyMigration.js.
+  attendance_policy_version: '2',
   attendance_hours_mode: 'every_valid_pair',
   formatted_standard_check_in: '10:00',
   formatted_standard_check_out: '18:00',
@@ -273,21 +283,20 @@ const SETTINGS_META = {
     options: [{ value: 'AD', label: 'English (AD)' }, { value: 'BS', label: 'Nepali (BS)' }],
   },
   first_day_of_week: { label: 'First Day of Week', type: 'select', group: 'regional', options: [{ value: '0', label: 'Sunday' }, { value: '1', label: 'Monday' }, { value: '6', label: 'Saturday' }] },
-  shift_start: { label: 'Shift Start Time', type: 'time', group: 'work_schedule' },
-  shift_end: { label: 'Shift End Time', type: 'time', group: 'work_schedule' },
-  grace_period_minutes: { label: 'Grace Period (minutes)', type: 'number', group: 'work_schedule', min: 0, max: 120 },
-  late_threshold_minutes: { label: 'Late Threshold (minutes)', type: 'number', group: 'work_schedule', min: 0, max: 180 },
-  overtime_threshold_hours: { label: 'Overtime Threshold (hours)', type: 'number', group: 'work_schedule', min: 0, max: 24, step: 0.5 },
-  weekend_days: { label: 'Weekend Days', type: 'weekdays', group: 'work_schedule' },
-  working_hours_full_day: { label: 'Full Day Hours', type: 'number', group: 'work_schedule', min: 1, max: 16, step: 0.5 },
-  working_hours_half_day: { label: 'Half Day Hours', type: 'number', group: 'work_schedule', min: 1, max: 16, step: 0.5 },
-  enable_grace_period: { label: 'Enable Grace Period', type: 'toggle', group: 'work_schedule' },
-  enable_overtime_tracking: { label: 'Enable Overtime Tracking', type: 'toggle', group: 'work_schedule' },
-  enable_split_shift_punching: { label: 'Enable Split Shift Punching', type: 'toggle', group: 'work_schedule' },
-  max_daily_punch_sessions: { label: 'Max Daily Punch Sessions', type: 'number', group: 'work_schedule', min: 1, max: 4, step: 1 },
-  half_day_cutoff_time: { label: 'Half Day Cutoff Time', type: 'time', group: 'work_schedule' },
-  max_early_check_in_minutes: { label: 'Max Early Check-in (minutes)', type: 'number', group: 'work_schedule', min: 0, max: 240 },
-  min_check_in_interval_hours: { label: 'Min Check-in Interval (hours)', type: 'number', group: 'work_schedule', min: 0, max: 24, step: 0.5 },
+  shift_start: { label: 'Office start', type: 'time', group: 'attendance_rules', help: 'Time before this is not counted.' },
+  shift_end: { label: 'Office end', type: 'time', group: 'attendance_rules', help: 'Time after this is not counted. The real punch time is still shown.' },
+  standard_lunch_minutes: { label: 'Lunch break (minutes)', type: 'number', group: 'attendance_rules', min: 0, max: 240, step: 1, help: 'One break up to this long is free. Office hours minus lunch is the required time.' },
+  lunch_window_start: { label: 'Lunch time from', type: 'time', group: 'attendance_rules' },
+  lunch_window_end: { label: 'Lunch time until', type: 'time', group: 'attendance_rules', help: 'The longest break in this period (or one taken with the Break Out key) is treated as lunch.' },
+  half_day_auto_enabled: { label: 'Automatic half day', type: 'toggle', group: 'attendance_rules', help: 'Detects a first-half or second-half day from the punches.' },
+  half_day_auto_after: { label: 'Half day if first Check In is after', type: 'time', group: 'attendance_rules' },
+  half_day_start_time: { label: 'Half day starts at', type: 'time', group: 'attendance_rules', help: 'First half: office start to here. Second half: here to office end.' },
+  half_day_leave_before: { label: 'Half day if last Check Out is before', type: 'time', group: 'attendance_rules', help: 'Left before this and never came back: first-half day. Leaving later is a full day with missing time.' },
+  half_day_lunch_minutes: { label: 'Lunch inside a half day (minutes)', type: 'number', group: 'attendance_rules', min: 0, max: 120, step: 1 },
+  late_threshold_minutes: { label: 'Mark as late after (minutes)', type: 'number', group: 'attendance_rules', min: 0, max: 180, step: 1, help: 'Only the Late label. Every minute is still counted in the hours.' },
+  duplicate_punch_interval_minutes: { label: 'Ignore repeat press within (minutes)', type: 'number', group: 'attendance_rules', min: 0, max: 60, step: 1 },
+  missing_checkout_after: { label: 'Report missing Check Out after', type: 'time', group: 'attendance_rules', help: 'Until this time, today counts as still in progress.' },
+  weekend_days: { label: 'Weekend Days', type: 'weekdays', group: 'attendance_rules' },
   leave_types: { label: 'Leave Types (comma-separated)', type: 'text', group: 'leave' },
   annual_leave_days_per_year: { label: 'Annual Leave Days/Year', type: 'number', group: 'leave', min: 0, max: 365 },
   sick_leave_days_per_year: { label: 'Sick Leave Days/Year', type: 'number', group: 'leave', min: 0, max: 365 },
@@ -305,21 +314,6 @@ const SETTINGS_META = {
   attendance_cutoff_days: { label: 'Attendance Cutoff (days)', type: 'number', group: 'attendance_rules', min: 0, max: 365 },
   allow_future_attendance: { label: 'Allow Future Attendance', type: 'toggle', group: 'attendance_rules' },
   rounding_rule: { label: 'Time Rounding Rule', type: 'select', group: 'attendance_rules', options: [{ value: 'none', label: 'No Rounding' }, { value: '5', label: 'Nearest 5 Minutes' }, { value: '10', label: 'Nearest 10 Minutes' }, { value: '15', label: 'Nearest 15 Minutes' }] },
-  duplicate_punch_interval_minutes: { label: 'Duplicate Punch Interval (min)', type: 'number', group: 'attendance_rules', min: 0, max: 60 },
-  formatted_standard_check_in: { label: 'Formatted Table Standard Check-in', type: 'time', group: 'formatted_attendance', help: 'Used for D1 and standard check-in comparisons in Records → Attendance Table; does not change the K40 or employee shifts.' },
-  formatted_standard_check_out: { label: 'Formatted Table Standard Check-out', type: 'time', group: 'formatted_attendance', help: 'Used for D3 and standard check-out comparisons in Records → Attendance Table; does not change the K40 or employee shifts.' },
-  standard_lunch_minutes: { label: 'Formatted Table Standard Lunch (minutes)', type: 'number', group: 'formatted_attendance', min: 0, max: 240, help: 'Minutes in the formatted attendance working-hour/lunch calculations (D2); does not change other AMS shift rules.' },
-  formatted_correction_window_minutes: { label: 'Formatted Mapping Window (minutes)', type: 'number', group: 'formatted_attendance', min: 0, max: 60, help: 'How many minutes the formatted table scans for a nearby matching punch when highlighting double scans or unexpected IN/OUT sequences; does not rewrite punches or configure K40 mode.' },
-  attendance_hours_mode: {
-    label: 'Daily Hours Calculation Mode',
-    type: 'select',
-    group: 'formatted_attendance',
-    help: 'Every Valid Pair sums each IN→OUT session and excludes breaks. First In / Last Out counts total span from first punch to last punch.',
-    options: [
-      { value: 'every_valid_pair', label: 'Every Valid Pair (excl. breaks)' },
-      { value: 'first_in_last_out', label: 'First In / Last Out' },
-    ],
-  },
   auto_sync_interval_minutes: { label: 'Auto-Sync Interval (minutes, 0=disabled)', type: 'number', group: 'device', min: 0, max: 1440 },
   sync_interval_seconds: { label: 'Recovery Poll Interval (seconds)', type: 'number', group: 'device', min: 60, max: 3600, help: 'Realtime is primary. This slower poll recovers missed terminal events.' },
   default_device_model: { label: 'Default Device Model', type: 'text', group: 'device' },
@@ -333,6 +327,15 @@ const SETTINGS_META = {
   attendance_rate_excellent: { label: 'Excellent Attendance Rate (%)', type: 'number', group: 'rating', min: 50, max: 100 },
   attendance_rate_good: { label: 'Good Attendance Rate (%)', type: 'number', group: 'rating', min: 0, max: 100 },
 };
+
+// Older keys still read by the legacy table endpoint. They are validated but no
+// longer offered on the Settings page.
+Object.assign(SETTINGS_META, {
+  enable_overtime_tracking: { label: 'Enable Overtime Tracking', type: 'toggle', group: 'legacy', hidden: true },
+  formatted_standard_check_in: { label: 'Table standard check-in', type: 'time', group: 'legacy', hidden: true },
+  formatted_standard_check_out: { label: 'Table standard check-out', type: 'time', group: 'legacy', hidden: true },
+  formatted_correction_window_minutes: { label: 'Table mapping window', type: 'number', group: 'legacy', hidden: true, min: 0, max: 60 },
+});
 
 const HIDDEN_UNIMPLEMENTED_SETTINGS = new Set([
   'leave_types',
@@ -363,10 +366,8 @@ for (const key of HIDDEN_UNIMPLEMENTED_SETTINGS) {
 }
 
 const SETTINGS_GROUPS = [
-  { id: 'work_schedule', label: 'Work Schedule', icon: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z' },
+  { id: 'attendance_rules', label: 'Office hours and rules', icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4' },
   { id: 'leave', label: 'Leave Configuration', icon: 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z' },
-  { id: 'attendance_rules', label: 'Attendance Rules', icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4' },
-  { id: 'formatted_attendance', label: 'Attendance Table', icon: 'M3 3h18v18H3zM3 9h18M9 3v18M15 3v18' },
   { id: 'device', label: 'Device Integration', icon: 'M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z' },
   { id: 'notification', label: 'Notifications', icon: 'M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9' },
   { id: 'regional', label: 'Regional Settings', icon: 'M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z' },
@@ -377,8 +378,13 @@ const VISIBLE_SETTINGS_GROUPS = SETTINGS_GROUPS.filter(
   (group) => Object.values(SETTINGS_META).some((field) => field.group === group.id)
 );
 
+const VISIBLE_SETTINGS_META = Object.fromEntries(
+  Object.entries(SETTINGS_META).filter(([, field]) => !field.hidden)
+);
+
 module.exports = {
   DEFAULT_SETTINGS,
+  VISIBLE_SETTINGS_META,
   SETTINGS_META,
   SETTINGS_GROUPS: VISIBLE_SETTINGS_GROUPS,
   loadSettings,
